@@ -401,3 +401,114 @@ if (( $+functions[_direnv_hook] )); then
 fi
 _cached_init zoxide zoxide init zsh
 (( $+commands[wt] )) && _cached_init wt wt config shell init zsh
+###############################################################################
+# Auto-reload on config change
+###############################################################################
+# chezmoi's run_after_60-zsh-reload-stamp.sh writes a checksum of the rendered
+# shell config to $_rc_stamp. When it differs from the one this shell started
+# with, the next prompt re-execs zsh (precmd runs between commands, never during
+# one). Exported variables ride along in the environment. What typed commands
+# defined is written to a snapshot that the new shell sources after its config:
+# variables, functions, aliases, named directories, options, plus the directory
+# stack, OLDPWD and zsh's history list.
+# A name counts as typed when it appears between preexec and the next precmd, so
+# what plugins create lazily (at the prompt, in zle, in their own precmd hooks)
+# is left to the new config. Recording that costs ~0.7 ms per command; an idle
+# prompt costs one stat call.
+# A shell with jobs, or with a hand-opened fd 3-9, waits until they are gone.
+zmodload -F zsh/files b:zf_rm
+typeset -g _rc_stamp="${XDG_CACHE_HOME:-$HOME/.cache}/zsh/config-stamp"
+typeset -g _rc_hash="" _rc_seen=""
+[[ -r $_rc_stamp ]] && _rc_hash="$(<$_rc_stamp)"
+typeset -ga _rc_base_fd=(/dev/fd/<3-9>(N:t))
+typeset -gaU _rc_hand_p _rc_hand_f _rc_hand_a _rc_hand_ga _rc_hand_sa _rc_hand_d _rc_hand_o
+typeset -ga _rc_pre_p _rc_pre_f _rc_pre_a _rc_pre_ga _rc_pre_sa _rc_pre_d
+typeset -gA _rc_pre_o
+# Variables zsh and completion set as a side effect.
+typeset -ga _rc_runtime_params=(reply REPLY match mbegin mend MATCH MBEGIN MEND)
+
+function _rc_preexec() {
+  _rc_pre_p=(${(k)parameters}) _rc_pre_f=(${(k)functions}) _rc_pre_a=(${(k)aliases})
+  _rc_pre_ga=(${(k)galiases}) _rc_pre_sa=(${(k)saliases}) _rc_pre_d=(${(k)nameddirs})
+  _rc_pre_o=("${(@kv)options}")
+}
+
+# Record what the command that just finished defined or changed.
+function _rc_record() {
+  (( $#_rc_pre_p )) || return
+  local -a l
+  l=(${(k)parameters}); _rc_hand_p+=(${l:|_rc_pre_p})
+  l=(${(k)functions}); _rc_hand_f+=(${l:|_rc_pre_f})
+  l=(${(k)aliases}); _rc_hand_a+=(${l:|_rc_pre_a})
+  l=(${(k)galiases}); _rc_hand_ga+=(${l:|_rc_pre_ga})
+  l=(${(k)saliases}); _rc_hand_sa+=(${l:|_rc_pre_sa})
+  l=(${(k)nameddirs}); _rc_hand_d+=(${l:|_rc_pre_d})
+  local o
+  for o in ${(k)options}; [[ $options[$o] == $_rc_pre_o[$o] ]] || _rc_hand_o+=($o)
+  _rc_pre_p=()
+}
+
+function _rc_snapshot() {
+  local n q
+  local -a p
+  print -r -- 'builtin unsetopt aliases'   # function bodies are already alias-expanded
+  for n in $_rc_hand_f; (( $+functions[$n] )) && functions -x2 -- $n
+  print -r -- 'builtin setopt aliases'
+  for n in $_rc_hand_p; do
+    [[ $n == _rc_* || -z $parameters[$n] || $parameters[$n] == *(special|export|local)* ]] && continue
+    (( ${_rc_runtime_params[(Ie)$n]} )) || p+=($n)
+  done
+  (( $#p )) && typeset -p -- $p
+  for n in $_rc_hand_a; (( $+aliases[$n] )) && print -r -- "alias -- ${(q)n}=${(q)aliases[$n]}"
+  for n in $_rc_hand_ga; (( $+galiases[$n] )) && print -r -- "alias -g -- ${(q)n}=${(q)galiases[$n]}"
+  for n in $_rc_hand_sa; (( $+saliases[$n] )) && print -r -- "alias -s -- ${(q)n}=${(q)saliases[$n]}"
+  for n in $_rc_hand_d; (( $+nameddirs[$n] )) && print -r -- "hash -d -- ${(q)n}=${(q)nameddirs[$n]}"
+  (( $#dirstack )) && print -r -- "dirstack=(${(j: :)${(@q)dirstack}})"
+  [[ -n $OLDPWD ]] && print -r -- "OLDPWD=${(q)OLDPWD}"
+  for n in $_rc_hand_o; do
+    if [[ $options[$n] == on ]]; then print -r -- "setopt $n"; else print -r -- "unsetopt $n"; fi
+  done
+  # Keep carrying these through later reloads.
+  for n in f a ga sa d o; do
+    q=_rc_hand_$n
+    print -r -- "$q=(${(j: :)${(@qq)${(P)q}}})"
+  done
+  print -r -- "_rc_hand_p=(${(j: :)${(@qq)p}})"
+}
+
+function _rc_reload_precmd() {
+  _rc_record
+  local -a st
+  zstat -A st +mtime -- $_rc_stamp 2>/dev/null || return
+  [[ $st[1] == $_rc_seen ]] && return
+  local h="$(<$_rc_stamp)"
+  [[ -z $h || $h == $_rc_hash ]] && { _rc_seen=$st[1]; return; }
+  # Leave _rc_seen alone while waiting, so the next prompt checks again.
+  (( $#jobstates )) && return
+  local -a fds=(/dev/fd/<3-9>(N:t))
+  (( ${#fds:|_rc_base_fd} )) && return
+  (( $+commands[zsh] )) || return
+  local f=$_rc_stamp:h/reload.$$ um=$(umask)
+  umask 077
+  if ! _rc_snapshot >| $f || ! fc -W $f.hist; then
+    umask $um
+    _rc_seen=$st[1]   # don't retry every prompt; the next config change tries again
+    print -u2 'zsh auto-reload: snapshot failed; staying on the old config'
+    return
+  fi
+  umask $um
+  print -P '%F{242}shell config changed, reloading%f'
+  export ZSH_RELOAD_STATE=$f   # exec lowers SHLVL, so the new shell keeps this level
+  if [[ -o login ]]; then exec zsh --login; else exec zsh; fi
+}
+precmd_functions=(_rc_reload_precmd $precmd_functions)
+preexec_functions+=(_rc_preexec)
+
+if [[ -n $ZSH_RELOAD_STATE ]]; then
+  if [[ -O $ZSH_RELOAD_STATE ]]; then
+    source $ZSH_RELOAD_STATE
+    [[ -r $ZSH_RELOAD_STATE.hist ]] && fc -R $ZSH_RELOAD_STATE.hist
+  fi
+  zf_rm -f -- $ZSH_RELOAD_STATE $ZSH_RELOAD_STATE.hist
+  unset ZSH_RELOAD_STATE
+fi
