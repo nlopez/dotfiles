@@ -24,6 +24,9 @@ current = load_settings(current_raw)
 mcp_servers = current.setdefault("mcpServers", {})
 
 for name, spec in MANAGED.items():
+    # Antigravity has no headersHelper: a server that needs one would only get 401s.
+    if "headersHelper" in spec:
+        continue
     existing = mcp_servers.get(name)
     if not isinstance(existing, dict):
         existing = {}

@@ -75,6 +75,15 @@ agents:
     - atuin_threads_search
     - atuin_threads_list
     - atuin_threads_read
+    # Read-only Proton Mail through the homelab's Bridge (private-data
+    # mcp_servers; token from the keychain via proton-mail-mcp-headers). Only
+    # where private data decrypts; Pi and Antigravity skip it (no headersHelper).
+    proton-mail:
+    - list_mailboxes
+    - search
+    - get_message
+    - get_thread
+    - get_attachment
   # Permission rules per harness, side by side so they stay in parity. Each
   # harness's modify_settings script applies its entry through
   # .chezmoitemplates/agent-permissions.py: `allow` and `ask` rules are added,

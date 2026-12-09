@@ -24,6 +24,9 @@ if not isinstance(mcp_servers, dict):
 
 servers = {}
 for name, spec in MANAGED.items():
+    # Pi has no headersHelper: a server that needs one would only get 401s.
+    if "headersHelper" in spec:
+        continue
     existing = mcp_servers.get(name)
     kept = {}
     if isinstance(existing, dict):

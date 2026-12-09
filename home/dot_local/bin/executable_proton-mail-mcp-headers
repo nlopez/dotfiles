@@ -1,0 +1,12 @@
+#!/bin/bash
+# headersHelper for the proton-mail MCP server (homelab protonmail-bridge,
+# read-only): prints the bearer header from the login keychain. Store the token
+# once with:
+#   bao-admin bao kv get -field=token secret/apps/protonmail-bridge/generated/mcp |
+#     security add-generic-password -U -a "$USER" -s proton-mail-mcp -w "$(cat)"
+set -euo pipefail
+token=$(security find-generic-password -a "$USER" -s proton-mail-mcp -w 2>/dev/null) || {
+  echo "proton-mail-mcp-headers: no proton-mail-mcp item in the login keychain" >&2
+  exit 1
+}
+printf '{"Authorization":"Bearer %s"}\n' "$token"

@@ -11,4 +11,10 @@
 {{- range $k, $v := includeTemplate "public-mcp-servers" . | fromJson -}}
 {{-   if hasKey $v "command" }}{{ $_ := set $v "type" "stdio" }}{{ end -}}
 {{-   $_ := set $s $k $v -}}
+{{- end -}}
+{{- /* Private servers the agents get alike (agents.mcp), e.g. proton-mail with
+       its headersHelper, so a plain claude session has them too. */ -}}
+{{- $private := includeTemplate "private-mcp-servers" . | fromJson -}}
+{{- range $name, $_ := .agents.mcp -}}
+{{-   if hasKey $private $name }}{{ $_ := set $s $name (get $private $name) }}{{ end -}}
 {{- end -}}{{- $s | toJson -}}
