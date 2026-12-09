@@ -1,0 +1,21 @@
+; Global git config for coding agents: ~/.config/shell/env points
+; GIT_CONFIG_GLOBAL here inside an agent. It reads the usual global files, then
+; sends repos that select the nlopez identity to the {{ .agents.github.login }}
+; machine user instead (config_nlopez_agent), read last so it wins. All of an
+; agent's GitHub git traffic goes over HTTPS with a token the gh shim picks
+; (that user's, or SilentShout42's agent token in its repos), so agents never
+; use the human's SSH keys.
+{{ includeTemplate "git-agent-https" . | trim }}
+
+[include]
+  path = {{ .chezmoi.homeDir }}/.config/git/config
+  path = {{ .chezmoi.homeDir }}/.gitconfig
+{{- template "git-nlopez-includes" (dict "part" "gitdir" "path" "config_nlopez_agent" "ctx" .) }}
+{{- template "git-nlopez-includes" (dict "part" "remote" "path" "config_nlopez_agent" "ctx" .) }}
+{{- if .agents.silentshout42.signing_key }}
+
+; Repos that select the SilentShout42 identity keep it, signed with its agent
+; key instead (config_silentshout42_agent).
+{{- template "git-silentshout42-includes" (dict "part" "gitdir" "path" "config_silentshout42_agent") }}
+{{- template "git-silentshout42-includes" (dict "part" "remote" "path" "config_silentshout42_agent") }}
+{{- end }}

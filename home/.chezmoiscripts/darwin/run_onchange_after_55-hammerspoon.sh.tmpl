@@ -1,0 +1,17 @@
+{{- if not .headless -}}
+#!/bin/bash
+
+# Start Hammerspoon (it enables its own launch at login), or restart it so it
+# loads the new ~/.hammerspoon/init.lua.
+# init.lua: {{ include "dot_hammerspoon/init.lua" | sha256sum }}
+
+set -euo pipefail
+
+[ -d /Applications/Hammerspoon.app ] || exit 0
+
+if pgrep -xq Hammerspoon; then
+  osascript -e 'tell application "Hammerspoon" to quit'
+  while pgrep -xq Hammerspoon; do sleep 0.2; done
+fi
+open -g -a Hammerspoon
+{{- end }}

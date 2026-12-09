@@ -1,0 +1,10 @@
+# Directories (relative to $HOME) whose repos Claude Code and Antigravity
+# trust without prompting, including their worktrees. Each entry is an owner
+# directory holding repos. Claude and Antigravity list repos beneath each entry
+# (and Antigravity also trusts the root entries).
+# Rendered to absolute paths by .chezmoitemplates/trusted-dirs.tmpl; consumed by
+# modify_private_dot_claude.json.tmpl and
+# dot_gemini/antigravity-cli/modify_private_settings.json.tmpl.
+trust:
+  dirs:
+  - src/github.com/nlopez

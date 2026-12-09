@@ -1,0 +1,16 @@
+{{- $name := includeTemplate "machine-name" . -}}
+{{- if $name -}}
+#!/bin/bash
+
+# Names this Mac from .chezmoidata/machines.yaml. HostName stays unset, so
+# `hostname` keeps following the network.
+
+set -eufo pipefail
+
+for key in ComputerName LocalHostName; do
+  if [ "$(scutil --get "$key" 2>/dev/null)" != {{ quote $name }} ]; then
+    {{ template "sudo-notice" (printf "set this Mac's name to %s" $name) }}
+    sudo scutil --set "$key" {{ quote $name }}
+  fi
+done
+{{- end }}

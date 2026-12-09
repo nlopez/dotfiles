@@ -1,0 +1,74 @@
+# Make scoop and uv tools match .chezmoidata/windows/scoop.yaml: add missing
+# buckets, install missing apps and uv tools, and uninstall apps and uv tools
+# that aren't declared. An undeclared app stays while a declared app depends on it.
+$buckets = @('{{ join "', '" .scoop.buckets }}')
+$apps = @('{{ join "', '" .scoop.apps }}')
+$uvTools = @('{{ join "', '" .scoop.uv_tools }}')
+
+$haveBuckets = @(scoop bucket list 6>$null | ForEach-Object Name)
+foreach ($b in $buckets | Where-Object { $haveBuckets -notcontains $_ }) {
+  scoop bucket add $b
+}
+
+$installed = @(scoop list 6>$null)
+$installedNames = @($installed | ForEach-Object Name)
+$missing = @($apps | Where-Object { $installedNames -notcontains $_ })
+if ($missing.Count) {
+  scoop install @missing
+  $installed = @(scoop list 6>$null)
+} else {
+  'scoop: every declared app is installed'
+}
+
+# Keep declared apps and everything their installed manifests depend on.
+$userRoot = if ($env:SCOOP) { $env:SCOOP } else { Join-Path $env:USERPROFILE 'scoop' }
+$globalRoot = if ($env:SCOOP_GLOBAL) { $env:SCOOP_GLOBAL } else { Join-Path $env:ProgramData 'scoop' }
+$keep = @{}
+$queue = [System.Collections.Generic.Queue[string]]::new()
+foreach ($a in $apps) { $queue.Enqueue($a) }
+while ($queue.Count) {
+  $name = $queue.Dequeue()
+  if ($keep.ContainsKey($name)) { continue }
+  $keep[$name] = $true
+  foreach ($root in $userRoot, $globalRoot) {
+    $manifest = Join-Path $root "apps\$name\current\manifest.json"
+    if (Test-Path $manifest) {
+      # A dependency may be written as <bucket>/<app>.
+      foreach ($dep in @((Get-Content $manifest -Raw | ConvertFrom-Json).depends)) {
+        if ($dep) { $queue.Enqueue(($dep -split '/')[-1]) }
+      }
+    }
+  }
+}
+
+$extra = @($installed | Where-Object { -not $keep.ContainsKey($_.Name) })
+foreach ($app in $extra) {
+  if ("$($app.Info)" -match 'Global install') {
+    scoop uninstall --global $app.Name
+  } else {
+    scoop uninstall $app.Name
+  }
+}
+if (-not $extra.Count) {
+  'scoop: no undeclared apps'
+}
+
+# scoop's git shims sh but not bash; pre-commit's script hooks run `#!/usr/bin/env bash`.
+$bash = Join-Path (scoop prefix git) 'bin\bash.exe'
+if ((Test-Path $bash) -and -not (scoop shim info bash 6>$null 2>$null)) {
+  scoop shim add bash $bash
+}
+
+# `uv tool list` prints "<name> v<version>" per tool, then "- <exe>" lines.
+$haveTools = @(uv tool list 2>$null | Where-Object { $_ -notmatch '^-' } | ForEach-Object { ($_ -split ' ')[0] })
+$missingTools = @($uvTools | Where-Object { $haveTools -notcontains $_ })
+foreach ($t in $missingTools) {
+  uv tool install $t
+}
+$extraTools = @($haveTools | Where-Object { $_ -and $uvTools -notcontains $_ })
+foreach ($t in $extraTools) {
+  uv tool uninstall $t
+}
+if (-not ($missingTools.Count + $extraTools.Count)) {
+  'uv: installed tools match the declared list'
+}

@@ -1,0 +1,15 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(git add:*)",
+      "Bash(git commit:*)",
+      "Bash(scripts/dotfiles.sh start:*)",
+      "Bash(scripts/dotfiles.sh sync)",
+      "Bash(scripts/dotfiles.sh sync:*)",
+      "Bash(scripts/dotfiles.sh apply)",
+      "Bash(scripts/dotfiles.sh apply:*)",
+      "Bash(scripts/dotfiles.sh check)",
+      "Bash(scripts/dotfiles.sh check:*)"
+    ]
+  }
+}

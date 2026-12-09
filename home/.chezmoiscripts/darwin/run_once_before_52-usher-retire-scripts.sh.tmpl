@@ -1,0 +1,22 @@
+{{- if eq .kind "home-mac" -}}
+#!/bin/bash
+
+# One-time (2026-11-29): the usher Go daemon (com.nlopez.usher) replaced the
+# usher, usher-agent, and usher-daemon scripts. Stop what they left running:
+# the operator LaunchAgent and its Rex listeners, the agent relays (socat and
+# rex forward), and the Rex helper session holding their bridges.
+# .chezmoiremove deletes their files.
+
+DOMAIN="gui/$(id -u)"
+launchctl bootout "$DOMAIN/com.local.usher-daemon" 2>/dev/null || true
+pkill -f '\.local/bin/usher-daemon' 2>/dev/null || true
+pkill -f 'share/usher/daemon\.lua' 2>/dev/null || true
+pkill -f 'socat UNIX-LISTEN:.*/\.ssh/usher/' 2>/dev/null || true
+pkill -INT -f 'forward new -s .* -L 127\.0\.0\.1:473[0-9][0-9]:127\.0\.0\.1:472' 2>/dev/null || true
+if command -v rex >/dev/null; then
+  for s in $(rex --autostart=false ls --json 2>/dev/null | jq -r '.sessions[] | select(.label == "usher") | .session_id'); do
+    rex kill "$s" >/dev/null 2>&1 || true
+  done
+fi
+echo "usher: stopped the usher-daemon and usher-agent scripts"
+{{- end }}

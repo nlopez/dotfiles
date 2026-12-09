@@ -1,0 +1,49 @@
+# Targets chezmoi leaves alone (.chezmoiignore) depending on the machine. Each
+# key is a selector (.chezmoitemplates/selectors): base, an OS (darwin, linux,
+# windows), gui or headless, or a kind from kinds.yaml.
+#   only:   deployed only where the selector holds. A path listed under two
+#           selectors needs both.
+#   except: left alone where the selector holds.
+# A target that is ours but absent on some machines (a template that renders
+# empty there, so chezmoi removes a stale copy) gates itself instead. Never list
+# an AppData or .chezmoiscripts/windows path: the Windows allowlist's `!` lines
+# in .chezmoiignore win over these.
+paths:
+  only:
+    darwin:
+    - .chezmoiscripts/darwin/**
+    - Library
+    - Library/**
+    - .config/brew
+    - .config/brew/**
+    - .hammerspoon
+    - .hammerspoon/**
+    - .config/organize
+    - .config/organize/**
+    - .config/ghostty
+    - .config/ghostty/**
+    - .local/bin/brew-cleanup
+    - .local/bin/webp
+    - .local/bin/rex-callbacks
+    - .config/rex/callbacks.lua
+    - .local/libexec/lidmute
+    - .local/libexec/lidmute/**
+    linux:
+    - .chezmoiscripts/linux/**
+    - .config/systemd
+    - .config/systemd/**
+    gui:
+    - .config/ghostty
+    - .config/ghostty/**
+    - .config/1Password
+    - Library/Application Support/espanso/**
+    - Library/LaunchAgents/com.local.lidmute.plist
+    - .local/libexec/lidmute
+    - .local/libexec/lidmute/**
+    home-mac:
+    - .config/finicky.js
+    # Drives the lid-closed-awake LaunchDaemon.
+    - .local/bin/lid-sleep
+    # Runs on osxphotos, which mise installs on home Macs only.
+    - .local/bin/photos-import
+  except: {}

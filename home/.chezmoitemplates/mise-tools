@@ -1,0 +1,11 @@
+{{- /* mise [tools] for this host as JSON. Each .chezmoitemplates/mise/<selector>.toml
+   is a layer (base.toml, home-mac.toml, ...), merged by
+   .chezmoitemplates/layers. */ -}}
+{{- $layers := dict -}}
+{{- range (includeTemplate "selectors" . | fromJson) -}}
+{{-   $f := printf ".chezmoitemplates/mise/%s.toml" . -}}
+{{-   if stat (joinPath $.chezmoi.sourceDir $f) -}}
+{{-     $_ := set $layers . (include $f | fromToml).tools -}}
+{{-   end -}}
+{{- end -}}
+{{- includeTemplate "layers" (dict "ctx" . "from" $layers) -}}

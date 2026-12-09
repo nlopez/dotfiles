@@ -1,0 +1,24 @@
+{{- /* Renders empty (chezmoi skips it) when installed mise tools already match
+   .chezmoitemplates/mise/*.toml; otherwise the plan below shows in `chezmoi diff`. */ -}}
+{{- $plan := output "python3" (joinPath .chezmoi.workingTree "scripts/package-plan.py") "mise" (includeTemplate "mise-tools" .) (joinPath .chezmoi.homeDir ".local/bin/mise") (joinPath .chezmoi.homeDir ".config/mise/config.toml") | trim }}
+{{- if $plan -}}
+#!/bin/bash
+
+# Installs the tools nixpkgs lacks (.chezmoitemplates/mise/*.toml). Runs after
+# 00-nix-packages so uv (used by mise's pypi backend) is on PATH.
+#
+# Pending changes:
+{{- range splitList "\n" $plan }}
+#   {{ . }}
+{{- end }}
+
+set -eufo pipefail
+
+export PATH="{{ includeTemplate "nix-profile" . }}/bin:$PATH"
+MISE="{{ .chezmoi.homeDir }}/.local/bin/mise"
+[ -x "$MISE" ] || { echo "mise not found at $MISE, skipping" >&2; exit 0; }
+
+"$MISE" install --yes
+"$MISE" prune --yes --tools
+"$MISE" reshim --force
+{{- end }}

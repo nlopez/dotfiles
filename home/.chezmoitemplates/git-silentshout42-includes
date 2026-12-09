@@ -1,0 +1,33 @@
+{{- /* includeIf rules that select the SilentShout42 identity for a repo, shared by
+     ~/.config/git/config (path config_silentshout42) and the coding-agent overlay
+     ~/.config/git/config_agent (path config_silentshout42_agent). `part` is
+     "gitdir" (the clone's location) or "remote" (fallbacks for clones elsewhere,
+     by remote URL).
+     Usage: {{ template "git-silentshout42-includes" (dict "part" "gitdir" "path" "config_silentshout42") }} */ -}}
+{{- if eq .part "gitdir" }}
+
+[includeIf "gitdir/i:~/src/github.com/silentshout42/**"]
+  path = {{ .path }}
+
+[includeIf "gitdir/i:~/Projects/github.com/silentshout42/**"]
+  path = {{ .path }}
+
+[includeIf "gitdir/i:~/src/github.com/kamotimestamps/**"]
+  path = {{ .path }}
+
+[includeIf "gitdir/i:~/Projects/github.com/kamotimestamps/**"]
+  path = {{ .path }}
+{{- else }}
+
+[includeIf "hasconfig:remote.*.url:https://github.com/[Ss]ilent[Ss]hout42/**"]
+  path = {{ .path }}
+
+[includeIf "hasconfig:remote.*.url:git@github.com:[Ss]ilent[Ss]hout42/**"]
+  path = {{ .path }}
+
+[includeIf "hasconfig:remote.*.url:https://github.com/[Kk]amo[Tt]imestamps/**"]
+  path = {{ .path }}
+
+[includeIf "hasconfig:remote.*.url:git@github.com:[Kk]amo[Tt]imestamps/**"]
+  path = {{ .path }}
+{{- end -}}

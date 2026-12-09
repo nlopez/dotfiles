@@ -1,0 +1,140 @@
+#!/usr/bin/env bash
+# Homelab agents' SSH logins (~/.ssh/config). ssh runs it only after the inline
+# agent test there passes, so the operator's own ssh never does.
+#
+#   homelab-ssh-agent cert <key>     makes sure <key> holds an agent-ro
+#                                    certificate from the homelab OpenBao's
+#                                    ssh-nas CA with at least 5 of its 30
+#                                    minutes left, signing a new key if not.
+#                                    Always succeeds, after saying why it
+#                                    couldn't sign, so the agent's settings
+#                                    still apply and the NAS refuses agent-ro
+#                                    instead of the login falling through to
+#                                    the operator's.
+#   homelab-ssh-agent refuse <host>  says agents have no login on <host>, and
+#                                    fails (a ProxyCommand).
+#
+# It signs with the first of these tokens that OpenBao takes: BAO_TOKEN; the
+# one bao-login stores through the homelab dev shell's bao token helper (the
+# persistent kernel keyring on Linux, the login Keychain on macOS); then
+# bao-tailnet-token's (agent-broker's, on outposts), from the copy beside this
+# script's ~/.local/bin, then each on PATH. A token OpenBao refuses moves on to
+# the next, so a stale stored token doesn't hide a working one. Sessions share
+# the key and certificate, whose key ID names the token that signed it.
+set -euo pipefail
+
+addr="${BAO_ADDR:-https://anubis.desertbluffs.com}"
+
+stored_token() {
+  if [ "$(uname)" = Darwin ]; then
+    security find-generic-password -a "${USER}" -s openbao-token -w 2>/dev/null | tr -d '\n'
+  else
+    local id
+    id="$(keyctl search "$(keyctl get_persistent @s)" user openbao-token 2>/dev/null)" &&
+      keyctl pipe "${id}" 2>/dev/null
+  fi
+}
+
+# bao-tailnet-token's copies, nearest first, one per line: the one in this
+# script's ~/.local/bin, then each on PATH. A PATH copy can fail where another
+# works: the homelab dev shell's runs the checkout's script.
+tailnet_commands() {
+  local d p real seen=$'\n'
+  local -a dirs cands=("$(dirname "${BASH_SOURCE[0]}")/../bin/bao-tailnet-token")
+  IFS=: read -ra dirs <<<"${PATH}"
+  for d in "${dirs[@]}"; do [ -z "${d}" ] || cands+=("${d}/bao-tailnet-token"); done
+  for p in "${cands[@]}"; do
+    [ -f "${p}" ] && [ -x "${p}" ] || continue
+    real="$(realpath "${p}" 2>/dev/null)" || real="${p}"
+    case "${seen}" in *$'\n'"${real}"$'\n'*) continue ;; esac
+    seen+="${real}"$'\n'
+    printf '%s\n' "${p}"
+  done
+}
+
+# The certificate is for this key, and was signed less than 25 minutes ago.
+fresh() {
+  [ -f "$1" ] && [ -f "$1-cert.pub" ] && [ -n "$(find "$1-cert.pub" -mmin -25)" ] &&
+    [ "$(ssh-keygen -Lf "$1-cert.pub" | sed -n 's/^ *Public key: [^ ]* //p')" = \
+      "$(ssh-keygen -lf "$1.pub" | cut -d' ' -f2)" ]
+}
+
+new=
+trap '[ -z "${new}" ] || rm -rf "${new}"' EXIT
+
+# try_token <source> <token>: signs the new key with <token>, or adds why
+# OpenBao didn't to failures.
+failures=()
+try_token() {
+  local src="$1" tok="$2" body reply cert
+  # The token goes in a header file, not curl's arguments, which ps shows.
+  printf 'X-Vault-Token: %s\n' "${tok}" >"${new}/header"
+  body="$(jq -n --rawfile k "${new}/key.pub" '{public_key: $k, valid_principals: "agent-ro"}')"
+  reply="$(curl -sS -H @"${new}/header" --data "${body}" "${addr}/v1/ssh-nas/sign/nas-readonly" 2>&1)" || true
+  cert="$(jq -rRs '(fromjson? // {errors: [if . == "" then "no reply" else rtrimstr("\n") end]}) |
+    .data.signed_key // ("error: " + ((.errors // ["no certificate"]) | join("; ")))' <<<"${reply}")"
+  if [ "${cert#error: }" != "${cert}" ]; then
+    failures+=("${src}: ${cert#error: }")
+    return 1
+  fi
+  printf '%s\n' "${cert}" >"${new}/key-cert.pub"
+}
+
+sign() {
+  local key="$1" dir tok cmd err
+  dir="$(dirname "${key}")"
+  mkdir -p "${dir}"
+  chmod 700 "${dir}"
+  new="$(mktemp -d "${dir}/.new.XXXXXX")"
+  ssh-keygen -q -t ecdsa -b 384 -N '' -C '' -f "${new}/key"
+  if ! { { [ -n "${BAO_TOKEN:-}" ] && try_token BAO_TOKEN "${BAO_TOKEN}"; } ||
+    { tok="$(stored_token)" && [ -n "${tok}" ] && try_token "bao-login's stored token" "${tok}"; }; }; then
+    while IFS= read -r cmd; do
+      if tok="$("${cmd}" 2>"${new}/err")" && [ -n "${tok}" ]; then
+        try_token "${cmd}" "${tok}" && break
+      else
+        err="$(tr '\n' ' ' <"${new}/err")"
+        failures+=("${cmd}: ${err:-no token}")
+      fi
+    done < <(tailnet_commands)
+  fi
+  if [ ! -f "${new}/key-cert.pub" ]; then
+    local hint="on an outpost, bao-tailnet-token gets one from agent-broker; elsewhere the operator runs bao-login in the homelab dev shell, or export BAO_TOKEN"
+    if [ ${#failures[@]} -eq 0 ]; then
+      echo "ssh: no OpenBao token for an agent-ro certificate: ${hint}" >&2
+    else
+      echo "ssh: OpenBao didn't sign an agent-ro certificate with any token (${hint}):" >&2
+      printf '  %s\n' "${failures[@]}" >&2
+    fi
+    return 1
+  fi
+  # The key first: a login between the moves sees a mismatched pair, which
+  # fresh() rejects, so the next login signs again.
+  mv "${new}/key" "${key}"
+  mv "${new}/key.pub" "${key}.pub"
+  mv "${new}/key-cert.pub" "${key}-cert.pub"
+}
+
+case "${1:-}" in
+  cert)
+    key="${2:?usage: homelab-ssh-agent cert <key>}"
+    fresh "${key}" || sign "${key}" || true
+    ;;
+  refuse)
+    host="${2:?usage: homelab-ssh-agent refuse <host>}"
+    case "${host}" in
+    gw-lga* | gw.lga*)
+      site="${host#gw?}"
+      hint="; its API is \`homelab-api ${site%%.*}\` in the homelab dev shell"
+      ;;
+    *[!0-9.]*) hint= ;;
+    *) hint="; they reach the knodes and NASes by name" ;;
+    esac
+    echo "ssh: agents have no SSH login on ${host}: only the knodes and NASes have agent-ro${hint}" >&2
+    exit 1
+    ;;
+  *)
+    echo "usage: homelab-ssh-agent cert <key> | refuse <host>" >&2
+    exit 2
+    ;;
+esac

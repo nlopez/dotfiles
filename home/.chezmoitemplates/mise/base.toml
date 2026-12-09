@@ -1,0 +1,18 @@
+# Every host: tools with no nixpkgs package. Everything else comes from Nix
+# (.chezmoidata/nix.yaml). Homebrew is the last resort (GUI apps and tools
+# mise cannot install). zabrze, also missing from nixpkgs, is a chezmoi external.
+#
+# Versions are pinned; Renovate bumps them (see renovate.json).
+
+[tools]
+"pypi:unique-namer" = "1.6.2"
+# nixpkgs' cf ships share/zsh/site-functions/_cf, which collides with the
+# zsh-completions package in the Nix profile.
+"npm:cf" = "1.0.0-rc.7"
+"github:dmno-dev/varlock" = "1.24.0"
+# Markdown/diff review TUI; also drives Rex Annotate (dot_config/rex/plannotator).
+"github:plannotator/plannotator-tui" = "0.19.0"
+# Google Antigravity's agent CLI. nixpkgs' antigravity-cli lags upstream by weeks,
+# and new Gemini models need a current release. The tarball's binary is named
+# `antigravity`; the documented command is `agy`.
+"github:google-antigravity/antigravity-cli[rename_exe=agy]" = "1.5.25"

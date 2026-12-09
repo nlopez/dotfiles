@@ -1,0 +1,10 @@
+{{- /* JSON object of the MCP servers every coding agent harness gets alike
+     (agents.mcp in .chezmoidata/agents.yaml), in public-mcp-servers' form.
+     Pi and claude-freehand get exactly these; Claude Code and Antigravity get
+     every public server, these included. */ -}}
+{{- $public := includeTemplate "public-mcp-servers" . | fromJson -}}
+{{- $s := dict -}}
+{{- range $name, $_ := .agents.mcp -}}
+{{-   $_ := set $s $name (get $public $name) -}}
+{{- end -}}
+{{- $s | toJson -}}

@@ -1,0 +1,82 @@
+packages:
+  darwin:
+    brew_prefix: /opt/homebrew
+    brew:
+      # When true, `brew bundle` also uninstalls anything not declared here
+      # (brew bundle cleanup --force). Preview first with `brew-cleanup`.
+      cleanup: true
+      # Taps are inferred from fully qualified names (owner/repo/name). List one
+      # here only when its repo is not github.com/<owner>/homebrew-<repo>.
+      taps:
+        jundot/omlx: "https://github.com/jundot/omlx"
+      # CLI tools live in Nix (.chezmoidata/nix.yaml), then mise
+      # (.chezmoitemplates/mise/). Only formulae neither can install belong here.
+      brews:
+        base:
+        - 8ta4/plist/plist
+        - libtiff
+        - jundot/omlx/omlx
+      brew_options:
+        jundot/omlx/omlx:
+        - "with-grammar"
+      # Casks listed here will be installed with `--require-sha`. If a cask is
+      # an autoupdate/:latest cask without a SHA, move it to casks_unsigned.
+      casks:
+        base:
+        # Rex's terminal font (.chezmoidata/rex.yaml).
+        - font-iosevka-term-nerd-font
+        - little-snitch
+        - notunes
+        - grandperspective
+        - obsidian
+        - fsmonitor
+        - wireshark-app
+        - ghostty
+        - tailscale-app
+        - 1password
+        - visual-studio-code
+        - rectangle
+        # Menu bar public IP and ASN (~/.hammerspoon/init.lua).
+        - hammerspoon
+        - smittytone/smittytone/utitool
+        - claude
+        - finicky
+        # Container engine (Docker Engine API). Not in nixpkgs; its flake is
+        # Linux-only, and the libracoder/kiri/kiri formula fails to install
+        # (Errno::ENOENT Kiri.app). com.local.kiri runs the daemon.
+        - libracoder/kiri/kiri
+        - firefox
+        - slack
+        - standard-notes
+        - cryptomator
+        - macfuse
+        - brave-origin
+        - foobar2000
+        - losslesscut
+        - mediainfo
+        - signal
+        - telegram-desktop
+        - rustdesk
+        - equibop
+        - google-chrome
+        - libreoffice
+        - protonvpn
+        - seadrive
+        - steam
+        - yubico-authenticator
+        - thunderbird
+      # Casks that intentionally have no SHA (autoupdate or :latest). Installed
+      # without --require-sha. Add entries here when a normal install fails with
+      # "no checksum".
+      casks_unsigned:
+        base: []
+    mas:
+      base:
+      - name: "1Blocker"
+        id: 1365531024
+      - name: "1Password for Safari"
+        id: 1569813296
+      - name: "Kagi for Safari"
+        id: 1622835804
+      - name: "StopTheMadness Pro"
+        id: 6471380298

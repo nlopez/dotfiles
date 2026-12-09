@@ -1,0 +1,129 @@
+#!/usr/bin/env bash
+# chezmoi modify script for ~/.ssh/config
+#
+# Preserves any external # BEGIN...# END blocks (injected by other tools)
+# and re-emits the chezmoi-managed content below them.
+
+set -eufo pipefail
+
+# Capture every # BEGIN...# END block from the current file (stdin).
+blocks=""
+includes=""
+in_block=""
+while IFS= read -r line || [[ -n "$line" ]]; do
+    if [[ "$line" =~ \#.*BEGIN ]]; then
+        in_block=1
+    fi
+    if [[ -n "$in_block" ]]; then
+        blocks+="${line}"$'\n'
+    # Keep top-level Include lines that tools prepend, except Colima's (no longer installed).
+    elif [[ -z "$in_block" && "$line" == "Include "* && "$line" != *"/colima/ssh_config" ]]; then
+        includes+="${line}"$'\n'
+    fi
+    if [[ "$line" =~ \#.*END ]]; then
+        in_block=""
+    fi
+done
+
+# Tools prepend their Include; keep it first so nothing moves.
+if [[ -n "$includes" ]]; then
+    printf '%s\n' "$includes"
+fi
+
+# Re-emit preserved blocks first, separated from the managed config by a
+# blank line so the two sections are visually distinct.
+if [[ -n "$blocks" ]]; then
+    printf '%s\n' "$blocks"
+fi
+
+# Emit the chezmoi-managed config.
+cat <<'CHEZMOI_SSH_CONFIG'
+# Direct github.com connections are anonymous — git uses core.sshCommand
+# (set per-repo by the identity includes) to authenticate instead.
+Host github.com
+  User git
+  IdentitiesOnly yes
+
+# SSH aliases below are not used by git (core.sshCommand handles that), but
+# are kept as named shortcuts for testing: ssh -T git@github.com-nlopez
+# Each alias pins exactly one public key so the 1Password agent offers the
+# right identity without attempting others.
+
+# nlopez GitHub identity: nlopez personal repos and open-source.
+Host github.com-nlopez
+  HostName github.com
+  User git
+  IdentityFile ~/.ssh/id_nlopez.pub
+  IdentitiesOnly yes
+
+# Homelab agents (a Claude Code session, or the outposts' agent account) log
+# in only as agent-ro, never with the operator's keys or 1Password agent, and
+# check host keys against the homelab repo's pins, under every name of a
+# homelab host: bare, tailnet, radoncanyon.com, or LAN address. The agent test
+# runs inline, so the operator's own ssh runs no script and reads nothing from
+# the repo. On the knodes, Tailscale SSH authorizes the tailnet identity, so no
+# key is offered; on the NASes, homelab-ssh-agent keeps an agent-ro
+# certificate from the homelab OpenBao, and always succeeds, so a failed
+# signing still leaves the agent's settings (the NAS refuses agent-ro) rather
+# than the operator's. Agents have no login anywhere else in the homelab, nor
+# by LAN address: ssh dials what DNS returns for the name.
+{{- $agentTest := "test x$CLAUDECODE != x -o $(id -un) = agent" }}
+{{- $tn := .tailnet }}
+Match originalhost nas?,nas?.lga?.radoncanyon.com,nas?.{{ $tn }} exec "{{ $agentTest }} && ~/.local/libexec/homelab-ssh-agent cert ~/.cache/homelab/ssh/agent-ro"
+  User agent-ro
+  IdentityAgent none
+  IdentitiesOnly yes
+  IdentityFile ~/.cache/homelab/ssh/agent-ro
+  CertificateFile ~/.cache/homelab/ssh/agent-ro-cert.pub
+  UserKnownHostsFile ~/src/github.com/nlopez/homelab/ssh/known_hosts
+  GlobalKnownHostsFile none
+  StrictHostKeyChecking yes
+  UpdateHostKeys no
+Match originalhost knode?,knode?.lga?.radoncanyon.com,knode?.{{ $tn }} exec "{{ $agentTest }}"
+  User agent-ro
+  IdentityAgent none
+  PubkeyAuthentication no
+  UserKnownHostsFile ~/src/github.com/nlopez/homelab/ssh/known_hosts
+  GlobalKnownHostsFile none
+  StrictHostKeyChecking yes
+  UpdateHostKeys no
+Match originalhost gw-lga?,gw-lga?.{{ $tn }},odroid-lga?,odroid-lga?.{{ $tn }},uos,uos.{{ $tn }},*.radoncanyon.com,!nas?.lga?.radoncanyon.com,!knode?.lga?.radoncanyon.com,192.168.222.*,192.168.239.* exec "{{ $agentTest }}"
+  ProxyCommand ~/.local/libexec/homelab-ssh-agent refuse %n
+
+# Homelab hosts. A bare name is the tailnet name, which the homelab repo pins
+# (bare names otherwise resolve through the MagicDNS search domain);
+# nlopez-local is the admin login under every name.
+Host nas? knode? gw-lga? odroid-lga? uos
+  HostName %h.{{ $tn }}
+  User nlopez-local
+Host nas?.{{ $tn }} knode?.{{ $tn }} gw-lga?.{{ $tn }} odroid-lga?.{{ $tn }} uos.{{ $tn }} *.radoncanyon.com 192.168.222.* 192.168.239.*
+  User nlopez-local
+
+{{- range $name, $meta := .machine_meta }}
+{{- if hasKey $meta "ssh_user" }}
+Host {{ $name }} {{ $name }}.local
+  User {{ $meta.ssh_user }}
+
+{{- end }}
+{{- end }}
+
+# SilentShout42 GitHub identity: silentshout42 + kamotimestamps org repos.
+Host github.com-silentshout42
+  HostName github.com
+  User git
+  IdentityFile ~/.ssh/id_silentshout42.pub
+  IdentitiesOnly yes
+
+# Catch-all last: ssh takes the first value it finds for a keyword, so this
+# block must not precede the host-specific ones above.
+Host *
+  Compression yes
+  ServerAliveInterval 240
+  ServerAliveCountMax 2
+  HostKeyAlgorithms -ssh-rsa
+  ForwardAgent no
+  IdentityFile none
+  StrictHostKeyChecking accept-new
+  User nlopez
+  IdentityAgent "{{ index .per_os.ssh_auth_sock .chezmoi.os | replace "~" .chezmoi.homeDir }}"
+CHEZMOI_SSH_CONFIG

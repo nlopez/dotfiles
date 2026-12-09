@@ -1,0 +1,149 @@
+{{- if and .agents.github.enabled (has .kind (list "home-mac" "home-server" "agent-linux")) -}}
+#!{{ includeTemplate "nix-profile" . }}/bin/python3 -I
+"""Print a GitHub App installation token for this tailnet node.
+
+These dotfiles are its source for every home machine that runs coding agents,
+NixOS outposts' agent accounts included (homelab ACCESS.md), so those machines
+run no code that agents can merge. The gh shim gives coding agents its tokens
+for the repositories the node's tailnet grant names.
+
+    GH_TOKEN="$(gh-broker-token)" gh api user
+    gh-broker-token --repo nlopez/homelab      # only that repository
+    gh-broker-token credential get             # git's credential helper protocol
+
+agent-broker mints the token (POST /v1/github/token) for the repositories the
+node's tailnet grant names, or the --repo ones among them; it is valid for an
+hour. It is cached in $XDG_RUNTIME_DIR/agent-broker/ (or $TMPDIR's, 0600) for 45
+minutes, never past 5 minutes before it expires.
+
+As git's credential helper (git-credential-agent-broker), `get` answers for
+https://github.com only, `erase` drops the cached token when git reports that
+GitHub refused it, and `store` does nothing.
+
+AGENT_BROKER_URL overrides the broker.
+"""
+import datetime
+import hashlib
+import json
+import os
+import pathlib
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+
+BROKER = os.environ.get("AGENT_BROKER_URL", "https://agent-broker.macaroni-pirate.ts.net").rstrip("/")
+CACHE_FOR = 45 * 60
+MARGIN = 5 * 60
+
+
+def die(msg, code=1):
+    print(f"gh-broker-token: {msg}", file=sys.stderr)
+    sys.exit(code)
+
+
+def cache_path(repos):
+    runtime = os.environ.get("XDG_RUNTIME_DIR") or os.environ.get("TMPDIR")
+    if not runtime:
+        return None
+    name = "github-token"
+    if repos:
+        name += "-" + hashlib.sha256(" ".join(repos).encode()).hexdigest()[:16]
+    return pathlib.Path(runtime) / "agent-broker" / f"{name}.json"
+
+
+def read_cache(path):
+    try:
+        entry = json.loads(path.read_text())
+        if entry["until"] > time.time():
+            return entry["token"]
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return None
+
+
+def write_cache(path, token, until):
+    path.parent.mkdir(mode=0o700, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent)
+    with os.fdopen(fd, "w") as f:
+        json.dump({"token": token, "until": until}, f)
+    os.replace(tmp, path)
+
+
+def fetch(repos):
+    data = json.dumps({"repos": repos} if repos else {}).encode()
+    req = urllib.request.Request(f"{BROKER}/v1/github/token", data=data, method="POST")
+    req.add_header("Content-Type", "application/json")
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            body = json.loads(resp.read())
+    except urllib.error.HTTPError as e:
+        detail = e.read(4096).decode(errors="replace").strip()
+        try:
+            detail = json.loads(detail).get("error") or detail
+        except (ValueError, AttributeError):
+            detail = detail[:300]
+        die(f"agent-broker: HTTP {e.code}" + (f": {detail}" if detail else ""))
+    except (urllib.error.URLError, OSError) as e:
+        die(f"agent-broker: {getattr(e, 'reason', e)}")
+    except ValueError:
+        die("agent-broker: the reply isn't JSON")
+    if not isinstance(body, dict) or not body.get("token"):
+        die("agent-broker: the reply has no token")
+    until = time.time() + CACHE_FOR
+    try:
+        expires = datetime.datetime.fromisoformat(body["expires_at"]).timestamp()
+        until = min(until, expires - MARGIN)
+    except (KeyError, TypeError, ValueError):
+        die("agent-broker: the reply has no valid expires_at")
+    return body["token"], until
+
+
+def token(repos):
+    repos = sorted(set(repos))
+    path = cache_path(repos)
+    cached = path and read_cache(path)
+    if cached:
+        return cached
+    value, until = fetch(repos)
+    if path and until > time.time():
+        write_cache(path, value, until)
+    return value
+
+
+def credential(op):
+    attrs = {}
+    for line in sys.stdin.read().splitlines():
+        key, sep, value = line.partition("=")
+        if sep:
+            attrs[key] = value
+    if attrs.get("protocol") != "https" or attrs.get("host") != "github.com":
+        return
+    if op == "get":
+        print(f"username=x-access-token\npassword={token([])}")
+    elif op == "erase":
+        path = cache_path([])
+        if path and attrs.get("password") and read_cache(path) == attrs["password"]:
+            path.unlink(missing_ok=True)
+
+
+def main(argv):
+    if argv[:1] == ["credential"]:
+        if len(argv) != 2:
+            die("usage: gh-broker-token credential get|store|erase", 2)
+        credential(argv[1])
+        return
+    repos = []
+    while argv:
+        if argv[0] == "--repo" and len(argv) > 1 and argv[1].count("/") == 1:
+            repos.append(argv[1])
+            argv = argv[2:]
+        else:
+            die("usage: gh-broker-token [--repo owner/name]... | credential get|store|erase", 2)
+    print(token(repos))
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
+{{- end }}

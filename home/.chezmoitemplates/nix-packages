@@ -1,0 +1,7 @@
+{{- /* nixpkgs attribute paths for this host as a JSON list: the layers of
+   .chezmoidata/nix.yaml packages that apply here (.chezmoitemplates/layers),
+   plus the private data's nix.packages (.chezmoitemplates/private-data). */ -}}
+{{- $pkgs := includeTemplate "layers" (dict "ctx" . "from" .nix.packages) | fromJson -}}
+{{- $p := includeTemplate "private-data" . | fromYaml -}}
+{{- $pkgs = concat $pkgs $p.nix.packages -}}
+{{- $pkgs | sortAlpha | uniq | toJson -}}

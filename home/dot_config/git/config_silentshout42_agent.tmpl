@@ -1,0 +1,9 @@
+{{- if .agents.silentshout42.signing_key -}}
+; Coding agents' overlay on config_silentshout42 (config_agent): same author,
+; signed with the account's agent key, ~/.ssh/{{ .agents.silentshout42.name }}
+; (agents.silentshout42), which ssh-sign uses without approval, instead of the
+; human's key in 1Password. Pushes go over HTTPS with its token (gh shim).
+
+[user]
+  signingkey = {{ .chezmoi.homeDir }}/.ssh/{{ .agents.silentshout42.name }}.pub
+{{ end -}}

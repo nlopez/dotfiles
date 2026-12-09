@@ -1,0 +1,7 @@
+{{- /* PATH prefix for scripts that call agent CLIs (claude, wt): matches the
+   order ~/.config/shell/env builds, plus Homebrew (which env leaves to
+   zprofile). The shims dir comes first so the `gh` shim and others
+   beat their Nix binaries. Use:
+   export PATH="{{ includeTemplate "agent-path" . }}:$PATH" */ -}}
+{{- .chezmoi.homeDir }}/.local/bin/shims:{{ .chezmoi.homeDir }}/.local/bin:{{ .chezmoi.homeDir }}/.local/share/mise/shims:{{ includeTemplate "nix-profile" . }}/bin{{ if eq .chezmoi.os "darwin" }}:{{ .packages.darwin.brew_prefix }}/bin{{ end }}
+{{- /**/ -}}

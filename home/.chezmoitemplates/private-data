@@ -1,0 +1,28 @@
+{{- /* YAML of the private values, merged over empty defaults so every key below
+     exists. Use: {{ $p := includeTemplate "private-data" . | fromYaml }}
+     Machines with age configured (.encryption) decrypt .private/home.yaml.age.
+     Others get only the defaults. Edit with chezmoi decrypt/encrypt. */ -}}
+{{- $defaults := `
+onepassword_account: ""
+mcp_servers: {}
+mcp_retired: []
+git:
+  nlopez_gitdirs: []
+gh_routes: {}
+worktrunk_projects: []
+scan_patterns: []
+local_models:
+  omlx_api_key: ""
+nix:
+  packages: []
+claude:
+  plugins: []
+engram_cloud:
+  tls_cert: ""
+  tls_key: ""
+` | fromYaml -}}
+{{- $raw := "{}" -}}
+{{- if .encryption -}}
+{{-   $raw = include ".private/home.yaml.age" | decrypt -}}
+{{- end -}}
+{{- mergeOverwrite $defaults ($raw | fromYaml) | toYaml -}}

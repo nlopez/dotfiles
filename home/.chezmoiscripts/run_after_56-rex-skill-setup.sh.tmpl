@@ -1,0 +1,17 @@
+#!/bin/bash
+
+# Install Rex's skill and hooks into the agents on this machine, and update
+# them to match the installed Rex version. Runs on every apply: setup changes
+# nothing when they are current, and dot_claude/modify_settings.json.tmpl keeps
+# the hooks it adds. Session naming keeps the choice each agent was set up
+# with (rex skill setup --session-naming[=false] changes it).
+
+set -eufo pipefail
+
+{{ template "rex-bin" }}
+[ -n "$REX" ] || exit 0
+
+out="$("$REX" skill setup 2>&1)" || {
+  printf '%s\n' "$out" >&2
+  exit 1
+}

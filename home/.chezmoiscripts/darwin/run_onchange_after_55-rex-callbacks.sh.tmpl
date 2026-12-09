@@ -1,0 +1,16 @@
+#!/bin/bash
+
+# Run rex-callbacks at login via the LaunchAgent in
+# Library/LaunchAgents/com.local.rex-callbacks.plist, and restart it when the
+# plist, the watcher, or callbacks.lua changes.
+# {{ include "Library/LaunchAgents/com.local.rex-callbacks.plist.tmpl" | sha256sum }}
+# {{ include "dot_local/bin/executable_rex-callbacks.tmpl" | sha256sum }}
+# {{ include "dot_config/rex/callbacks.lua" | sha256sum }}
+
+set -eufo pipefail
+
+{{ template "launchd-reload" }}
+
+mkdir -p "${XDG_STATE_HOME:-$HOME/.local/state}/rex-callbacks"
+launchd_reload "gui/$(id -u)" "com.local.rex-callbacks" \
+  "$HOME/Library/LaunchAgents/com.local.rex-callbacks.plist"

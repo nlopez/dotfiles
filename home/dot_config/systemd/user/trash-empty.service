@@ -1,0 +1,6 @@
+[Unit]
+Description=Delete files trashed more than 30 days ago
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/state/nix/profiles/dotfiles/bin/trash-empty -f 30

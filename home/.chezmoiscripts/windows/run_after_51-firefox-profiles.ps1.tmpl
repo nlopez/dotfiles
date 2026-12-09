@@ -1,0 +1,91 @@
+{{- $deviceName := includeTemplate "hostname" . -}}
+# Copies .chezmoitemplates/firefox/ into every Firefox profile listed in
+# profiles.ini, including scoop's profile outside Profiles\. Profile directory
+# names are random per machine, so these can't be plain target files.
+# Firefox sends the Sync device name to the account only when it registers the
+# device, so a signed-in profile whose stamp file doesn't hold the current name
+# gets its registration cleared to force that on the next launch.
+$ErrorActionPreference = 'Stop'
+$root = Join-Path $env:APPDATA 'Mozilla\Firefox'
+$ini = Join-Path $root 'profiles.ini'
+if (-not (Test-Path $ini)) {
+  return
+}
+
+$files = @{
+  'chrome\userChrome.css' = @'
+{{ include ".chezmoitemplates/firefox/userChrome.css" }}
+'@
+  'user.js' = @'
+{{ includeTemplate "firefox/user.js.tmpl" . }}
+'@
+}
+$deviceName = '{{ $deviceName }}'
+$stampName = '.chezmoi-fxa-device-name'
+
+# Each [ProfileN] section has Path= and IsRelative= (relative to $root).
+$profiles = @()
+$section = $null
+foreach ($line in Get-Content $ini) {
+  if ($line -match '^\[(.+)\]$') {
+    $section = $null
+    if ($Matches[1] -like 'Profile*') {
+      $section = @{}
+      $profiles += $section
+    }
+  } elseif ($section -and $line -match '^(\w+)=(.*)$') {
+    $section[$Matches[1]] = $Matches[2]
+  }
+}
+
+$firefoxRunning = [bool](Get-Process firefox -ErrorAction SilentlyContinue)
+$wrote = $false
+foreach ($p in $profiles) {
+  $dir = $p.Path -replace '/', '\'
+  if ($p.IsRelative -eq '1') {
+    $dir = Join-Path $root $dir
+  }
+  if (-not (Test-Path $dir -PathType Container)) {
+    continue
+  }
+
+  foreach ($rel in $files.Keys) {
+    $path = Join-Path $dir $rel
+    $want = $files[$rel]
+    if ((Test-Path $path) -and ([IO.File]::ReadAllText($path) -ceq $want)) {
+      continue
+    }
+    New-Item -ItemType Directory -Force (Split-Path $path) | Out-Null
+    [IO.File]::WriteAllText($path, $want)
+    "firefox: wrote $path"
+    $wrote = $true
+  }
+
+  $account = Join-Path $dir 'signedInUser.json'
+  $stamp = Join-Path $dir $stampName
+  if (-not (Test-Path $account)) {
+    continue
+  }
+  if ((Test-Path $stamp) -and ([IO.File]::ReadAllText($stamp) -ceq $deviceName)) {
+    continue
+  }
+  # Clearing device.registrationVersion makes Firefox re-register this device,
+  # with the device name from user.js, on its next launch. Firefox rewrites
+  # signedInUser.json while running, so wait until it's closed.
+  if ($firefoxRunning) {
+    [Console]::Error.WriteLine("$([char]27)[38;5;208m==> firefox: quit Firefox and re-run chezmoi apply to set the Sync device name to $deviceName$([char]27)[0m")
+    continue
+  }
+  Copy-Item $account "$account.bak" -Force
+  [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+  $updated = (jq 'del(.accountData.device.registrationVersion)' "$account.bak") -join "`n"
+  if ($LASTEXITCODE) {
+    throw "jq failed on $account"
+  }
+  [IO.File]::WriteAllText($account, $updated + "`n")
+  [IO.File]::WriteAllText($stamp, $deviceName)
+  "firefox: $dir re-registers as $deviceName on next launch"
+}
+if ($wrote) {
+  {{ template "firefox-restart-notice.ps1" "user.js and userChrome.css" }}
+}

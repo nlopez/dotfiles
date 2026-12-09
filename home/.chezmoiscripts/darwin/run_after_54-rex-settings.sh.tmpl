@@ -1,0 +1,37 @@
+#!/bin/bash
+# Apply .chezmoidata/rex.yaml's macOS settings to this Mac's Rex app, through
+# its client.setting.* actions. Acts only when the list differs from the last
+# one applied in full (a stamp file), so a closed app or a font that is not
+# installed yet is retried on the next apply.
+
+set -uo pipefail
+
+export PATH="{{ includeTemplate "nix-profile" . }}/bin:$PATH"
+{{ template "rex-bin" }}
+[ -n "$REX" ] && command -v jq >/dev/null || exit 0
+
+stamp="${XDG_STATE_HOME:-$HOME/.local/state}/rex/settings.sha256"
+want='{{ .rex.settings.darwin | toJson | sha256sum }}'
+[ "$(cat "$stamp" 2>/dev/null)" = "$want" ] && exit 0
+
+client=$(env -u REX_SERVER "$REX" --autostart=false client ls --json 2>/dev/null |
+  jq -r 'first(.clients[] | select(.info.kind == "app" and .principal.transport == "unix") | .client_id) // empty')
+if [ -z "$client" ]; then
+  echo "rex-settings: the Rex app isn't running; applying on the next apply"
+  exit 0
+fi
+
+failed=0
+set_one() {
+  env -u REX_SERVER "$REX" --autostart=false -C "$client" "do" "client.setting.$1" --args "$2" >/dev/null || failed=1
+}
+{{- range $name, $value := .rex.settings.darwin }}
+set_one {{ $name | squote }} {{ dict "value" $value | toJson | squote }}
+{{- end }}
+
+if [ "$failed" -ne 0 ]; then
+  echo "rex-settings: some settings failed (above); retrying on the next apply" >&2
+  exit 0
+fi
+mkdir -p "$(dirname "$stamp")" && echo "$want" >"$stamp"
+echo "rex-settings: applied {{ len .rex.settings.darwin }} settings to the Rex app"

@@ -1,0 +1,124 @@
+#!/usr/bin/env bash
+# delegate-claude: run a claude-freehand session on a prompt file inside a linked git worktree, with
+# --dangerously-skip-permissions. agent-guard still checks every Bash call the session makes.
+#
+# usage:
+#   delegate-claude [--effort <level>] [--model <model>] <worktree> <prompt-file>
+#       Headless: print mode (-p); the session's output goes to stdout.
+#   delegate-claude --rex <name> [--effort <level>] [--model <model>] <worktree> <prompt-file>
+#       Opens a background Rex window that runs --interactive and prints the window's JSON.
+#   delegate-claude --interactive <name> [--effort <level>] [--model <model>] <worktree> <prompt-file>
+#       Interactive session named <name> in this terminal.
+#
+# Defaults: --model claude-opus-5-5, --effort high (low, medium, high, xhigh or max).
+# <worktree> must be a linked worktree (.git is a file), never a main checkout.
+#
+# Headless and --interactive runs keep a status file at
+# ${DELEGATE_STATUS_DIR:-${XDG_STATE_HOME:-~/.local/state}/delegate-claude}/<pid>.json, which the
+# session's meter hook updates after each tool call and statusline.ts shows; it is removed on exit.
+set -euo pipefail
+
+usage() {
+  sed -n '2,/^set -euo/{/^set -euo/d;s/^# \{0,1\}//;p;}' "$0"
+}
+
+die() {
+  echo "delegate-claude: $*" >&2
+  exit 2
+}
+
+model="claude-opus-5-5"
+effort="high"
+rex_name=""
+interactive_name=""
+rex=0
+interactive=0
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -h | --help)
+      usage
+      exit 0
+      ;;
+    --model | --effort | --rex | --interactive)
+      [[ $# -ge 2 ]] || die "$1 needs a value"
+      case "$1" in
+        --model) model="$2" ;;
+        --effort) effort="$2" ;;
+        --rex)
+          rex=1
+          rex_name="$2"
+          ;;
+        --interactive)
+          interactive=1
+          interactive_name="$2"
+          ;;
+      esac
+      shift 2
+      ;;
+    --)
+      shift
+      break
+      ;;
+    -*) die "unknown option: $1 (see --help)" ;;
+    *) break ;;
+  esac
+done
+
+[[ -n "$model" ]] || die "--model must not be empty"
+case "$effort" in
+  low | medium | high | xhigh | max) ;;
+  *) die "--effort must be low, medium, high, xhigh or max, not '$effort'" ;;
+esac
+[[ $rex == 0 || $interactive == 0 ]] || die "--rex and --interactive can't be used together"
+[[ $rex == 0 || -n "$rex_name" ]] || die "--rex needs a non-empty name"
+[[ $interactive == 0 || -n "$interactive_name" ]] || die "--interactive needs a non-empty name"
+[[ $# -eq 2 ]] || die "expected <worktree> <prompt-file>, got $# argument(s) (see --help)"
+
+worktree="$1"
+prompt_file="$2"
+[[ -d "$worktree" ]] || die "not a directory: $worktree"
+[[ -f "$worktree/.git" ]] || die "not a linked git worktree (.git is not a file): $worktree"
+[[ -f "$prompt_file" && -r "$prompt_file" && -s "$prompt_file" ]] ||
+  die "prompt file is missing, unreadable or empty: $prompt_file"
+
+worktree="$(cd -- "$worktree" && pwd)"
+prompt_file="$(cd -- "$(dirname -- "$prompt_file")" && pwd)/$(basename -- "$prompt_file")"
+
+if [[ $rex == 1 ]]; then
+  self="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
+  exec rex window new "$rex_name" -c "$worktree" --focus=false --keep-open --json -- \
+    "$self" --interactive "$rex_name" --model "$model" --effort "$effort" -- "$worktree" "$prompt_file"
+fi
+
+prompt="$(cat -- "$prompt_file")"
+cd "$worktree"
+
+if [[ $interactive == 1 ]]; then
+  label="$interactive_name"
+else
+  label="$(git -C "$worktree" branch --show-current 2> /dev/null || true)"
+  [[ -n "$label" ]] || label="$(basename -- "$worktree")"
+fi
+state_dir="${DELEGATE_STATUS_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/delegate-claude}"
+mkdir -p -- "$state_dir"
+state_file="$state_dir/$$.json"
+trap 'rm -f -- "$state_file" "${state_file}.tmp"' EXIT
+now_ms=$(($(date +%s) * 1000))
+jq -n --argjson pid "$$" --arg name "$label" --arg worktree "$worktree" --arg effort "$effort" \
+  --arg model "$model" --argjson now "$now_ms" \
+  '{pid: $pid, name: $name, worktree: $worktree, effort: $effort, model: $model, started_at: $now,
+    updated_at: $now, turn: 0, context_tokens: 0, cost_usd: null, activity: "starting"}' \
+  > "${state_file}.tmp"
+mv -f -- "${state_file}.tmp" "$state_file"
+export DELEGATE_STATUS_FILE="$state_file"
+
+# Not exec: the EXIT trap has to run to remove the status file.
+rc=0
+if [[ $interactive == 1 ]]; then
+  claude-freehand --dangerously-skip-permissions --model "$model" --effort "$effort" \
+    -n "$interactive_name" -- "$prompt" || rc=$?
+else
+  claude-freehand --dangerously-skip-permissions --model "$model" --effort "$effort" -p -- "$prompt" || rc=$?
+fi
+exit "$rc"

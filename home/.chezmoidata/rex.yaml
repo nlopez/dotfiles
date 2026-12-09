@@ -1,0 +1,36 @@
+# Rex app settings for every Mac and every home Windows machine, taken from
+# akane. Rex has no config file for app settings yet (rex.set covers only
+# resume rules), so
+# run_after_*-rex-settings applies each one through the local app's
+# client.setting.<name> action whenever this list changes. macOS and Windows
+# name their settings differently: `rex -C <client> actions` lists them, and
+# `--json` shows each one's allowed values.
+rex:
+  settings:
+    darwin:
+      terminal.typography.font: IosevkaTerm Nerd Font Mono
+      terminal.typography.size: 16
+      themes.dark.palette: cathode-amber
+      themes.light.palette: porcelain-morning
+      interface.splits_focus.focus_follows_mouse: true
+      interface.splits_focus.autobalance: false
+      interface.active_panes.fade: both
+      interface.panes.density: comfortable
+      interface.panes.headers: always_show
+      interface.toolbar.auto_hide_toolbar: always_show
+      interface.tabs.color: never
+      terminal.colors.display_p3: false
+    windows:
+      # Windows names the family IosevkaTerm NFM; Rex lists fonts installed
+      # while it was running only after a restart.
+      font_family: IosevkaTerm NFM
+      font_size: 16
+      dark_theme_color_palette: cathode_amber
+      light_theme_color_palette: porcelain_morning
+      focus_follows_mouse: true
+      autobalance_splits: false
+      pane_style: comfortable
+      pane_header_visibility: always
+      interface.tabs.color: never
+      # The Mac's tabs are vertical, in a sidebar on the left.
+      tab_placement: left

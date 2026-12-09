@@ -1,0 +1,13 @@
+# Managed by chezmoi.
+# Espanso match basics: https://espanso.org/docs/configuration/basics/
+{{- $matches := includeTemplate "layers" (dict "ctx" . "from" .espanso.matches) | fromJson }}
+matches:
+{{- range $m := $matches }}
+  - replace: {{ $m.replace | quote }}
+{{- $triggers := index $m "triggers" }}
+{{- if $triggers }}
+    triggers: [{{ range $i, $t := $triggers }}{{ if $i }}, {{ end }}{{ $t | quote }}{{ end }}]
+{{- else }}
+    triggers: [{{ (index $m "trigger") | quote }}]
+{{- end }}
+{{- end }}

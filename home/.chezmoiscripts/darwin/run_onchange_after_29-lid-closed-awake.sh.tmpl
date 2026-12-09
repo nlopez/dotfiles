@@ -1,0 +1,61 @@
+#!/bin/bash
+
+# Keeps home Macs awake with the lid closed while on AC power, so agents
+# keep running. A root LaunchDaemon sets `pmset disablesleep` to match the power
+# source whenever `notifyutil` sees a power-source change, and every 60 seconds
+# as a fallback. disablesleep has no per-source setting, and leaving it on under
+# battery would keep a closed Mac awake in a bag.
+# Whether each source sleeps on lid close comes from the SleepOnAC and
+# SleepOnBattery booleans in /Library/Preferences/com.local.lid-closed-awake
+# (default: AC stays awake, battery sleeps); `lid-sleep` edits them.
+# The notification is watched with notifyutil rather than LaunchEvents, because
+# launchd stops delivering events to a job that never consumes them with
+# xpc_set_event_stream_handler(3).
+# macOS only sleeps on the lid-close event, so a Mac closed on AC and then
+# unplugged is put to sleep explicitly.
+
+set -eufo pipefail
+
+LABEL="com.local.lid-closed-awake"
+PLIST="/Library/LaunchDaemons/${LABEL}.plist"
+
+tmp="$(mktemp)"
+trap 'rm -f "$tmp"' EXIT
+cat >"$tmp" <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.local.lid-closed-awake</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>-c</string>
+    <string>apply() {
+  key=SleepOnBattery; def=1
+  /usr/bin/pmset -g ps | /usr/bin/grep -q "'AC Power'" &amp;&amp; key=SleepOnAC def=0
+  sleeps=$(/usr/bin/defaults read /Library/Preferences/com.local.lid-closed-awake "$key" 2>/dev/null || echo "$def")
+  want=1; [ "$sleeps" = 1 ] &amp;&amp; want=0
+  have=$(/usr/bin/pmset -g | /usr/bin/awk '/SleepDisabled/ {print $2}')
+  [ "${have:-0}" = "$want" ] &amp;&amp; return
+  /usr/bin/pmset -a disablesleep "$want"
+  [ "$want" = 0 ] &amp;&amp; /usr/sbin/ioreg -r -k AppleClamshellState -d 4 | /usr/bin/grep -q '"AppleClamshellState" = Yes' &amp;&amp; /usr/bin/pmset sleepnow
+}
+while :; do apply; /bin/sleep 60; done &amp;
+poller=$!
+/usr/bin/notifyutil -w com.apple.system.powersources.source | while read -r _; do apply; done
+kill "$poller"</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+</dict>
+</plist>
+EOF
+
+{{ template "sudo-notice" "install a LaunchDaemon that keeps the Mac awake with the lid closed on AC power" }}
+{{ template "launchd-reload" }}
+sudo install -m 0644 -o root -g wheel "$tmp" "$PLIST"
+launchd_reload system "$LABEL" "$PLIST" sudo

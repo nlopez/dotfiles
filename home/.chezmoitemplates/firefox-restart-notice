@@ -1,0 +1,5 @@
+{{- /* Shell line that warns in orange, while Firefox is running, that a change
+   waits for its restart. Firefox reads policies and user.js only at startup.
+   Usage: {{ template "firefox-restart-notice" "<what changed>" }} */ -}}
+if pgrep -xq firefox; then printf '\033[38;5;208m==> firefox: restart Firefox to apply %s\033[0m\n' {{ quote . }} >&2; fi
+{{- /* trims the file's final newline */ -}}

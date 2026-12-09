@@ -1,0 +1,121 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:best-practices"],
+  "timezone": "America/New_York",
+  "schedule": ["before 9am"],
+  "semanticCommits": "enabled",
+  "minimumReleaseAge": "7 days",
+  "minimumReleaseAgeBehaviour": "timestamp-required",
+  "internalChecksFilter": "strict",
+  "automerge": true,
+  "automergeType": "pr",
+  "automergeStrategy": "squash",
+  "ignoreTests": true,
+  "pre-commit": {
+    "enabled": true
+  },
+  "vulnerabilityAlerts": {
+    "enabled": true,
+    "minimumReleaseAge": null,
+    "automerge": false,
+    "labels": ["security"]
+  },
+  "mise": {
+    "managerFilePatterns": ["/(^|/)home/\\.chezmoitemplates/mise/[^/]+\\.toml$/"]
+  },
+  "customManagers": [
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/(^|/)home/\\.chezmoiexternal\\.toml\\.tmpl$/"],
+      "matchStrings": [
+        "renovate: datasource=(?<datasource>github-releases) depName=(?<depName>[^\\s]+)[^\\n]*\\n[^\\n]*:= \"(?<currentValue>v?\\d[^\"]+)\""
+      ]
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/(^|/)home/\\.chezmoidata/mcp\\.yaml$/",
+        "/(^|/)home/dot_pi/agent/modify_settings\\.json\\.tmpl$/"
+      ],
+      "matchStrings": ["npm:(?<packageName>(?:@[^/]+/)?[^@\\s\"]+)@(?<currentValue>[0-9][^\\s\",]+)"],
+      "datasourceTemplate": "npm"
+    },
+    {
+      "customType": "regex",
+      "description": "nixpkgs revision the Nix package set is built from",
+      "managerFilePatterns": ["/(^|/)home/\\.chezmoidata/nix\\.yaml$/"],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>git-refs) packageName=(?<packageName>\\S+) branch=(?<currentValue>\\S+)\\s+nixpkgs_rev: (?<currentDigest>[0-9a-f]{40})"
+      ],
+      "depNameTemplate": "nixpkgs"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Enforce 7-day cooldown on npm (overrides 3-day security:minimumReleaseAgeNpm in config:best-practices)",
+      "matchDatasources": ["npm"],
+      "minimumReleaseAge": "7 days"
+    },
+    {
+      "matchManagers": ["custom.regex"],
+      "matchFileNames": ["home/.chezmoiexternal.toml.tmpl"],
+      "groupName": "chezmoi externals"
+    },
+    {
+      "description": "age decrypts all .age secrets; review its updates manually",
+      "matchManagers": ["custom.regex"],
+      "matchFileNames": ["home/.chezmoiexternal.toml.tmpl"],
+      "matchDepNames": ["FiloSottile/age"],
+      "groupName": null,
+      "automerge": false
+    },
+    {
+      "matchManagers": ["custom.regex"],
+      "matchFileNames": ["home/.chezmoidata/mcp.yaml"],
+      "groupName": "mcp packages"
+    },
+    {
+      "description": "Vendor/single-binary mise GitHub releases use a 3-day cooldown",
+      "matchManagers": ["mise"],
+      "matchDatasources": ["github-releases", "github-tags"],
+      "minimumReleaseAge": "3 days"
+    },
+    {
+      "description": "varlock handles agent secrets; keep the 7-day cooldown",
+      "matchManagers": ["mise"],
+      "matchPackageNames": ["dmno-dev/varlock"],
+      "minimumReleaseAge": "7 days"
+    },
+    {
+      "matchManagers": ["pre-commit"],
+      "groupName": "pre-commit hooks"
+    },
+    {
+      "matchManagers": ["github-actions"],
+      "matchUpdateTypes": ["digest", "patch", "minor"],
+      "groupName": "github-actions"
+    },
+    {
+      "description": "uv lockfile cooldown is enforced via [tool.uv] exclude-newer in pyproject.toml",
+      "matchManagers": ["pep621"],
+      "matchUpdateTypes": ["lockFileMaintenance"],
+      "minimumReleaseAge": null,
+      "schedule": ["before 9am on monday"]
+    },
+    {
+      "description": "nixpkgs-unstable is Hydra-gated and git-refs has no releaseTimestamp; batch weekly and automerge only once .github/workflows/nix-eval.yml passes. Renovate merges itself (platformAutomerge off) because main has no required status checks for GitHub auto-merge to wait on",
+      "matchManagers": ["custom.regex"],
+      "matchDepNames": ["nixpkgs"],
+      "minimumReleaseAge": null,
+      "schedule": ["before 9am on monday"],
+      "automerge": true,
+      "ignoreTests": false,
+      "platformAutomerge": false
+    },
+    {
+      "description": "Never automerge major updates",
+      "matchUpdateTypes": ["major"],
+      "automerge": false
+    }
+  ]
+}

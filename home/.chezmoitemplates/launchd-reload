@@ -1,0 +1,14 @@
+# Reloads a launchd job (LaunchAgent or LaunchDaemon), retrying bootstrap
+# briefly because `bootout` returns before the old job is fully torn down.
+# Usage: launchd_reload <domain> <label> <plist> [sudo]
+launchd_reload() {
+  local domain="$1" label="$2" plist="$3"
+  local -a ctl=(launchctl)
+  [ "${4:-}" = "sudo" ] && ctl=(sudo launchctl)
+  "${ctl[@]}" bootout "$domain/$label" 2>/dev/null || true
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    "${ctl[@]}" bootstrap "$domain" "$plist" && return 0
+    sleep 1
+  done
+  "${ctl[@]}" bootstrap "$domain" "$plist"
+}

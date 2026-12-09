@@ -1,0 +1,18 @@
+#!/bin/bash
+
+# Agents trash instead of rm (agent-guard), so empty what has sat in the trash
+# for 30 days, daily. Reruns when either unit changes.
+# {{ include "dot_config/systemd/user/trash-empty.service" | sha256sum }}
+# {{ include "dot_config/systemd/user/trash-empty.timer" | sha256sum }}
+
+set -eufo pipefail
+
+# sudo -i and other non-login shells leave XDG_RUNTIME_DIR unset, and
+# systemctl --user finds the user manager's bus there.
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+if ! systemctl --user show-environment >/dev/null 2>&1; then
+  echo "trash-empty: no systemd user manager, skipping" >&2
+  exit 0
+fi
+systemctl --user daemon-reload
+systemctl --user enable --now trash-empty.timer

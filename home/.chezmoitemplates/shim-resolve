@@ -1,0 +1,11 @@
+{{- /* Resolves the real binary for a shim in ~/.local/bin/shims by dropping the
+     shim's own directory from PATH. Sets `real`.
+     Usage: {{ template "shim-resolve" (dict "cmd" "gh") }} */ -}}
+dir=$(cd "$(dirname "$0")" && pwd -P)
+new=; _old_ifs=$IFS; IFS=:; set -f
+for d in $PATH; do
+  [ "$d" = "$dir" ] && continue
+  [ "$(cd "$d" 2>/dev/null && pwd -P)" = "$dir" ] || new=${new:+$new:}$d
+done
+set +f; IFS=$_old_ifs; unset _old_ifs; PATH=$new
+real=$(command -v {{ .cmd }}) || { echo "{{ .cmd }}: no real {{ .cmd }} found on PATH" >&2; exit 127; }

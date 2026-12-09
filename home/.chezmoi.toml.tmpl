@@ -1,0 +1,121 @@
+{{/* Machine kind: exactly one entry of .chezmoidata/kinds.yaml, persisted in local config.
+     .chezmoidata is not loaded while this template renders, so it is read with include.
+     The candidates are the kinds for this OS; the kind is asked for only when more than one
+     remains. A config written before kinds existed holds a headless answer instead, and
+     takes the kind it describes. An explicit kind is never a candidate: it applies only
+     when the config names it. */}}
+{{- $kinds := (include ".chezmoidata/kinds.yaml" | fromYaml).kinds -}}
+{{- $choices := list -}}
+{{- $explicit := list -}}
+{{- range $name, $k := $kinds -}}
+{{-   if eq $k.os $.chezmoi.os -}}
+{{-     if index $k "explicit" | default false -}}
+{{-       $explicit = append $explicit $name -}}
+{{-     else -}}
+{{-       $choices = append $choices $name -}}
+{{-     end -}}
+{{-   end -}}
+{{- end -}}
+{{- if not $choices -}}
+{{-   fail (printf "no kind in .chezmoidata/kinds.yaml has os %s" .chezmoi.os) -}}
+{{- end -}}
+{{- $legacy := and (not (hasKey . "kind")) (hasKey . "headless") -}}
+{{- $kind := "" -}}
+{{- if and (hasKey . "kind") (has (index . "kind") $explicit) -}}
+{{-   $kind = .kind -}}
+{{- else if eq (len $choices) 1 -}}
+{{-   $kind = first $choices -}}
+{{- else if hasKey . "kind" -}}
+{{-   $kind = .kind -}}
+{{- else if $legacy -}}
+{{-   range $choices -}}
+{{-     if eq (index $kinds .).headless $.headless }}{{ $kind = . }}{{ end -}}
+{{-   end -}}
+{{-   if not $kind -}}
+{{-     fail (printf "no kind in .chezmoidata/kinds.yaml has os %s and headless %v (this config's headless answer)" .chezmoi.os .headless) -}}
+{{-   end -}}
+{{- else -}}
+{{-   $kind = promptChoiceOnce . "kind" "Which kind of machine is this" $choices -}}
+{{- end -}}
+{{- if not (has $kind (concat $choices $explicit)) -}}
+{{-   fail (printf "kind %q is not one of %v (for os %s); see .chezmoidata/kinds.yaml" $kind $choices .chezmoi.os) -}}
+{{- end -}}
+{{- $headless := (index $kinds $kind).headless -}}
+{{- if and $legacy (ne .headless $headless) -}}
+{{-   fail (printf "config has headless=%v but kind %s has headless=%v" .headless $kind $headless) -}}
+{{- end -}}
+
+{{/* Windows takes only the allowlist in .chezmoiignore: no encrypted files,
+     secrets, or bash hooks. Headless machines have no 1Password to fetch the age
+     identity from. */}}
+{{- $windows := eq .chezmoi.os "windows" -}}
+{{- $encryption := and (not $headless) (not $windows) -}}
+
+# Create and chmod targets as if umask were 022, whatever the invoking shell's is.
+# A group-writable umask (e.g. a service's UMask=0007) would otherwise leave
+# ~/.local/share/zsh/completions group-writable, and compinit refuses that fpath.
+umask = 0o022
+
+# ---------------------------------------------------------------------------
+# age post-quantum encryption
+# ---------------------------------------------------------------------------
+# useBuiltinAge = false forces use of the external age binary (v1.3+) which
+# has native ML-KEM-768 + X25519 hybrid (PQ) support.
+# Skipped on headless — no 1Password to fetch the identity key.
+{{- if $encryption }}
+encryption    = "age"
+useBuiltinAge = false
+
+[age]
+{{- if eq .chezmoi.os "darwin" }}
+  # Supplies the identity from the Keychain; it is never on disk.
+  command  = "{{ .chezmoi.workingTree }}/scripts/age-keychain.sh"
+{{- else }}
+  identity = "{{ .chezmoi.homeDir }}/.local/share/chezmoi-age/identity.txt"
+{{- end }}
+  recipientsFile = "{{ .chezmoi.homeDir }}/.local/share/chezmoi-age/home-recipient.txt"
+{{- end }}
+
+{{- if and (not $headless) (not $windows) }}
+[onepassword]
+  mode = "account"
+
+[scriptEnv]
+# AGE_KEY_OP_URI is injected into the read-source-state.pre hook (fetch-age-key.sh)
+# so the age private key is on disk before chezmoi decrypts any source files.
+  AGE_KEY_OP_URI = "op://evjh25ux2mnoufaut6qhvm2pdi/xrueqtieq2hj6qydr5m3urcoey/private-key"
+{{- end }}
+
+# Editor — use VS Code with --new-window so --wait actually blocks until the file is closed.
+# On headless machines fall back to $EDITOR / vi.
+{{- if not $headless }}
+[edit]
+  command = "code"
+  args    = ["--new-window", "--wait"]
+{{- end }}
+
+# `chezmoi diff` and `chezmoi status` show target file changes only; scripts
+# would print their whole contents, or an R line, on every run.
+[diff]
+  exclude = ["scripts"]
+
+[status]
+  exclude = ["scripts"]
+
+{{- if and (not $headless) (not $windows) }}
+# Fetch the age identity from 1Password (into the Keychain on macOS) before chezmoi
+# reads (decrypts) source state.
+[hooks.read-source-state.pre]
+  command = "bash"
+  args    = ["{{ .chezmoi.workingTree }}/scripts/fetch-age-key.sh"]
+{{- end }}
+
+# ---------------------------------------------------------------------------
+[data]
+name = "Nick Lopez"
+email = "20211302+nlopez@users.noreply.github.com"
+signingkey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEvDNgTluafxfN++WnyRNqyVO7LfbvpTY5M6N24Kr9dI"
+kind = {{ $kind | quote }}
+
+headless = {{ $headless }}
+encryption = {{ $encryption }}

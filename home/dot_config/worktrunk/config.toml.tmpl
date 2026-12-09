@@ -1,0 +1,19 @@
+# chezmoi:template:left-delimiter="[[" right-delimiter="]]"
+skip-commit-generation-prompt = true
+[[- /* Worktrees live centrally, outside every repo, so parent-directory
+       context discovery (AGENTS.md/CLAUDE.md) only sees the worktree's own
+       files. The <repo>.<branch> leaf keeps the repo name in
+       basename-only status lines. Root matches ghq.root in git/config.tmpl (~/src); trust entries are
+       derived in .chezmoitemplates/trusted-dirs.tmpl. */]]
+worktree-path = "~/src/.worktrees/{{ owner }}/{{ repo }}.{{ branch | sanitize }}"
+
+[post-start]
+copy-ignored = "wt step copy-ignored"
+[[- /* Work repos ship their own worktree-path; override it with the same
+       central layout. The list comes from the private data (.chezmoitemplates/private-data). */]]
+[[- range (includeTemplate "private-data" . | fromYaml).worktrunk_projects ]]
+[projects."[[ . ]]"]
+worktree-path = "~/src/.worktrees/{{ owner }}/{{ repo }}.{{ branch | sanitize }}"
+[[ end ]]
+[list]
+json-schema = 2

@@ -1,0 +1,31 @@
+# Evaluates every Unix kind's Nix profile against a pull request's nixpkgs pin
+# and package list, the same check as the nix-eval pre-commit hook. Renovate's
+# nixpkgs bumps automerge only once this passes (renovate.json).
+name: nix-eval
+on:
+  pull_request:
+    paths:
+    - home/.chezmoidata/nix.yaml
+    - home/.chezmoidata/kinds.yaml
+    - home/dot_config/nix/**
+    - home/.chezmoitemplates/nix-*
+    - home/.chezmoitemplates/layers
+    - home/.chezmoitemplates/selectors
+    - scripts/verify-dotfiles.sh
+    - .github/workflows/nix-eval.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  nix-eval:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+    # chezmoi and trash (the script's cleanup) come from the pinned nixpkgs, so
+    # the eval reuses the same source download.
+    - run: |
+        rev="$(sed -n 's/^  nixpkgs_rev: //p' home/.chezmoidata/nix.yaml)"
+        nix shell "github:NixOS/nixpkgs/$rev#chezmoi" "github:NixOS/nixpkgs/$rev#trash-cli" \
+          --command scripts/verify-dotfiles.sh nix-eval

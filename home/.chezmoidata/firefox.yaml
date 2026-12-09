@@ -1,0 +1,42 @@
+# Cross-platform Firefox enterprise policies.
+# macOS writes them under org.mozilla.firefox (with EnterprisePoliciesEnabled: true)
+# via .chezmoiscripts/darwin/run_after_configure-defaults.sh.tmpl.
+# Windows writes them to distribution\policies.json via
+# .chezmoiscripts/windows/run_onchange_after_60-firefox-policies.ps1.tmpl.
+# Reference: https://firefox-admin-docs.mozilla.org/reference/policies/
+firefox:
+  policies:
+    # Every AI feature, Translations included.
+    AIControls:
+      Default:
+        Value: blocked
+        Locked: true
+    # Only prefs under the prefixes listed at
+    # https://firefox-admin-docs.mozilla.org/reference/policies/preferences/
+    # Status "user" persists after removal here; remove with Status "clear".
+    Preferences:
+      # Load chrome/userChrome.css
+      toolkit.legacyUserProfileCustomizations.stylesheets:
+        Value: true
+        Status: user
+      # Local Network Access tears down HTTP/2 connections to tailnet (100.64/10)
+      # hosts that share an IP, surfacing as "The connection was reset".
+      # https://bugzilla.mozilla.org/show_bug.cgi?id=2058456
+      network.lna.skip-domains:
+        Value: "*.desertbluffs.com"
+        Status: user
+      # Links from other apps open in no container. Otherwise Firefox opens
+      # them in the container of an open tab on the same site, so Finicky's
+      # non-admin sign-ins land in the nlopez-admin container.
+      # https://bugzilla.mozilla.org/show_bug.cgi?id=1874599
+      browser.link.force_default_user_context_id_for_external_opens:
+        Value: true
+        Status: user
+    SearchEngines:
+      Add:
+      - Name: Kagi
+        URLTemplate: "https://kagi.com/search?q={searchTerms}"
+        SuggestURLTemplate: "https://kagi.com/api/autosuggest?q={searchTerms}"
+        IconURL: "https://kagi.com/favicon.ico"
+        Alias: "@kagi"
+      Default: Kagi

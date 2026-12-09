@@ -1,0 +1,1110 @@
+#!/usr/bin/env python3
+"""Single PreToolUse guard for agent tool calls.
+
+Shell commands are refused when they:
+- skip git hooks, disable commit signing, or rebase-merge a PR on GitHub;
+- delete files permanently (`rm`, `find -delete`);
+- stage every change in the work tree (`git add -A`, `git commit -a`) outside a linked worktree;
+- switch the branch of an existing checkout;
+- mutate a repo's main checkout, or remove the worktree holding the session's cwd or
+  the one a Claude Code session started in ($CLAUDE_PROJECT_DIR), which the session's
+  launcher (claude-freehand, or Claude Code for `claude -w`) cleans up when it locked it;
+- use a cloud profile whose name does not end in `read-only`;
+- in a chezmoi source repo (.chezmoiroot): install or remove packages by hand,
+  `chezmoi apply` from a worktree, run chezmoi in a worktree without `-S`, write
+  the main checkout's source through chezmoi, or redirect into a dot file in ~.
+
+File edits are refused in a main checkout, when the added text has comments that
+narrate the edit or the chat, when HCL files name a non-read-only profile, and,
+from a chezmoi source repo, on dot files in ~ that chezmoi renders.
+
+Heredoc bodies and quoted commit/PR message arguments are ignored.
+
+Used by Claude Code and Pi (stdin {"tool_name", "tool_input", "cwd"}; exit 2 with
+the reason on stderr blocks) and Antigravity (stdin {"hookEventName": "PreToolUse",
+"cwd", "toolCall": {"name", "args"}}; stdout {"decision": "deny"|"allow", "reason"}).
+"""
+
+import json
+import os
+import re
+import shlex
+import sys
+from collections.abc import Iterator, Mapping
+
+# A heredoc's body, up to its delimiter line; the rest of the opening line stays.
+HEREDOC = re.compile(r"(?<!<)<<-?[ \t]*(['\"]?)(\w+)\1([^\n]*)(?:\n.*?)??\n[ \t]*\2[ \t]*(?=\n|$|\))", re.S)
+# Quoted values only: an unquoted word after -t or -b may be a command (`xargs -t rm`).
+MESSAGE_ARG = re.compile(
+    r"""(?:\s(?:-m|-b|-t|--message|--body|--title)(?:=|\s+))"""
+    r"""(?:"(?:[^"\\]|\\.)*"|'[^']*'|\$'(?:[^'\\]|\\.)*')"""
+)
+
+
+def strip_heredocs(command: str) -> str:
+    """The command without heredoc bodies; the commands after << on the opening line stay."""
+    return HEREDOC.sub(lambda m: " " + m[3], command)
+
+
+def strip_messages(command: str) -> str:
+    """The command without heredoc bodies and quoted commit/PR message arguments."""
+    return MESSAGE_ARG.sub(" ", strip_heredocs(command))
+
+
+def parse_payload() -> tuple[bool, str, dict, str, bool] | None:
+    """Parse hook JSON from stdin into (is_agy, tool_name, args, cwd, is_claude)."""
+    try:
+        data = json.load(sys.stdin)
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    if "toolCall" in data or data.get("hookEventName") == "PreToolUse":
+        tc = data.get("toolCall") or {}
+        if not isinstance(tc, dict):
+            return None
+        args = tc.get("args") or {}
+        if not isinstance(args, dict):
+            args = {}
+        tool_name = tc.get("name") or ""
+        cwd = args.get("Cwd") or data.get("cwd") or os.getcwd()
+        return True, tool_name, args, cwd, False
+    args = data.get("tool_input") or {}
+    if not isinstance(args, dict):
+        args = {}
+    tool_name = data.get("tool_name") or ""
+    cwd = data.get("cwd") or os.getcwd()
+    # Claude Code names the event and the Bash tool; Pi sends neither.
+    is_claude = data.get("hook_event_name") == "PreToolUse" and tool_name == "Bash"
+    return False, tool_name, args, cwd, is_claude
+
+
+def respond(is_agy: bool, reason: str | None) -> None:
+    """Emit the allow/block verdict in the caller's protocol and exit."""
+    if is_agy:
+        payload = {"decision": "deny", "reason": reason} if reason else {"decision": "allow"}
+        print(json.dumps(payload))
+        sys.exit(0)
+    if reason:
+        print(reason, file=sys.stderr)
+        sys.exit(2)
+    sys.exit(0)
+
+
+# --- git hook and signing bypasses -------------------------------------------
+
+BYPASS_REASON = (
+    "Blocked: this command skips git hooks, disables commit signing, or rebase-merges "
+    "a PR on GitHub (which rewrites the commits without signatures). Commits must be "
+    "signed and hooks must run. To land a PR, fast-forward its signed commits with "
+    "`git push origin HEAD:main`, or squash-merge it if the repo uses squash merges. "
+    "If signing or a hook fails, stop and report the error to the user instead of "
+    "working around it."
+)
+
+# GIT_CONFIG_GLOBAL may name the agent config that shell/env already sets: one shell
+# word, unquoted or double-quoted so $HOME expands, with nothing after it.
+AGENT_GIT_CONFIG = (
+    r"(\"?)(?:\$HOME|\$\{HOME\}|" + re.escape(os.path.expanduser("~")) + r")"
+    r"/\.config/git/config_agent\1(?=$|[\s;&|)])"
+)
+
+BYPASSES = [
+    # Skip signing for one command.
+    re.compile(r"--no-gpg\b"),
+    # Turn signing off via -c, git config, or a GIT_CONFIG_* env pair.
+    re.compile(r"\b(?:commit|tag)\.gpgsign\b['\"]?(?:\s*=\s*|\s+)['\"]?(?:false|no|off|0)\b", re.I),
+    re.compile(r"(?:--unset(?:-all)?|\bunset)\s+(?:--?[\w-]+\s+)*(?:commit|tag)\.gpgsign\b", re.I),
+    # Skip hooks.
+    re.compile(r"\bgit\b.*--no-veri\w*"),
+    re.compile(r"\bgit\b(?:\s+-c\s+\S+)*\s+commit\b[^;&|]*\s-[a-zA-Z]*n[a-zA-Z]*\b"),
+    re.compile(r"\bgit\s+fcommit\b"),
+    re.compile(r"\bcore\.hooksPath\s*=", re.I),
+    # git config [set] core.hooksPath <value>; reads (bare key, --get*) and unsets pass.
+    re.compile(
+        r"\bconfig\b(?![^;&|\n]*\s(?:--get(?:-\w+)?|--unset(?:-all)?|unset|get)\b)"
+        r"[^;&|\n]*\bcore\.hooksPath\s+(?!\d*[<>])[^\s;&|)<>]",
+        re.I,
+    ),
+    # Disable or replace the signing and attribution hooks.
+    re.compile(r"\bhook\.(?:require-signed-\w+|reject-ai-attribution)\."),
+    re.compile(r"\bGIT_CONFIG_(?:NOSYSTEM|COUNT|PARAMETERS|KEY_\d+|VALUE_\d+)\s*="),
+    re.compile(r"\bGIT_CONFIG_GLOBAL\s*=(?!" + AGENT_GIT_CONFIG + ")"),
+    # GitHub rebase merges rewrite the PR's commits on the server, unsigned.
+    re.compile(r"\bgh\s+pr\s+merge\b[^;&|]*\s(?:--rebase\b|-[a-zA-Z]*r[a-zA-Z]*\b)"),
+    re.compile(r"""\bmerge_?method\b['"]?\s*[=:]\s*['"]?rebase\b""", re.I),
+]
+
+
+def bypass_block(text: str) -> str | None:
+    return BYPASS_REASON if any(p.search(text) for p in BYPASSES) else None
+
+
+# --- permanent deletes --------------------------------------------------------
+
+RM_REASON = (
+    "Blocked: rm and find -delete delete permanently. Run `trash <path>...` "
+    "instead; it moves files to the system trash. Do not pass flags such as -rf."
+)
+
+# A command word starts after a separator, a subshell opener, or a wrapper.
+WRAPPER = r"(?:sudo|xargs|exec|command|time|env|nohup)(?:\s+-\w+(?:\s+[^-\s]\S*)?)*"  # with options: sudo -u bob
+START = r"(?:^|[;&|(){`\n]|\$\(|\b(?:" + WRAPPER + r"|then|do|else)\s)\s*"
+RM = re.compile(START + r"\\?(?:/(?:usr/)?bin/)?rm(?=\s|$)")
+EXEC_RM = re.compile(r"-exec(?:dir)?\s+\\?(?:/(?:usr/)?bin/)?rm(?=\s|$)")
+FIND_DELETE = re.compile(r"\bfind\b[^;&|\n]*\s-delete\b")
+
+# Quoted arguments of these commands never run here: grep and sed patterns, and
+# ssh's remote command. A double-quoted one stays when it substitutes a command,
+# which the local shell runs.
+DATA_CMD = re.compile(START + r"(?:\S*/)?(?:grep|egrep|fgrep|rg|sed|ssh)(?=\s)")
+QUOTED = re.compile(r"""'[^']*'|\$'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*\"""")
+
+
+def strip_data_args(text: str) -> str:
+    out, pos = [], 0
+    while m := DATA_CMD.search(text, pos):
+        out.append(text[pos : m.end()])
+        i = m.end()
+        while i < len(text) and text[i] not in ";&|\n)":
+            if q := QUOTED.match(text, i):
+                arg = q.group(0)
+                out.append(arg if arg[0] == '"' and ("$(" in arg or "`" in arg) else " ")
+                i = q.end()
+            else:
+                out.append(text[i])
+                i += 1
+        pos = i
+    out.append(text[pos:])
+    return "".join(out)
+
+
+def rm_block(text: str) -> str | None:
+    text = strip_data_args(text)
+    return RM_REASON if any(p.search(text) for p in (RM, EXEC_RM, FIND_DELETE)) else None
+
+
+# A plain rm at the start of a command becomes trash when its flags are only -r/-R/-f/-d/-v
+# and come before its paths. rm behind a wrapper (sudo, xargs, command), -exec rm, and
+# find -delete stay blocked.
+RM_ARG = r"""(?!-)(?:'[^']*'|"(?:[^"\\]|\\.)*"|[^\s;&|()<>'"])+"""
+RM_PLAIN = re.compile(
+    r"(?P<pre>(?:^|[;&|(){\n]|\b(?:then|do|else)\s)\s*)\\?(?:/(?:usr/)?bin/)?rm"
+    r"(?:\s+-[rRfdv]+)*(?:\s+--)?"
+    r"(?P<args>(?:\s+" + RM_ARG + r")+)"
+    r"(?P<redirects>(?:\s+\d*>>?&?\s*\S+)*)"
+    r"(?=\s*(?:$|[;&|)}\n]))"
+)
+
+
+def rm_to_trash(command: str) -> str | None:
+    """command with each plain rm replaced by trash; None when a heredoc could hold an rm line."""
+    if "<<" in command:
+        return None
+    return RM_PLAIN.sub(lambda m: m["pre"] + "trash --" + m["args"] + m["redirects"], command)
+
+
+# --- blanket staging ----------------------------------------------------------
+
+STAGE_REASON = (
+    "Blocked: this stages every change in a work tree that may hold other "
+    "sessions' unfinished edits. Blanket staging is allowed only in a linked worktree "
+    "the guard can locate (a literal `git -C <worktree>`, `cd <worktree>`, or the session's cwd). "
+    "Elsewhere, stage only the files you changed: `git add <path>...` (check with "
+    "`git status --short` first), then commit without -a."
+)
+
+# `git` plus global options (-C <dir>, -c <k=v>, --no-pager, ...), then the subcommand.
+GIT = r"\bgit(?:\s+(?:-[Cc]\s+\S+|--[\w-]+(?:=\S+)?))*\s+"
+ARGS = r"(?P<args>[^;&|\n)]*)"
+ADD = re.compile(GIT + r"(?:add|stage)\b" + ARGS)
+COMMIT = re.compile(GIT + r"commit\b" + ARGS)
+
+ADD_ALL = re.compile(
+    r"(?:^|\s)(?:--all|--update|-(?!-)[a-zA-Z]*[Au][a-zA-Z]*"
+    r"|['\"]?(?:\.|\./|:/|:\(top\)|\*)['\"]?)(?=\s|$)"
+)
+COMMIT_ALL = re.compile(r"(?:^|\s)(?:--all|-(?!-)[a-zA-Z]*a[a-zA-Z]*)(?=\s|$)")
+
+
+def blanket_stages(text: str) -> int:
+    """How many git add/commit invocations in text stage every change in the work tree."""
+    return sum(1 for m in ADD.finditer(text) if ADD_ALL.search(m["args"])) + sum(
+        1 for m in COMMIT.finditer(text) if COMMIT_ALL.search(m["args"])
+    )
+
+
+def stage_block(text: str, command: str, cwd: str) -> str | None:
+    """Block blanket staging unless every such git command runs in a linked worktree.
+
+    A linked worktree belongs to one session, so staging all of it can't sweep up another
+    session's edits. text finds the staging commands (also behind xargs or other wrappers);
+    each must also show up as a plain git command whose directory resolves to a linked worktree.
+    """
+    wanted = blanket_stages(text)
+    if not wanted:
+        return None
+    isolated = 0
+    for words, here, env in simple_commands(command, cwd):
+        if not (words[0] == "git" or os.path.basename(words[0]) == "git"):
+            continue
+        where, sub, rest = git_target(words, here, env)
+        if sub in ("add", "stage"):
+            pattern = ADD_ALL
+        elif sub == "commit":
+            pattern = COMMIT_ALL
+        else:
+            continue
+        if not any(pattern.fullmatch(arg) for arg in rest):
+            continue
+        if where is None or linked_worktree_info(where) is None:
+            return STAGE_REASON
+        isolated += 1
+    return None if isolated >= wanted else STAGE_REASON
+
+
+# --- branch switches ----------------------------------------------------------
+
+BRANCH_REASON = (
+    "Blocked: this changes the branch of an existing checkout, which the user and "
+    "other sessions share. Leave every checkout on the branch you found it on. Do "
+    "branch work in a worktree of your own: `git worktree add -b <branch> <path> <start>` "
+    "(or `git worktree add <path> <branch>` for an existing branch). For a PR: "
+    "`gh pr checkout <n> --worktree <path>`. To restore "
+    "files, use `git restore <path>` or `git checkout <rev> -- <path>`."
+)
+
+SWITCH = re.compile(GIT + r"switch(?![\w-])" + ARGS)
+CHECKOUT = re.compile(GIT + r"checkout(?![\w-])" + ARGS)
+GH_CHECKOUT = re.compile(r"\bgh\s+pr\s+(?:checkout|co)(?![\w-])" + ARGS)
+PATHSPEC = re.compile(r"(?:^|\s)--(?=\s|$)")
+WORKTREE_FLAG = re.compile(r"(?:^|\s)--worktree(?:=|\s|$)")
+HELP = re.compile(r"(?:^|\s)(?:-h|--help)(?=\s|$)")
+
+
+def branch_block(text: str) -> str | None:
+    def switches(pattern, allowed):
+        args = (m.group("args") for m in pattern.finditer(text))
+        return any(not (HELP.search(a) or allowed.search(a)) for a in args)
+
+    blocked = switches(SWITCH, HELP) or switches(CHECKOUT, PATHSPEC) or switches(GH_CHECKOUT, WORKTREE_FLAG)
+    return BRANCH_REASON if blocked else None
+
+
+# --- main checkouts and worktree self-deletion --------------------------------
+
+WORKTREE_REASON = (
+    "Blocked: {top} is a main checkout, not a linked worktree. Keep work streams "
+    "separate by doing all edits and commits in your own worktree: run "
+    "`git -C {top} worktree add -b <branch> ~/src/.worktrees/<owner>/<repo>.<branch> origin/main`, "
+    "then edit and run git commands there."
+)
+SELF_DELETE_REASON = (
+    "Blocked: removing or moving {wt} would delete this session's working directory and break "
+    "all subsequent shell commands. Leave removal to the user (`git -C {main} worktree remove "
+    "{wt} && git -C {main} branch -d {branch}`), or start multi-worktree sessions from the repo's main "
+    "checkout instead."
+)
+CLAUDE_WORKTREE_REASON = (
+    "Blocked: {wt} is this session's worktree, and the launcher that made it (claude-freehand, or "
+    "Claude Code for `claude -w`) cleans it up when the session exits. Leave it in place; don't hand "
+    "the user a command to remove it."
+)
+
+MUTATING = {
+    "add",
+    "am",
+    "apply",
+    "checkout",
+    "cherry-pick",
+    "clean",
+    "cob",
+    "commit",
+    "fcommit",
+    "hard-reset",
+    "merge",
+    "mv",
+    "rebase",
+    "reset",
+    "restore",
+    "revert",
+    "rm",
+    "sba",
+    "sbu",
+    "squash",
+    "stage",
+    "stash",
+    "switch",
+}
+SHELL_TOOLS = {"Bash", "bash", "run_command"}
+SEPARATORS = {";", "&&", "||", "|", "&", "{", "}"}
+HELP_FLAGS = {"-h", "--help"}
+
+
+def _first_line(path: str) -> str | None:
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.readline().strip()
+    except OSError:
+        return None
+
+
+def read_worktree_gitdir(dotgit: str) -> str | None:
+    """Return the realpath of the `worktrees/<name>` dir if dotgit is a linked worktree gitfile."""
+    first = _first_line(dotgit)
+    if not first or not first.startswith("gitdir:"):
+        return None
+    target = first.split(":", 1)[1].strip()
+    if not os.path.isabs(target):
+        target = os.path.normpath(os.path.join(os.path.dirname(dotgit), target))
+    else:
+        target = os.path.normpath(target)
+    if os.path.basename(os.path.dirname(target)) != "worktrees":
+        return None
+    return os.path.realpath(target)
+
+
+def is_linked_worktree_gitfile(dotgit: str) -> bool:
+    """True when a `.git` file points into a `worktrees/<name>` directory."""
+    return read_worktree_gitdir(dotgit) is not None
+
+
+def read_common_gitdir(gitdir: str) -> str:
+    """Return the realpath of the common .git directory for a worktree gitdir."""
+    rel = _first_line(os.path.join(gitdir, "commondir")) or ""
+    if rel:
+        common = rel if os.path.isabs(rel) else os.path.join(gitdir, rel)
+        return os.path.realpath(common)
+    return os.path.realpath(os.path.dirname(os.path.dirname(gitdir)))
+
+
+def read_head_branch(gitdir: str) -> str | None:
+    """Return the checked-out branch name for a worktree gitdir, or None if detached."""
+    first = _first_line(os.path.join(gitdir, "HEAD"))
+    if not first:
+        return None
+    prefix = "ref: refs/heads/"
+    return first[len(prefix) :] if first.startswith(prefix) else None
+
+
+def _existing_realpath(path: str) -> str | None:
+    d = os.path.abspath(path)
+    while not os.path.isdir(d):
+        parent = os.path.dirname(d)
+        if parent == d:
+            return None
+        d = parent
+    return os.path.realpath(d)
+
+
+def main_checkout_root(path: str) -> str | None:
+    """Return the main checkout root containing path, or None if in a linked worktree or outside git."""
+    d = _existing_realpath(path)
+    while d is not None:
+        dotgit = os.path.join(d, ".git")
+        if os.path.isfile(dotgit):
+            if is_linked_worktree_gitfile(dotgit):
+                return None
+            # Submodule `.git` file: keep walking up to check the superproject.
+        elif os.path.isdir(dotgit):
+            return d
+        parent = os.path.dirname(d)
+        d = None if parent == d else parent
+    return None
+
+
+def linked_worktree_info(path: str) -> tuple[str, str, str | None] | None:
+    """Return (worktree_root, common_gitdir, branch) if path is in a linked worktree, else None."""
+    d = _existing_realpath(path)
+    while d is not None:
+        dotgit = os.path.join(d, ".git")
+        if os.path.isfile(dotgit):
+            gitdir = read_worktree_gitdir(dotgit)
+            if gitdir is not None:
+                return d, read_common_gitdir(gitdir), read_head_branch(gitdir)
+            # Submodule `.git` file: keep walking up to check the superproject.
+        elif os.path.isdir(dotgit):
+            return None
+        parent = os.path.dirname(d)
+        d = None if parent == d else parent
+    return None
+
+
+def repo_common_gitdir(path: str) -> str | None:
+    """Return the realpath of the common .git directory for any checkout containing path."""
+    d = _existing_realpath(path)
+    while d is not None:
+        dotgit = os.path.join(d, ".git")
+        if os.path.isdir(dotgit):
+            return os.path.realpath(dotgit)
+        if os.path.isfile(dotgit):
+            gitdir = read_worktree_gitdir(dotgit)
+            if gitdir is not None:
+                return read_common_gitdir(gitdir)
+        parent = os.path.dirname(d)
+        d = None if parent == d else parent
+    return None
+
+
+SHELL_VAR = re.compile(r"\$(?:\{(\w+)\}|(\w+))")
+ASSIGN = re.compile(r"(\w+)=(.*)", re.S)
+
+
+def expand(arg: str, env: Mapping[str, str] | None = None) -> str | None:
+    """arg with ~ and $NAME expanded, or None when it needs a variable or substitution the guard can't see."""
+    env = os.environ if env is None else env
+    if re.search(r"[$`]", SHELL_VAR.sub("", arg)) or any((a or b) not in env for a, b in SHELL_VAR.findall(arg)):
+        return None
+    return os.path.expanduser(SHELL_VAR.sub(lambda m: env[m[1] or m[2]], arg))
+
+
+def resolve(base: str | None, arg: str, env: Mapping[str, str] | None = None) -> str | None:
+    """base/arg after expansion; None when the result is unknown, so the checks that need a path skip it."""
+    path = expand(arg, env)
+    if path is None or (base is None and not os.path.isabs(path)):
+        return None
+    return os.path.join(base or "", path)
+
+
+def git_target(
+    words: list[str], cwd: str | None, env: Mapping[str, str] | None = None
+) -> tuple[str | None, str | None, list[str]]:
+    """Return (directory, subcommand, rest_args) for a `git ...` word list."""
+    i = 1
+    while i < len(words) and words[i].startswith("-"):
+        tok = words[i]
+        if tok in ("-C", "-c", "--git-dir", "--work-tree", "--namespace") and i + 1 < len(words):
+            if tok == "-C":
+                cwd = resolve(cwd, words[i + 1], env)
+            i += 2
+        elif tok.startswith("-C") and len(tok) > 2:
+            cwd = resolve(cwd, tok[2:], env)
+            i += 1
+        else:
+            i += 1
+    if i >= len(words):
+        return cwd, None, []
+    return cwd, words[i], words[i + 1 :]
+
+
+def wt_remove_target(
+    words: list[str], cwd: str | None, env: Mapping[str, str] | None = None
+) -> tuple[str | None, list[str]] | None:
+    """Return (directory, target_args) for a `wt remove ...` command, or None if not removing."""
+    i = 1
+    while i < len(words) and words[i].startswith("-"):
+        tok = words[i]
+        if tok in HELP_FLAGS:
+            return None
+        if tok in ("-C", "--config", "--base") and i + 1 < len(words):
+            if tok == "-C":
+                cwd = resolve(cwd, words[i + 1], env)
+            i += 2
+        elif tok.startswith("-C") and len(tok) > 2:
+            cwd = resolve(cwd, tok[2:], env)
+            i += 1
+        else:
+            i += 1
+    if i >= len(words) or words[i] != "remove":
+        return None
+    i += 1
+    targets: list[str] = []
+    after_ddash = False
+    while i < len(words):
+        tok = words[i]
+        if after_ddash:
+            targets.append(tok)
+            i += 1
+            continue
+        if tok in HELP_FLAGS:
+            return None
+        if tok == "--":
+            after_ddash = True
+            i += 1
+        elif tok in ("-C", "--config", "--base") and i + 1 < len(words):
+            if tok == "-C":
+                cwd = resolve(cwd, words[i + 1], env)
+            i += 2
+        elif tok.startswith("-C") and len(tok) > 2:
+            cwd = resolve(cwd, tok[2:], env)
+            i += 1
+        elif tok.startswith("-"):
+            i += 1
+        else:
+            targets.append(tok)
+            i += 1
+    return cwd, targets
+
+
+def wt_remove_blocks_self(where: str, targets: list[str], session_wt: tuple[str, str, str | None] | None) -> bool:
+    """True when `wt remove` targets the worktree holding the session's cwd."""
+    if session_wt is None:
+        return False
+    session_root, session_common, session_branch = session_wt
+    if not targets:
+        info = linked_worktree_info(where)
+        return info is not None and info[0] == session_root
+    if repo_common_gitdir(where) != session_common:
+        return False
+    if "@" in targets:
+        info = linked_worktree_info(where)
+        if info is not None and info[0] == session_root:
+            return True
+    return session_branch is not None and session_branch in targets
+
+
+def session_worktrees(cwd: str) -> list[tuple[str, str, str | None]]:
+    """The linked worktrees this session must keep: the one holding its cwd and, for
+    Claude Code, the one it started in. Removing either leaves later shell calls in a
+    directory that no longer exists."""
+    found: list[tuple[str, str, str | None]] = []
+    for path in (cwd, os.environ.get("CLAUDE_PROJECT_DIR")):
+        if path and (info := linked_worktree_info(path)) is not None and info not in found:
+            found.append(info)
+    return found
+
+
+def deletes_session_root(
+    where: str | None, paths: list[str], session_root: str, env: Mapping[str, str] | None = None
+) -> bool:
+    """True when one of paths is session_root or a directory holding it."""
+    for p in paths:
+        if (resolved := resolve(where, p, env)) is None:
+            continue
+        target = os.path.realpath(resolved)
+        if target == session_root or session_root.startswith(target + os.sep):
+            return True
+    return False
+
+
+def session_worktree_taken(
+    words: list[str],
+    here: str | None,
+    env: Mapping[str, str],
+    session_wts: list[tuple[str, str, str | None]],
+) -> tuple[str, str, str | None] | None:
+    """The session worktree that a `wt remove`, `trash` or `mv` command deletes or moves away, if any."""
+    name = os.path.basename(words[0])
+    if name == "wt":
+        parsed = wt_remove_target(words, here, env)
+        if parsed is None or parsed[0] is None:
+            return None
+        return next((w for w in session_wts if wt_remove_blocks_self(parsed[0], parsed[1], w)), None)
+    if name in ("trash", "mv"):
+        paths = [a for a in words[1:] if not a.startswith("-")]
+        if name == "mv":
+            paths = paths[:-1]  # drop the destination, which mv creates
+        return next((w for w in session_wts if deletes_session_root(here, paths, w[0], env)), None)
+    return None
+
+
+def git_worktree_remove_blocks_self(
+    where: str | None,
+    sub: str | None,
+    rest: list[str],
+    session_wt: tuple[str, str, str | None] | None,
+) -> bool:
+    """True when `git worktree remove` or `git worktree move` targets the session's worktree."""
+    if session_wt is None or sub != "worktree" or any(a in HELP_FLAGS for a in rest):
+        return False
+    i = 0
+    while i < len(rest) and rest[i].startswith("-"):
+        i += 1
+    if i >= len(rest) or rest[i] not in ("remove", "move"):
+        return False
+    moving = rest[i] == "move"
+    i += 1
+    targets: list[str] = []
+    after_ddash = False
+    while i < len(rest):
+        tok = rest[i]
+        if after_ddash:
+            targets.append(tok)
+        elif tok == "--":
+            after_ddash = True
+        elif not tok.startswith("-"):
+            targets.append(tok)
+        i += 1
+    if moving:
+        # `git worktree move <worktree> <new-path>`: only the first path is the one moved.
+        targets = targets[:1]
+    session_root, _, _ = session_wt
+    for p in targets:
+        if (resolved := resolve(where, p)) is None:
+            continue
+        target = os.path.realpath(resolved)
+        if target == session_root or session_root.startswith(target + os.sep):
+            return True
+        info = linked_worktree_info(target)
+        if info is not None and info[0] == session_root:
+            return True
+    return False
+
+
+def claude_session_worktree(worktree_root: str) -> bool:
+    """True when a launcher locked the worktree for the session it runs, and cleans it up at exit:
+    claude-freehand's lock reason reads `agent session <branch> (pid <pid>)`, Claude Code's for
+    `claude -w` `claude session <name> (pid <pid> start <ticks>)`."""
+    gitdir = read_worktree_gitdir(os.path.join(worktree_root, ".git"))
+    reason = _first_line(os.path.join(gitdir, "locked")) if gitdir else None
+    return bool(reason and reason.startswith(("agent session ", "claude session ")))
+
+
+def self_delete_message(session_wt: tuple[str, str, str | None]) -> str:
+    """Format the block message for a command that would delete the session's cwd."""
+    session_root, session_common, session_branch = session_wt
+    if claude_session_worktree(session_root):
+        return CLAUDE_WORKTREE_REASON.format(wt=session_root)
+    main = os.path.dirname(session_common) if os.path.basename(session_common) == ".git" else session_common
+    return SELF_DELETE_REASON.format(wt=session_root, main=main, branch=session_branch or "<branch>")
+
+
+def mutates_git(sub: str | None, rest: list[str]) -> bool:
+    if sub not in MUTATING or any(arg in HELP_FLAGS for arg in rest):
+        return False
+    return not (sub == "stash" and rest and rest[0] in ("list", "show"))
+
+
+def simple_commands(command: str, cwd: str) -> Iterator[tuple[list[str], str | None, dict[str, str]]]:
+    """(words, directory, shell variables) for each simple command; directory is None once a cd target is unknown."""
+    cleaned = strip_heredocs(command).replace("\n", " ; ")
+    lexer = shlex.shlex(cleaned, posix=True, punctuation_chars=True)
+    # Shell comments start only at a word boundary; shlex's default would drop everything after $#.
+    lexer.commenters = ""
+    lexer.whitespace_split = True
+    try:
+        tokens = list(lexer)
+    except ValueError:
+        return
+
+    cwd_stack: list[tuple[str | None, dict[str, str]]] = []
+    segments: list[list[str] | str] = []
+    current: list[str] = []
+    for tok in tokens:
+        if tok in ("(", ")"):
+            if current:
+                segments.append(current)
+                current = []
+            segments.append(tok)
+        elif tok in SEPARATORS or set(tok) <= set(";&|"):
+            if current:
+                segments.append(current)
+                current = []
+        else:
+            current.append(tok)
+    if current:
+        segments.append(current)
+
+    # Shell variables assigned earlier in the command; cwd is None once a cd target is unknown.
+    env: dict[str, str] = dict(os.environ)
+    here: str | None = cwd
+    for item in segments:
+        if item == "(":
+            cwd_stack.append((here, dict(env)))
+            continue
+        if item == ")":
+            if cwd_stack:
+                here, env = cwd_stack.pop()
+            continue
+        words = item
+        assigns: list[tuple[str, str]] = []
+        while words and (m := ASSIGN.fullmatch(words[0])):
+            assigns.append((m[1], m[2]))
+            words = words[1:]
+        if words[:1] == ["export"]:
+            assigns = [(m[1], m[2]) for w in words[1:] if (m := ASSIGN.fullmatch(w))]
+            words = []
+        if not words:
+            for name, value in assigns:
+                if (expanded := expand(value, env)) is None:
+                    env.pop(name, None)
+                else:
+                    env[name] = expanded
+            continue
+        if words[0] in ("cd", "pushd"):
+            if len(words) == 1:
+                here = os.path.expanduser("~")
+            elif words[1] != "-":
+                target = words[2] if words[1] == "--" and len(words) > 2 else words[1]
+                here = resolve(here, target, env)
+        else:
+            yield words, here, env
+
+
+def bash_block(command: str, cwd: str) -> str | None:
+    session_wts = session_worktrees(cwd)
+    for words, here, env in simple_commands(command, cwd):
+        if words[0] == "git" or os.path.basename(words[0]) == "git":
+            where, sub, rest = git_target(words, here, env)
+            if where is not None and mutates_git(sub, rest) and (top := main_checkout_root(where)):
+                return WORKTREE_REASON.format(top=top)
+            if sub == "push" and where is not None and chezmoi_checkout(where) and pushes_main(rest):
+                return SHIP_REASON
+            if (
+                sub == "pull"
+                and where is not None
+                and not any(arg in HELP_FLAGS for arg in rest)
+                and chezmoi_checkout(where)
+                and main_checkout_root(where)
+            ):
+                return CHEZMOI_PULL_REASON
+            for session_wt in session_wts:
+                if git_worktree_remove_blocks_self(where, sub, rest, session_wt):
+                    return self_delete_message(session_wt)
+        elif os.path.basename(words[0]) == "gh" and (reason := gh_pr_create_block(words, here)):
+            return reason
+        elif (hit := session_worktree_taken(words, here, env, session_wts)) is not None:
+            return self_delete_message(hit)
+        elif (reason := chezmoi_block(words, here, env)) or (
+            here and chezmoi_checkout(here) and (reason := package_block(words))
+        ):
+            return reason
+    return None
+
+
+# --- chezmoi source repos -----------------------------------------------------
+# A checkout with .chezmoiroot is a dotfiles source: ~ is rendered from it, so
+# changes are declared there and `chezmoi apply` materializes them.
+
+PACKAGE_REASON = (
+    "Blocked: in a chezmoi source repo, installed software is declared, not installed by hand. "
+    "Declare {what} in {where} in your worktree; `chezmoi apply` installs it (and removes what is undeclared)."
+)
+BREW_MUTATE = {"install", "reinstall", "uninstall", "remove", "rm", "upgrade", "tap", "untap", "link", "unlink"}
+NPM_MUTATE = {"install", "i", "add", "uninstall", "remove", "rm", "un"}
+CHEZMOI_WORKTREE_REASON = (
+    "Blocked: `chezmoi {sub}` reads ~/.local/share/chezmoi, not this worktree. Pass `-S {root}` "
+    "(or render with `{root}/scripts/verify-dotfiles.sh`)."
+)
+CHEZMOI_APPLY_REASON = (
+    "Blocked: `chezmoi {sub}` from a worktree writes the shared ~. Preview with "
+    "`chezmoi-fast -S <worktree> apply --dry-run`, render into a sandbox with "
+    "`scripts/verify-dotfiles.sh` (a bare `-D <dir>` still runs the run_ scripts here; add "
+    "`--exclude=scripts`), and apply a worktree to ~ with `scripts/dotfiles.sh apply <worktree>`."
+)
+CHEZMOI_SOURCE_REASON = (
+    "Blocked: `chezmoi {sub}` writes the source tree, and without -S that is the main checkout "
+    "~/.local/share/chezmoi. Run it with `-S <your worktree>`."
+)
+SHIP_REASON = (
+    "Blocked: in a chezmoi source repo, changes land on main only through "
+    "`scripts/dotfiles.sh land <worktree>`, which rebases the branch, validates it, pushes it to main, "
+    "and applies it to ~. Commit on your worktree branch (check it with `scripts/dotfiles.sh check <worktree>`), "
+    "and land it only after the user confirms the change works."
+)
+CHEZMOI_PULL_REASON = (
+    "Blocked: this chezmoi main checkout is the live source; `scripts/dotfiles.sh` updates it. "
+    "Run `scripts/dotfiles.sh start <branch>`, which syncs it and ~ with origin/main and creates "
+    "~/src/.worktrees/nlopez/chezmoi.<branch>, or `scripts/dotfiles.sh sync` from a worktree you already have."
+)
+NO_PR_REASON = (
+    "Blocked: nlopez/dotfiles takes no PRs; changes land directly on main. Apply your worktree with "
+    "`scripts/dotfiles.sh apply <worktree>`, commit on its branch, and once the user confirms the change "
+    "works, land it with `scripts/dotfiles.sh land <worktree>`."
+)
+DOTFILES_REPO = re.compile(r"(?:(?:https?://)?github\.com/)?nlopez/dotfiles(?:\.git)?/?", re.I)
+HOME_EDIT_REASON = (
+    "Blocked: {target} is rendered by chezmoi; a direct edit is lost on the next apply. "
+    "Edit its source in your worktree (`chezmoi -S <worktree> source-path {target}`)."
+)
+CHEZMOI_VALUE_FLAGS = {
+    "-S",
+    "--source",
+    "-D",
+    "--destination",
+    "-c",
+    "--config",
+    "--config-format",
+    "--persistent-state",
+    "-W",
+    "--working-tree",
+    "--cache",
+    "--color",
+    "--mode",
+    "-o",
+    "--output",
+    "-x",
+    "--exclude",
+    "-i",
+    "--include",
+    "--override-data",
+    "--override-data-file",
+}
+HOME_WRITERS = {"apply", "update", "destroy", "purge", "merge", "merge-all"}
+SOURCE_WRITERS = {"add", "re-add", "forget", "chattr", "edit", "import", "merge", "merge-all"}
+SOURCE_READERS = {
+    "apply",
+    "archive",
+    "cat",
+    "diff",
+    "dump",
+    "execute-template",
+    "ignored",
+    "managed",
+    "source-path",
+    "status",
+    "target-path",
+    "unmanaged",
+    "verify",
+}
+# Dot paths under ~ that chezmoi doesn't render: agent memory, plans and artifacts, caches, state.
+HOME_UNMANAGED = (
+    ".claude/projects/",
+    ".claude/plans/",
+    ".gemini/antigravity-cli/brain/",
+    ".cache/",
+    ".local/state/",
+    ".local/share/chezmoi",
+)
+HOME_REDIRECT = re.compile(r"""(?:>>?|\btee\s+(?:-a\s+)?)\s*['"]?(?:~|\$HOME|\$\{HOME\})/(\.[^\s'";|&)]+)""")
+
+
+def chezmoi_checkout(path: str) -> str | None:
+    """The root of the checkout holding path when it is a chezmoi source repo (has .chezmoiroot)."""
+    d = _existing_realpath(path)
+    while d is not None:
+        if os.path.exists(os.path.join(d, ".git")):
+            return d if os.path.isfile(os.path.join(d, ".chezmoiroot")) else None
+        parent = os.path.dirname(d)
+        d = None if parent == d else parent
+    return None
+
+
+def gh_pr_create_block(words: list[str], cwd: str | None) -> str | None:
+    """NO_PR_REASON for `gh pr create` in a chezmoi checkout or with -R/--repo naming nlopez/dotfiles."""
+    positional: list[str] = []
+    repos: list[str] = []
+    args = iter(words[1:])
+    for arg in args:
+        if arg in HELP_FLAGS:
+            return None
+        if arg in ("-R", "--repo"):
+            repos.append(next(args, ""))
+        elif arg.startswith("--repo="):
+            repos.append(arg.removeprefix("--repo="))
+        elif arg.startswith("-R"):
+            repos.append(arg[2:])
+        elif not arg.startswith("-"):
+            positional.append(arg)
+    if positional[:2] != ["pr", "create"]:
+        return None
+    if any(DOTFILES_REPO.fullmatch(repo) for repo in repos) or (cwd and chezmoi_checkout(cwd)):
+        return NO_PR_REASON
+    return None
+
+
+def pushes_main(rest: list[str]) -> bool:
+    """Whether `git push <rest>` names main as a destination (or pushes every branch)."""
+    if any(arg in ("--all", "--mirror", "--branches") for arg in rest):
+        return True
+    refspecs = [arg for arg in rest if not arg.startswith("-")][1:]
+    return any(ref.split(":")[-1].lstrip("+") in ("main", "refs/heads/main") for ref in refspecs)
+
+
+def package_block(words: list[str]) -> str | None:
+    cmd = os.path.basename(words[0])
+    positional = [w for w in words[1:] if not w.startswith("-")]
+    sub = positional[0] if positional else None
+    sub2 = positional[1] if len(positional) > 1 else None
+    is_global = any(w in ("-g", "--global") for w in words[1:])
+    if cmd == "brew" and sub in BREW_MUTATE:
+        what = "it"
+        where = (
+            "nix (`.chezmoidata/nix.yaml`), mise (`.chezmoitemplates/mise/`), or Homebrew "
+            "(`.chezmoidata/darwin/packages.yaml`), in that order of preference"
+        )
+    elif cmd in ("npm", "pnpm", "yarn", "bun") and is_global and sub in NPM_MUTATE:
+        what, where = "the tool", "nix (`.chezmoidata/nix.yaml`) or mise (`.chezmoitemplates/mise/`)"
+    elif cmd == "mise" and is_global and sub in ("use", "u"):
+        what, where = "the tool", "`.chezmoitemplates/mise/`"
+    elif cmd == "nix" and sub == "profile" and sub2 in ("install", "add", "remove", "upgrade"):
+        what, where = "the package", "`.chezmoidata/nix.yaml`"
+    elif cmd == "uv" and sub == "tool" and sub2 == "install":
+        what, where = "the tool", "nix (`.chezmoidata/nix.yaml`) or mise (`.chezmoitemplates/mise/`)"
+    elif cmd == "claude" and sub == "plugin" and sub2 in ("install", "i", "uninstall", "remove", "marketplace"):
+        what, where = "the plugin", "`.chezmoidata/claude.yaml`"
+    else:
+        return None
+    return PACKAGE_REASON.format(what=what, where=where)
+
+
+def chezmoi_args(words: list[str]) -> tuple[str | None, dict[str, str], set[str]]:
+    """(subcommand, {value flag: value}, bare flags) for a chezmoi word list."""
+    sub, values, flags = None, {}, set()
+    i = 1
+    while i < len(words):
+        w = words[i]
+        if w.startswith("--") and "=" in w:
+            name, value = w.split("=", 1)
+            values[name] = value
+        elif w in CHEZMOI_VALUE_FLAGS and i + 1 < len(words):
+            values[w] = words[i + 1]
+            i += 1
+        elif w.startswith("--"):
+            flags.add(w)
+        elif w.startswith("-") and len(w) > 1:
+            flags.update("-" + c for c in w[1:])
+        elif sub is None:
+            sub = w
+        i += 1
+    return sub, values, flags
+
+
+def chezmoi_block(words: list[str], cwd: str | None, env: Mapping[str, str] | None = None) -> str | None:
+    if os.path.basename(words[0]) not in ("chezmoi", "chezmoi-fast"):
+        return None
+    sub, values, flags = chezmoi_args(words)
+    if sub is None or flags & {"-h", "--help"}:
+        return None
+    source = values.get("-S") or values.get("--source")
+    source_dir = resolve(cwd, source, env) if source else None
+    cwd_tree = chezmoi_checkout(cwd) if cwd else None
+    cwd_wt = linked_worktree_info(cwd) if cwd_tree else None
+    source_wt = linked_worktree_info(source_dir) if source_dir and chezmoi_checkout(source_dir) else None
+    dry = bool(flags & {"-n", "--dry-run"})
+    # -D renders elsewhere, but chezmoi still runs the run_ scripts on this machine unless they're excluded.
+    excluded = {t for flag in ("-x", "--exclude") for t in values.get(flag, "").split(",")}
+    sandboxed = ("-D" in values or "--destination" in values) and "scripts" in excluded
+
+    writes_home = sub in HOME_WRITERS or (sub in ("init", "edit") and flags & {"-a", "--apply"})
+    if writes_home and not dry and not sandboxed and (source_wt or cwd_wt):
+        return CHEZMOI_APPLY_REASON.format(sub=sub)
+    if source and source_dir is None:
+        return None
+    if sub in SOURCE_WRITERS and not dry and cwd_tree and not source_wt:
+        return CHEZMOI_SOURCE_REASON.format(sub=sub)
+    if sub in SOURCE_READERS and cwd_wt and source_dir is None:
+        return CHEZMOI_WORKTREE_REASON.format(sub=sub, root=cwd_wt[0])
+    return None
+
+
+def home_target(path: str) -> str | None:
+    """~/<rel> when path is a dot path under ~ that chezmoi may render, else None."""
+    home = os.path.realpath(os.path.expanduser("~"))
+    full = os.path.realpath(path)
+    if not full.startswith(home + os.sep):
+        return None
+    rel = os.path.relpath(full, home).replace(os.sep, "/")
+    if not rel.startswith(".") or any((rel + "/").startswith(p) for p in HOME_UNMANAGED):
+        return None
+    return "~/" + rel
+
+
+def home_redirect_block(command: str, cwd: str) -> str | None:
+    if not chezmoi_checkout(cwd):
+        return None
+    for m in HOME_REDIRECT.finditer(command):
+        if (target := home_target(os.path.join(os.path.expanduser("~"), m.group(1)))) is not None:
+            return HOME_EDIT_REASON.format(target=target)
+    return None
+
+
+# --- read-only cloud profiles -------------------------------------------------
+
+REQUIRED_SUFFIX = "read-only"
+# AWS_PROFILE=value or export AWS_PROFILE=value (quoted or bare)
+ENV_PROFILE = re.compile(r"""\bAWS_(?:DEFAULT_)?PROFILE=["']?([^"'\s;|&)]+)["']?""")
+# --profile value or --profile=value (any cloud CLI)
+FLAG_PROFILE = re.compile(r"""--profile[= ]["']?([^"'\s;|&)]+)["']?""")
+# profile = "value" (HCL, .tfvars)
+HCL_PROFILE = re.compile(r"""\bprofile\s*=\s*["']([^"']+)["']""")
+HCL_FILE = re.compile(r"\.(?:tf|hcl|tfvars)$", re.I)
+
+
+def writable_profiles(profiles: list[str]) -> list[str]:
+    return [p for p in profiles if not p.lower().endswith(REQUIRED_SUFFIX)]
+
+
+def aws_profile_bash_block(text: str) -> str | None:
+    bad = writable_profiles([m for p in (ENV_PROFILE, FLAG_PROFILE) for m in p.findall(text)])
+    if not bad:
+        return None
+    names = ", ".join(json.dumps(p) for p in bad)
+    return f'Blocked: non-read-only profile(s): {names}. Only profiles ending in "read-only" are permitted.'
+
+
+def aws_profile_edit_block(path: str, added: str) -> str | None:
+    if not (path and HCL_FILE.search(path)):
+        return None
+    bad = writable_profiles(HCL_PROFILE.findall(added))
+    if not bad:
+        return None
+    names = ", ".join(json.dumps(p) for p in bad)
+    return (
+        f'Blocked edit to {path}: non-read-only profile(s): {names}. Only profiles ending in "read-only" are permitted.'
+    )
+
+
+# --- comments that narrate the edit or the chat -------------------------------
+
+CHAT_COMMENT_REASON = "Write comments for the code, not the chat"
+CHAT_COMMENT = re.compile(r"(//|#|/\*).*\b(changed from|previously (this|it)|used to be|as requested)\b", re.I)
+
+
+def added_text(args: dict) -> str:
+    """The text an edit or write call adds, across Claude Code, Pi, and Antigravity argument names."""
+    parts: list[str] = []
+    for key in ("new_string", "content", "newText", "Content", "Replacement", "ReplacementContent", "CodeContent"):
+        if isinstance(args.get(key), str):
+            parts.append(args[key])
+    for key, field in (("edits", "new_string"), ("edits", "newText"), ("ReplacementChunks", "ReplacementContent")):
+        for item in args.get(key) or []:
+            if isinstance(item, dict) and isinstance(item.get(field), str):
+                parts.append(item[field])
+    return "\n".join(parts)
+
+
+def edit_block(args: dict, cwd: str) -> str | None:
+    path = (
+        args.get("file_path")
+        or args.get("notebook_path")
+        or args.get("path")
+        or args.get("Path")
+        or args.get("TargetFile")
+        or args.get("TargetPath")
+        or ""
+    )
+    full = resolve(cwd, path) if path else None
+    if full and (top := main_checkout_root(full)):
+        return WORKTREE_REASON.format(top=top)
+    if full and chezmoi_checkout(cwd) and (target := home_target(full)):
+        return HOME_EDIT_REASON.format(target=target)
+    added = added_text(args)
+    if CHAT_COMMENT.search(added):
+        return CHAT_COMMENT_REASON
+    return aws_profile_edit_block(path, added)
+
+
+def shell_block(command: str, cwd: str) -> str | None:
+    stripped = strip_messages(command)
+    return (
+        bypass_block(stripped)
+        or rm_block(stripped)
+        or stage_block(stripped, command, cwd)
+        or branch_block(stripped)
+        or bash_block(command, cwd)
+        or home_redirect_block(stripped, cwd)
+        or aws_profile_bash_block(stripped)
+    )
+
+
+def main() -> None:
+    parsed = parse_payload()
+    if parsed is None:
+        sys.exit(0)
+    is_agy, tool, args, cwd, is_claude = parsed
+    if tool in SHELL_TOOLS:
+        command = args.get("command") or args.get("CommandLine") or ""
+        reason = shell_block(command, cwd)
+        # Claude Code can run a rewritten command, which saves the agent a turn.
+        if reason == RM_REASON and is_claude and (new := rm_to_trash(command)) and shell_block(new, cwd) is None:
+            output = {"hookEventName": "PreToolUse", "updatedInput": {**args, "command": new}}
+            print(json.dumps({"hookSpecificOutput": output}))
+            sys.exit(0)
+    else:
+        reason = edit_block(args, cwd)
+    respond(is_agy, reason)
+
+
+if __name__ == "__main__":
+    main()

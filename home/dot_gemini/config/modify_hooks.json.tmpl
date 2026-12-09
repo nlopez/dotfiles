@@ -1,0 +1,56 @@
+#!/usr/bin/env python3
+# Managed by chezmoi — source: home/dot_gemini/config/modify_hooks.json.tmpl
+# ⚠️  DO NOT EDIT ~/.gemini/config/hooks.json for `agent-guards`, `atuin`, or
+#     `rex-session-start`; they are reset on every `chezmoi apply`. Other
+#     top-level hooks are left untouched.
+#
+# Receives the current hooks.json on stdin, writes the replacement to stdout.
+#
+# Configures: agent-guards (PreToolUse guard shared with Claude Code and Pi),
+#             atuin (PreToolUse/PostToolUse command history recording),
+#             rex-session-start (SessionStart Rex context injection).
+import os
+
+{{ template "json-settings-emit.py" }}
+
+current_raw = sys.stdin.read()
+current = load_settings(current_raw)
+
+bin_dir = os.path.expanduser("~/.local/bin")
+current["agent-guards"] = {
+    "PreToolUse": [
+        {
+            "matcher": "run_command|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content",
+            "hooks": [{"type": "command", "command": os.path.join(bin_dir, "agent-guard")}],
+        },
+    ],
+}
+
+atuin_hook = os.path.expanduser("~/.gemini/config/atuin-hook.py")
+current["atuin"] = {
+    "PreToolUse": [
+        {
+            "matcher": "run_command",
+            "hooks": [{"type": "command", "command": atuin_hook, "timeout": 5}],
+        },
+    ],
+    "PostToolUse": [
+        {
+            "matcher": "run_command",
+            "hooks": [{"type": "command", "command": atuin_hook, "timeout": 5}],
+        },
+    ],
+}
+
+# SessionStart uses a flat handler array (no matcher/hooks wrapper).
+current["rex-session-start"] = {
+    "SessionStart": [
+        {
+            "type": "command",
+            "command": os.path.join(bin_dir, "rex-session-start") + " --agent antigravity",
+            "timeout": 5,
+        },
+    ],
+}
+
+emit_settings(current, current_raw, ensure_ascii=False)

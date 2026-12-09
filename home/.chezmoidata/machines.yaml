@@ -1,0 +1,23 @@
+# Home machines' names, keyed by the hardware ID that .chezmoitemplates/hardware-id
+# prints: the first 16 hex digits of the SHA-256 of the system (SMBIOS) UUID, so the
+# UUID itself stays out of the repo. A home machine listed here takes this name on
+# apply (macOS ComputerName and LocalHostName; Windows computer name, after a
+# restart), and Rex lists it as a host. Windows names are at most 15 characters.
+# Find a new machine's ID with:
+#   chezmoi execute-template '{{ includeTemplate "hardware-id" . }}'
+# Keys are quoted so YAML never reads a hash as a number.
+machines:
+  "f417b65dfaced77f": akane
+  "43cad13e3e002a3e": akane-jr
+  "b9c0bd23843c0f3a": raphael
+tailnet: macaroni-pirate.ts.net
+machine_meta:
+  akane:
+    ssh_user: localuser
+  akane-jr:
+    ssh_user: localuser
+  raphael:
+    wol:
+      mac: c8:7f:54:09:59:f0
+      relay: odroid-lga2
+      broadcast: 192.168.239.255

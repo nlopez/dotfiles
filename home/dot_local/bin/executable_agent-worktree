@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# agent-worktree: give an agent session its own linked worktree, made by worktrunk (wt) at
+# ~/src/.worktrees/<owner>/<repo>.<branch> from a freshly fetched origin default branch, so every
+# harness's sessions share one layout, one setup (wt's pre-start/post-start hooks) and one cleanup rule.
+#
+# usage:
+#   agent-worktree create [<branch>]    from inside a repo: create the worktree, print its path
+#                                       (<branch> defaults to session-<MMDD-HHMMSS>)
+#   agent-worktree finish <path>        remove the worktree and its branch when they hold nothing:
+#                                       no uncommitted or untracked files and no commits missing
+#                                       from origin's default branch; otherwise keep both and say so
+#   agent-worktree hook-create          Claude Code WorktreeCreate hook (stdin {"cwd", "name"})
+#   agent-worktree hook-remove          Claude Code WorktreeRemove hook (stdin {"worktree_path"})
+#
+# Output other than the created path goes to stderr, which the WorktreeCreate hook contract needs.
+set -euo pipefail
+
+die() { echo "agent-worktree: $*" >&2; exit 1; }
+
+default_ref() {
+	git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || echo origin/main
+}
+
+worktree_path() { # <branch>: the linked worktree that has <branch> checked out
+	git worktree list --porcelain | awk -v want="branch refs/heads/$1" '
+		/^worktree / { path = substr($0, 10) }
+		$0 == want { print path; exit }'
+}
+
+create() {
+	local branch="${1:-session-$(date +%m%d-%H%M%S)}" base path
+	git rev-parse --git-dir >/dev/null 2>&1 || die "not in a git repository: $PWD"
+	base="$(default_ref)"
+	# A stale base would start the session behind main; a failed fetch falls back to the cached ref.
+	timeout 15 git fetch --quiet origin "${base#origin/}" >&2 || echo "agent-worktree: fetch failed; using cached $base" >&2
+	if git show-ref --verify --quiet "refs/heads/$branch"; then
+		wt switch --no-cd --yes "$branch" >&2
+	else
+		wt switch --create --no-cd --yes --base "$base" "$branch" >&2
+	fi
+	path="$(worktree_path "$branch")"
+	[[ -n $path && -d $path ]] || die "wt reported no worktree for $branch"
+	echo "$path"
+}
+
+finish() {
+	local wt="${1:?usage: agent-worktree finish <path>}" branch base
+	[[ -d $wt ]] || return 0
+	cd "$wt"
+	branch="$(git branch --show-current)"
+	base="$(default_ref)"
+	git worktree unlock "$wt" 2>/dev/null || true
+	if [[ -n "$(git status --porcelain)" ]]; then
+		echo "agent-worktree: kept $wt: it has uncommitted or untracked files" >&2
+	elif [[ -n $branch ]] && ! git merge-base --is-ancestor HEAD "$base" 2>/dev/null; then
+		echo "agent-worktree: kept $wt: $branch has commits not on $base" >&2
+	else
+		cd /
+		wt -C "$wt" remove --foreground ${branch:+"$branch"} >&2 && echo "agent-worktree: removed $wt" >&2
+	fi
+}
+
+field() { jq -er --arg k "$1" '.[$k]' <<<"$2"; }
+
+case "${1:-}" in
+create) shift; create "$@" ;;
+finish) shift; finish "$@" ;;
+hook-create)
+	input="$(cat)"
+	cd "$(field cwd "$input")"
+	create "$(field name "$input")"
+	;;
+hook-remove)
+	input="$(cat)"
+	finish "$(field worktree_path "$input")"
+	;;
+*) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
+esac

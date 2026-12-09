@@ -1,0 +1,22 @@
+{{- if includeTemplate "has-openshell" . -}}
+[openshell]
+version = 2
+
+[openshell.gateway]
+bind_address   = "127.0.0.1:17670"
+log_level      = "info"
+{{- if eq .chezmoi.os "darwin" }}
+compute_driver = "vm"
+
+[openshell.drivers.vm]
+driver_dir       = "{{ .chezmoi.homeDir }}/.local/lib/openshell"
+state_dir        = "{{ .chezmoi.homeDir }}/.local/state/openshell/vm-driver"
+grpc_endpoint    = "https://127.0.0.1:17670"
+default_image    = "nvcr.io/nvidia/base/ubuntu:24.04"
+vcpus            = 8
+mem_mib          = 16384
+overlay_disk_mib = 16384
+{{- else }}
+compute_driver = "docker"
+{{- end }}
+{{- end }}

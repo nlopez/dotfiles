@@ -1,0 +1,51 @@
+#!/bin/bash
+# gpg.ssh.program. Commits by the {{ .agents.github.login }} machine user
+# (config_nlopez_agent) name OpenBao's transit key, which only
+# git-ssh-sign-openbao signs with, both installed by these dotfiles.{{ if .agents.silentshout42.signing_key }} Commits by SilentShout42's
+# coding agents name ~/.ssh/{{ .agents.silentshout42.name }}.pub (config_silentshout42_agent) and are
+# signed with the private key file next to it, which needs no approval.{{ end }}
+# Everything else, including all verification, goes to 1Password's
+# op-ssh-sign, or ssh-keygen without 1Password.
+set -euo pipefail
+
+op={{ index .per_os.op_ssh_sign .chezmoi.os | quote }}
+[[ -x "$op" ]] || op=ssh-keygen
+transit="$HOME/.config/git/nlopez-agent-transit.pub"
+signer="$HOME/.local/bin/git-ssh-sign-openbao"
+
+if [[ "${1:-} ${2:-}" == "-Y sign" ]]; then
+  prev=''
+  for a in "${@:3}"; do
+    if [[ "$prev" == -f && "$a" == "$transit" ]]; then
+      exec "$signer" "$@"
+    fi
+    prev=$a
+  done
+{{- if .agents.silentshout42.signing_key }}
+
+  # Name the private key file in place of the public one, and drop -U (the
+  # key isn't in an agent).
+  agent_key="$HOME/.ssh/{{ .agents.silentshout42.name }}"
+  orig=("$@")
+  args=()
+  swap=0
+  while (($#)); do
+    case "$1" in
+      -f)
+        if [[ "$2" == "$agent_key.pub" && -f "$agent_key" ]]; then
+          swap=1
+          args+=(-f "$agent_key")
+        else
+          args+=(-f "$2")
+        fi
+        shift 2
+        ;;
+      -U) shift ;;
+      *) args+=("$1"); shift ;;
+    esac
+  done
+  ((swap)) && exec ssh-keygen "${args[@]}"
+  set -- "${orig[@]}"
+{{- end }}
+fi
+exec "$op" "$@"

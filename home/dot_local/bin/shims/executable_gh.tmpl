@@ -1,0 +1,201 @@
+#!/bin/sh
+# gh shim: picks the GitHub account for the target repo.
+# Lives in ~/.local/bin/shims; drops its own dir from PATH, then runs the next
+# `gh` (the Nix profile's).
+{{ template "shim-resolve" (dict "cmd" "gh") }}
+{{- $agents := and .agents.github.enabled (ne .kind "outpost-admin") }}
+{{- $ss42 := and $agents (ne .kind "agent-linux") .agents.silentshout42.token_ref }}
+
+# Account routing: owners listed in ~/.config/gh/owner-accounts (generated
+# from the private data) use the account named there; every other owner uses
+# the personal one (nlopez). A listed account without a stored token falls
+# back to gh's active account, with a warning on stderr.
+#
+# The owner comes from, in order: -R/--repo, $GH_REPO, an
+# argument that is a github.com URL (e.g. `gh pr view <url>`), the endpoint or
+# GraphQL owner of `gh api`, then the origin remote of the current directory.
+# An explicit GH_TOKEN/GITHUB_TOKEN wins{{ if $agents }}, as does GH_CONFIG_DIR, except the
+# machine user's, which coding agents get from ~/.config/shell/env (below){{ else }}, as does GH_CONFIG_DIR (coding agents
+# get it from ~/.config/shell/env){{ end }}.{{ if $ss42 }} Coding agents' repos of the silentshout42
+# owner use SilentShout42's agent token (agents.silentshout42).{{ end }}
+#
+# Before the owner table: when the owner is the origin remote's, the account
+# is the login git's SSH transport authenticates as for that remote
+# (gh-remote-login), so gh follows whatever insteadOf/SSH alias git uses. That
+# login is used only when it isn't the personal account and has a stored gh
+# token; otherwise the owner table decides as above.
+owner_of() { # <repo spec or URL> -> owner, for github.com only
+  s=$1
+  case $s in
+    # Also matches SSH host aliases such as git@org.github.com:owner/repo.
+    *://*github.com/*|*@*github.com:*|github.com/*) s=${s#*github.com?} ;;
+    *://*|*@*:*) return 1 ;;
+  esac
+  case $s in */*) printf '%s\n' "${s%%/*}" ;; *) return 1 ;; esac
+}
+
+# Target of a `gh api` call, as <owner>/<repo> or <owner>/: a
+# repos/<owner>/<repo>/... or orgs/<owner>/... endpoint, `-f owner=<owner>`
+# with `-f name=<repo>` fields, or owner:"<owner>", name:"<repo>" arguments in
+# a GraphQL query. {owner} placeholders are left to gh, which reads them from
+# the repo context.
+api_target() {
+  for a in "$@"; do
+    case $a in
+      repos/*/*|/repos/*/*|orgs/*|/orgs/*)
+        s=${a#/}; s=${s#*/}; o=${s%%[/?]*}
+        n=; case $a in *repos/*) n=${s#"$o"/}; n=${n%%[/?]*} ;; esac
+        case $n in '{'*) n= ;; esac
+        case $o in ''|'{'*) ;; *) printf '%s/%s\n' "$o" "$n"; return 0 ;; esac ;;
+      owner='{'*) ;;
+      owner=*)
+        n=; for b in "$@"; do case $b in name=*) n=${b#name=}; break ;; esac; done
+        printf '%s/%s\n' "${a#owner=}" "$n"; return 0 ;;
+      *owner:*)
+        s=$(printf '%s' "$a" | sed -n 's/.*owner:[[:space:]]*\\\{0,1\}"\([^"\\]*\).*/\1/p')
+        n=$(printf '%s' "$a" | sed -n 's/.*owner:[[:space:]]*\\\{0,1\}"[^"\\]*\\\{0,1\}"[[:space:]]*,[[:space:]]*name:[[:space:]]*\\\{0,1\}"\([^"\\]*\).*/\1/p')
+        [ -n "$s" ] && { printf '%s/%s\n' "$s" "$n"; return 0; } ;;
+    esac
+  done
+  return 1
+}
+{{- if $agents }}
+
+# <repo spec or URL> -> <owner>/<repo>, for github.com only.
+repo_of() {
+  o=$(owner_of "$1") || return 1
+  s=${1#*github.com?}; s=${s#"$o"/}; s=${s%%[/?#]*}; s=${s%.git}
+  [ -n "$s" ] && printf '%s/%s\n' "$o" "$s"
+}
+{{- end }}
+
+# $target is where $owner came from: a repo spec, URL, or api_target's answer.
+route=1 sub='' sub2='' owner='' target='' next_is_repo=''
+for a in "$@"; do
+  if [ -n "$next_is_repo" ]; then owner=$(owner_of "$a") && target=$a; next_is_repo=; continue; fi
+  case $a in
+    -R|--repo) [ -z "$owner" ] && next_is_repo=1 ;;
+    --repo=*) [ -z "$owner" ] && owner=$(owner_of "${a#--repo=}") && target=${a#--repo=} ;;
+    -R?*) [ -z "$owner" ] && owner=$(owner_of "${a#-R}") && target=${a#-R} ;;
+    -*) ;;
+    *)
+      if [ -z "$sub" ]; then sub=$a
+      elif [ -z "$sub2" ]; then sub2=$a
+      fi ;;
+  esac
+done
+# `gh auth` manages the stored accounts itself; only token lookups are routed.
+if [ "$sub" = auth ]; then
+  case $sub2 in token|git-credential) ;; *) route= ;; esac
+  for a in "$@"; do case $a in -u|--user|--user=*) route= ;; esac; done
+fi
+{{- if $agents }}
+# $agent: gh acts as the {{ .agents.github.login }} machine user, as on an agent-linux account,
+# or for a coding agent, whose GH_CONFIG_DIR is that user's.
+agent=
+{{- if eq .kind "agent-linux" }}
+[ -z "${GH_CONFIG_DIR:-}" ] && agent=1
+{{- else if $agents }}
+[ "${GH_CONFIG_DIR:-}" = "${XDG_STATE_HOME:-$HOME/.local/state}/gh/{{ .agents.github.login }}" ] && agent=1
+{{- end }}
+[ -n "${GH_TOKEN}${GITHUB_TOKEN}" ] && route=
+[ -z "$agent" ] && [ -n "${GH_CONFIG_DIR:-}" ] && route=
+{{- else }}
+[ -n "${GH_TOKEN}${GITHUB_TOKEN}${GH_CONFIG_DIR:-}" ] && route=
+{{- end }}
+
+if [ -n "$route" ]; then
+  [ -z "$owner" ] && [ -n "${GH_REPO:-}" ] && owner=$(owner_of "$GH_REPO") && target=$GH_REPO
+  if [ -z "$owner" ]; then
+    for a in "$@"; do
+      case $a in
+        https://github.com/*|http://github.com/*|github.com/*)
+          owner=$(owner_of "$a") && target=$a && break ;;
+      esac
+    done
+  fi
+  [ -z "$owner" ] && [ "$sub" = api ] && target=$(api_target "$@") && owner=${target%%/*}
+  origin=$(git remote get-url origin 2>/dev/null)
+  origin_owner=$(owner_of "$origin")
+  [ -z "$owner" ] && owner=$origin_owner && target=$origin
+{{- if $agents }}
+  # The machine user: a repository the node's tailnet grant names gets an
+  # hour-long GitHub App token for just that repository from agent-broker
+  # (gh-broker-token, homelab ACCESS.md). Anything else, and `gh auth token`,
+  # gets the machine user's classic token, which needs only read:packages:
+  # GHCR, where the private OpenTofu providers live, refuses App tokens.
+  # gh-broker-token is the one in ~/.local/bin, from these dotfiles.
+{{- if eq .kind "agent-linux" }}
+  # On a NixOS outpost (homelab outpost/outposts) the classic token is in the
+  # kernel keyring (outpost-secret).
+{{- else }}
+  # Here the classic token is the machine user's gh login
+  # (run_after_42-agent-gh-login).{{ if $ss42 }} The silentshout42 owner's
+  # repos use SilentShout42's agent token instead (agents.silentshout42).{{ end }}
+{{- end }}
+  # `gh api` targets the current repository only through {owner} or {repo}
+  # placeholders, so `gh api user` there gets the classic token, which can
+  # read the user.
+  if [ -n "$agent" ]; then
+{{- if $ss42 }}
+    case $(printf '%s' "$owner" | tr '[:upper:]' '[:lower:]') in
+      silentshout42)
+        d=${XDG_STATE_HOME:-$HOME/.local/state}/gh/{{ .agents.silentshout42.name }}
+        tok=
+        [ -f "$d/hosts.yml" ] &&
+          tok=$(GH_CONFIG_DIR=$d "$real" auth token --hostname github.com --user {{ .agents.silentshout42.login }} 2>/dev/null)
+        if [ -n "$tok" ]; then
+          GH_TOKEN=$tok; export GH_TOKEN
+        else
+          echo "gh shim: no {{ .agents.silentshout42.login }} token in $d (run_after_42-agent-gh-login); falling back to {{ .agents.github.login }} for $owner" >&2
+        fi
+        exec "$real" "$@" ;;
+    esac
+{{- end }}
+    if [ "$sub" = api ] && [ "$target" = "$origin" ]; then
+      case "$*" in *'{owner}'*|*'{repo}'*) ;; *) target= ;; esac
+    fi
+    tok=
+    repo=$(repo_of "$target") && [ "$sub $sub2" != "auth token" ] &&
+      tok=$("$HOME/.local/bin/gh-broker-token" --repo "$repo" 2>/dev/null)
+{{- if eq .kind "agent-linux" }}
+    [ -n "$tok" ] || tok=$(outpost-secret get github-token 2>/dev/null)
+{{- else }}
+    [ -n "$tok" ] ||
+      tok=$("$real" auth token --hostname github.com --user {{ .agents.github.login }} 2>/dev/null)
+{{- end }}
+    [ -z "$tok" ] || { GH_TOKEN=$tok; export GH_TOKEN; }
+    exec "$real" "$@"
+  fi
+{{- end }}
+{{- if ne .kind "agent-linux" }}
+  tok=''
+  routes=${XDG_CONFIG_HOME:-$HOME/.config}/gh/owner-accounts
+  lower=$(printf '%s' "$owner" | tr '[:upper:]' '[:lower:]')
+  acct=
+  if [ -n "$owner" ] && [ "$lower" = "$(printf '%s' "$origin_owner" | tr '[:upper:]' '[:lower:]')" ] &&
+    command -v gh-remote-login >/dev/null 2>&1; then
+    login=$(gh-remote-login origin 2>/dev/null) &&
+      [ "$login" != nlopez ] &&
+      tok=$("$real" auth token --user "$login" 2>/dev/null) &&
+      acct=$login
+  fi
+  routed=
+  if [ -z "$acct" ]; then
+    routed=$([ -n "$lower" ] && [ -f "$routes" ] && awk -v o="$lower" '$1 == o { print $2; exit }' "$routes")
+    acct=$routed
+  fi
+  if [ -z "$acct" ]; then
+    acct=nlopez
+  fi
+  [ -n "$tok" ] || tok=$("$real" auth token --user "$acct" 2>/dev/null)
+  # gh matches --user against the stored login case-sensitively.
+  [ -z "$tok" ] && [ -n "$routed" ] &&
+    echo "gh shim: $routes routes $owner to $routed, which has no stored gh token (gh auth login; the login's case must match); falling back to gh's active account" >&2
+{{- end }}
+  if [ -n "$tok" ]; then
+    GH_TOKEN=$tok; export GH_TOKEN
+  fi
+fi
+
+exec "$real" "$@"

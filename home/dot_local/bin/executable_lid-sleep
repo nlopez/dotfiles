@@ -1,0 +1,67 @@
+#!/bin/bash
+# lid-sleep — choose whether this Mac sleeps when the lid closes, per power source.
+#
+# Usage:
+#   lid-sleep                      show settings and current state
+#   lid-sleep on|off               set both AC and battery
+#   lid-sleep ac|battery on|off    set one power source
+#
+# The com.local.lid-closed-awake LaunchDaemon applies the settings with
+# `pmset disablesleep`; this restarts it so a change takes effect now.
+
+set -euo pipefail
+
+DOMAIN=/Library/Preferences/com.local.lid-closed-awake
+LABEL=com.local.lid-closed-awake
+
+usage() {
+  sed -n '2,7s/^# \{0,1\}//p' "$0" >&2
+  exit 2
+}
+
+# Prints on/off for a key, falling back to the daemon's default.
+show() {
+  local value
+  value=$(defaults read "$DOMAIN" "$1" 2>/dev/null || echo "$2")
+  [ "$value" = 1 ] && echo on || echo off
+}
+
+status() {
+  local source=battery disabled
+  pmset -g ps | grep -q "'AC Power'" && source=AC
+  disabled=$(pmset -g | awk '/SleepDisabled/ {print $2}')
+  echo "sleep on lid close:  AC $(show SleepOnAC 0), battery $(show SleepOnBattery 1)"
+  echo "power source:        $source"
+  echo "pmset disablesleep:  ${disabled:-0}"
+}
+
+set_key() {
+  local bool
+  case "$2" in
+    on) bool=true ;;
+    off) bool=false ;;
+    *) usage ;;
+  esac
+  sudo defaults write "$DOMAIN" "$1" -bool "$bool"
+}
+
+case "$#:${1:-}" in
+  0:) status; exit 0 ;;
+  1:on | 1:off) keys=(SleepOnAC SleepOnBattery); state=$1 ;;
+  2:ac) keys=(SleepOnAC); state=$2 ;;
+  2:battery) keys=(SleepOnBattery); state=$2 ;;
+  *) usage ;;
+esac
+
+if ! launchctl print "system/$LABEL" >/dev/null 2>&1; then
+  echo "lid-sleep: $LABEL is not loaded; run chezmoi apply" >&2
+  exit 1
+fi
+
+sudo -n true 2>/dev/null || printf '\033[0;31m==>\033[0m sudo: %s\n' "change lid-close sleep settings" >&2
+for key in "${keys[@]}"; do
+  set_key "$key" "$state"
+done
+sudo launchctl kickstart -k "system/$LABEL"
+sleep 1
+status

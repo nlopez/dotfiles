@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+"""Block until every named file exists in a directory, without polling.
+
+Usage: wait-files <dir> <name> [<name>...]
+
+Registers a kernel watch on <dir> (kqueue on macOS/BSD, inotify on Linux)
+before checking for the files, so a file created between the check and the
+wait still wakes it. Prints "done: <names>" and exits 0 once all exist; exits
+non-zero if <dir> disappears while waiting.
+"""
+
+import ctypes
+import os
+import select
+import sys
+from pathlib import Path
+
+IN_ATTRIB = 0x4
+IN_CLOSE_WRITE = 0x8
+IN_MOVED_TO = 0x80
+IN_CREATE = 0x100
+IN_DELETE_SELF = 0x400
+INOTIFY_MASK = IN_CREATE | IN_MOVED_TO | IN_CLOSE_WRITE | IN_ATTRIB | IN_DELETE_SELF
+
+
+class WaitError(Exception):
+    pass
+
+
+def ready(directory: Path, names: list[str]) -> bool:
+    return all((directory / name).exists() for name in names)
+
+
+def check_directory(directory: Path) -> None:
+    if not directory.is_dir():
+        raise WaitError(f"{directory}: directory disappeared while waiting")
+
+
+def wait_kqueue(directory: Path, names: list[str]) -> None:
+    dir_fd = os.open(directory, getattr(os, "O_EVTONLY", os.O_RDONLY))
+    kq = None
+    try:
+        kq = select.kqueue()
+        ev = select.kevent(
+            dir_fd,
+            filter=select.KQ_FILTER_VNODE,
+            flags=select.KQ_EV_ADD | select.KQ_EV_CLEAR,
+            fflags=select.KQ_NOTE_WRITE
+            | select.KQ_NOTE_EXTEND
+            | select.KQ_NOTE_RENAME
+            | select.KQ_NOTE_ATTRIB
+            | select.KQ_NOTE_DELETE,
+        )
+        kq.control([ev], 0)
+        while not ready(directory, names):
+            check_directory(directory)
+            kq.control(None, 1)
+    finally:
+        if kq is not None:
+            kq.close()
+        os.close(dir_fd)
+
+
+def wait_inotify(directory: Path, names: list[str]) -> None:
+    libc = ctypes.CDLL("libc.so.6", use_errno=True)
+    libc.inotify_init.argtypes = []
+    libc.inotify_init.restype = ctypes.c_int
+    libc.inotify_add_watch.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_uint32]
+    libc.inotify_add_watch.restype = ctypes.c_int
+    fd = libc.inotify_init()
+    if fd < 0:
+        raise WaitError(f"inotify_init: {os.strerror(ctypes.get_errno())}")
+    try:
+        if libc.inotify_add_watch(fd, os.fsencode(directory), INOTIFY_MASK) < 0:
+            raise WaitError(f"inotify_add_watch {directory}: {os.strerror(ctypes.get_errno())}")
+        while not ready(directory, names):
+            check_directory(directory)
+            os.read(fd, 4096)
+    finally:
+        os.close(fd)
+
+
+def wait_files(directory: Path, names: list[str]) -> None:
+    if hasattr(select, "kqueue"):
+        wait_kqueue(directory, names)
+    else:
+        wait_inotify(directory, names)
+
+
+def usage(message: str) -> int:
+    print(f"wait-files: {message}", file=sys.stderr)
+    print("usage: wait-files <dir> <name> [<name>...]", file=sys.stderr)
+    return 2
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = sys.argv[1:] if argv is None else argv
+    if len(args) < 2:
+        return usage("expected a directory and at least one file name")
+    directory, names = Path(args[0]), args[1:]
+    if not directory.is_dir():
+        return usage(f"{directory}: not a directory")
+    for name in names:
+        if name in ("", ".", "..") or os.sep in name or (os.altsep and os.altsep in name) or Path(name).name != name:
+            return usage(f"{name!r}: must be a plain file name inside the directory")
+    try:
+        wait_files(directory, names)
+    except (WaitError, OSError) as e:
+        print(f"wait-files: {e}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        return 130
+    print("done:", *names)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

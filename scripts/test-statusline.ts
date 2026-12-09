@@ -1,0 +1,243 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, describe, it } from "node:test";
+import {
+  delegateStatusLines,
+  fmtElapsed,
+  fmtTokens,
+  runCli,
+  truncateAnsi,
+  visibleWidth,
+} from "../home/dot_pi/agent/extensions/statusline.ts";
+
+const ANSI = /\x1b\[[0-9;]*m/g;
+const plain = (s: string): string => s.replace(ANSI, "");
+const NOW = 1_800_000_000_000;
+const AGY = { product: "antigravity" };
+
+/** A PID that has exited, so process.kill(pid, 0) fails with ESRCH. */
+function deadPid(): number {
+  const r = spawnSync("true");
+  assert.ok(r.pid && r.pid > 0);
+  return r.pid;
+}
+
+describe("statusline CLI", () => {
+  it("renders one line for Claude and Antigravity payloads", () => {
+    const claudeLines = runCli(JSON.stringify({ cwd: "/tmp", session_id: "s1", model: { display_name: "Sonnet" } }), [
+      "node",
+      "statusline.ts",
+      "--no-prs",
+    ]);
+    assert.equal(claudeLines.length, 1);
+    assert.ok(claudeLines[0].includes("Sonnet"));
+
+    const agyLines = runCli(JSON.stringify({ cwd: "/tmp", conversation_id: "c1", model: { display_name: "Gemini" } }), [
+      "node",
+      "statusline.ts",
+      "--no-prs",
+    ]);
+    assert.equal(agyLines.length, 1);
+    assert.ok(agyLines[0].includes("Gemini"));
+  });
+});
+
+describe("fmtElapsed", () => {
+  it("shows seconds under an hour, then hours and minutes, then days and hours", () => {
+    assert.equal(fmtElapsed(0), "0s");
+    assert.equal(fmtElapsed(42.9), "42s");
+    assert.equal(fmtElapsed(252), "4m12s");
+    assert.equal(fmtElapsed(3599), "59m59s");
+    assert.equal(fmtElapsed(3900), "1h05m");
+    assert.equal(fmtElapsed(86399), "23h59m");
+    assert.equal(fmtElapsed(93600), "1d2h");
+    assert.equal(fmtElapsed(-5), "0s");
+  });
+});
+
+describe("fmtTokens", () => {
+  it("abbreviates thousands and millions", () => {
+    assert.equal(fmtTokens(0), "0");
+    assert.equal(fmtTokens(850), "850");
+    assert.equal(fmtTokens(48_123), "48k");
+    assert.equal(fmtTokens(999_499), "999k");
+    assert.equal(fmtTokens(999_500), "1M");
+    assert.equal(fmtTokens(1_234_567), "1.2M");
+  });
+});
+
+describe("delegateStatusLines", () => {
+  let dir = "";
+  let savedDir: string | undefined;
+  const write = (name: string, body: unknown): void =>
+    writeFileSync(join(dir, name), typeof body === "string" ? body : JSON.stringify(body));
+  const state = (over: Record<string, unknown>) => ({
+    pid: process.pid,
+    name: "feat-x",
+    worktree: "/w",
+    effort: "high",
+    model: "claude-opus-5-5",
+    started_at: NOW - 252_000,
+    updated_at: NOW - 1_000,
+    turn: 0,
+    context_tokens: 0,
+    cost_usd: null,
+    activity: "starting",
+    ...over,
+  });
+
+  before(() => {
+    dir = mkdtempSync(join(tmpdir(), "statusline-test-"));
+    savedDir = process.env.DELEGATE_STATUS_DIR;
+    process.env.DELEGATE_STATUS_DIR = dir;
+  });
+  after(() => {
+    if (savedDir === undefined) delete process.env.DELEGATE_STATUS_DIR;
+    else process.env.DELEGATE_STATUS_DIR = savedDir;
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const reset = (): void => {
+    rmSync(dir, { recursive: true, force: true });
+    dir = mkdtempSync(join(tmpdir(), "statusline-test-"));
+    process.env.DELEGATE_STATUS_DIR = dir;
+  };
+
+  it("shows a starting delegate", () => {
+    reset();
+    write("1.json", state({}));
+    const lines = delegateStatusLines(AGY, 0, NOW);
+    assert.deepEqual(lines.map(plain), ["delegate feat-x · 4m12s · starting"]);
+    assert.ok(lines[0].includes("\x1b[35mdelegate \x1b[0m\x1b[36mfeat-x\x1b[0m"));
+  });
+
+  it("shows turn, tokens, cost, and activity of an active delegate", () => {
+    reset();
+    write("1.json", state({ turn: 12, context_tokens: 48_200, cost_usd: 1.234, activity: "git status\n--short" }));
+    const lines = delegateStatusLines(AGY, 0, NOW);
+    assert.deepEqual(lines.map(plain), ["delegate feat-x · 4m12s · turn 12 · 48k tok · $1.23 · git status --short"]);
+    assert.ok(lines[0].includes("\x1b[34mturn 12\x1b[0m"));
+    assert.ok(lines[0].includes("\x1b[33m$1.23\x1b[0m"));
+  });
+
+  it("leaves out zero tokens and zero or null cost", () => {
+    reset();
+    write("1.json", state({ turn: 1, context_tokens: 0, cost_usd: 0, activity: "" }));
+    write(
+      "2.json",
+      state({
+        pid: 1,
+        name: "other",
+        started_at: NOW - 60_000,
+        turn: 3,
+        context_tokens: 900,
+        cost_usd: null,
+        activity: "Read",
+      }),
+    );
+    assert.deepEqual(delegateStatusLines(AGY, 0, NOW).map(plain), [
+      "delegate feat-x · 4m12s · turn 1",
+      "delegate other · 1m0s · turn 3 · 900 tok · Read",
+    ]);
+  });
+
+  it("marks idle delegates dim from 30s and yellow from 120s", () => {
+    reset();
+    write("1.json", state({ updated_at: NOW - 29_999, turn: 2 }));
+    assert.ok(!plain(delegateStatusLines(AGY, 0, NOW)[0]).includes("idle"));
+    write("1.json", state({ updated_at: NOW - 45_000, turn: 2 }));
+    let line = delegateStatusLines(AGY, 0, NOW)[0];
+    assert.ok(plain(line).endsWith(" · idle 45s"), plain(line));
+    assert.ok(line.includes("\x1b[2midle 45s\x1b[0m"));
+    write("1.json", state({ updated_at: NOW - 125_000, turn: 2 }));
+    line = delegateStatusLines(AGY, 0, NOW)[0];
+    assert.ok(line.includes("\x1b[33midle 2m5s\x1b[0m"), plain(line));
+  });
+
+  it("sorts by start time, then pid, and counts EPERM pids as alive", () => {
+    // Both file-name assignments, so directory order can't produce the pid order by itself.
+    for (const [pid1File, selfFile] of [
+      ["b.json", "c.json"],
+      ["c.json", "b.json"],
+    ]) {
+      reset();
+      write("a.json", state({ name: "late", started_at: NOW - 10_000 }));
+      write(pid1File, state({ pid: 1, name: "tie-pid-1", started_at: NOW - 60_000 }));
+      write(selfFile, state({ name: "tie-self", started_at: NOW - 60_000 }));
+      write("d.json", state({ name: "early", started_at: NOW - 90_000 }));
+      const names = delegateStatusLines(AGY, 0, NOW).map((l) => plain(l).split(" · ")[0]);
+      assert.deepEqual(names, ["delegate early", "delegate tie-pid-1", "delegate tie-self", "delegate late"]);
+    }
+  });
+
+  it("drops dead pids, invalid pids, corrupt JSON, and non-JSON files", () => {
+    reset();
+    write("live.json", state({ name: "live" }));
+    write("dead.json", state({ pid: deadPid(), name: "dead" }));
+    write("zero.json", state({ pid: 0, name: "zero" }));
+    write("neg.json", state({ pid: -1, name: "neg" }));
+    write("str.json", state({ pid: String(process.pid), name: "str" }));
+    write("corrupt.json", "{not json");
+    write("array.json", "[1,2]");
+    write("live.json.tmp", JSON.stringify(state({ name: "tmp" })));
+    assert.deepEqual(delegateStatusLines(AGY, 0, NOW).map(plain), ["delegate live · 4m12s · starting"]);
+  });
+
+  it("renders nothing for a missing directory or a non-Antigravity payload", () => {
+    reset();
+    write("1.json", state({}));
+    assert.deepEqual(delegateStatusLines(AGY, 0, NOW, join(dir, "missing")), []);
+    assert.deepEqual(delegateStatusLines({ session_id: "s1" }, 0, NOW), []);
+    assert.deepEqual(delegateStatusLines({ product: "claude" }, 0, NOW), []);
+    const claude = runCli(JSON.stringify({ cwd: "/tmp", session_id: "s1", model: { display_name: "Sonnet" } }), [
+      "node",
+      "statusline.ts",
+      "--no-prs",
+    ]);
+    assert.equal(claude.length, 1);
+  });
+
+  it("reads statusDir over DELEGATE_STATUS_DIR", () => {
+    reset();
+    const other = mkdtempSync(join(tmpdir(), "statusline-test-"));
+    try {
+      writeFileSync(join(other, "1.json"), JSON.stringify(state({ name: "explicit" })));
+      write("1.json", state({ name: "env" }));
+      assert.deepEqual(
+        delegateStatusLines(AGY, 0, NOW, other).map((l) => plain(l).split(" · ")[0]),
+        ["delegate explicit"],
+      );
+    } finally {
+      rmSync(other, { recursive: true, force: true });
+    }
+  });
+
+  it("truncates to maxWidth without breaking ANSI sequences", () => {
+    reset();
+    write("1.json", state({ turn: 12, context_tokens: 48_200, cost_usd: 1.5, activity: "a very long activity label" }));
+    const full = delegateStatusLines(AGY, 0, NOW)[0];
+    for (const width of [10, 25, 40]) {
+      const line = delegateStatusLines(AGY, width, NOW)[0];
+      assert.equal(line, truncateAnsi(full, width));
+      assert.ok(visibleWidth(line) <= width, `${width}: ${plain(line)}`);
+      assert.ok(plain(line).endsWith("…"));
+      assert.equal(line.replace(ANSI, "").includes("\x1b"), false, "no partial escape sequence");
+      assert.ok(line.endsWith("\x1b[0m"), "colors are reset");
+    }
+    assert.equal(delegateStatusLines(AGY, 500, NOW)[0], full);
+  });
+
+  it("appends delegate lines after the status line in runCli", () => {
+    reset();
+    write("1.json", state({ turn: 4, context_tokens: 1_200_000, activity: "Edit" }));
+    const lines = runCli(
+      JSON.stringify({ cwd: "/tmp", conversation_id: "c1", product: "antigravity", model: { display_name: "Gemini" } }),
+      ["node", "statusline.ts", "--no-prs"],
+    );
+    assert.equal(lines.length, 2);
+    assert.ok(lines[0].includes("Gemini"));
+    assert.match(plain(lines[1]), /^delegate feat-x · \S+ · turn 4 · 1\.2M tok · Edit$/);
+  });
+});

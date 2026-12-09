@@ -1,0 +1,26 @@
+{{- /* JSON object of the MCP servers every machine gets (no private ones), keyed by
+     name, in the form Pi's mcp.json stores them: stdio entries carry "command"
+     and "args"; HTTP entries carry "type" and "url". Claude Code's
+     claude-mcp-servers adds "type": "stdio" to the stdio entries, and
+     Antigravity's dot_gemini/config/modify_mcp_config.json.tmpl translates
+     "url" to "serverUrl". Private servers come from private-mcp-servers.
+
+     kagi: hosted HTTP server; each machine signs in with OAuth through its
+     client's /mcp, so it holds no API key. On a headless host, rex-browser
+     relays the sign-in callback from the Mac's browser.
+     1password: needs the desktop app with Settings > Developer > Integrate
+     with MCP clients enabled.
+     opentofu: hosted HTTP server providing OpenTofu Registry docs.
+     atuin: `atuin mcp` (stdio) serves shell history, captured output and
+     agent threads from the local atuin. */ -}}
+{{- $nix := includeTemplate "nix-profile" . -}}
+{{- $s := dict -}}
+{{- $_ := set $s "playwright" (dict "command" (print $nix "/bin/npx") "args" (list "-y" (.mcp.playwright | trimPrefix "npm:"))) -}}
+{{- $_ := set $s "kagi" (dict "type" "http" "url" "https://mcp.kagi.com/mcp" "oauth" (dict "clientId" "393794653092071821")) -}}
+{{- if not .headless -}}
+{{-   $_ := set $s "1password" (dict "command" "1password-mcp" "args" (list)) -}}
+{{- end -}}
+{{- $atuin := joinPath .chezmoi.homeDir ".local/bin" "atuin" -}}
+{{- $_ := set $s "atuin" (dict "command" $atuin "args" (list "mcp")) -}}
+{{- $_ := set $s "opentofu" (dict "type" "http" "url" "https://mcp.opentofu.org/mcp") -}}
+{{- $s | toJson -}}

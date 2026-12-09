@@ -1,0 +1,41 @@
+{{- /* .chezmoiignore is always interpreted as a template — no .tmpl suffix needed. */ -}}
+{{- if not (hasKey . "kind") }}{{ fail "chezmoi config has no machine kind: run `chezmoi update --init` (or `chezmoi init`)" }}{{ end -}}
+{{- $is := includeTemplate "selectors" . | fromJson -}}
+
+# ── Windows: an allowlist. Everything else in the tree is for macOS and Linux. ─
+{{ if eq .chezmoi.os "windows" -}}
+*
+.*
+!AppData
+!AppData/**
+.chezmoiscripts/**
+!.chezmoiscripts/windows/**
+{{ else -}}
+AppData
+.chezmoiscripts/windows/**
+{{ end -}}
+
+# ── Python bytecode ────────────────────────────────────────────────────────────
+# Importing a source module (tests, linters) writes __pycache__ next to it.
+**/__pycache__
+**/__pycache__/**
+
+# ── Machine-specific targets: .chezmoidata/paths.yaml ─────────────────────────
+{{- range $sel, $paths := .paths.only }}{{ if not (has $sel $is) }}{{ range $paths }}
+{{ . }}
+{{- end }}{{ end }}{{ end }}
+{{- range $sel, $paths := .paths.except }}{{ if has $sel $is }}{{ range $paths }}
+{{ . }}
+{{- end }}{{ end }}{{ end }}
+
+# ── Age-encrypted whole files: .chezmoidata/encrypted.yaml ────────────────────
+{{- $secrets := and (not .headless) .encryption (not (env "CHEZMOI_SKIP_SECRETS")) }}
+{{- range $sel, $paths := .encrypted }}{{ if not (and $secrets (has $sel $is)) }}{{ range $paths }}
+{{ . }}
+{{/* without encryption configured chezmoi keeps the .age suffix in target names */ -}}
+{{ . }}.age
+{{- end }}{{ end }}{{ end }}
+
+# ── Git bookkeeping and editor backups — never deployed ───────────────────────
+**/.gitkeep
+**/*.bak

@@ -1,0 +1,12 @@
+# Reload the local Rex server when %AppData%\rex\init.lua changes.
+# {{ include "AppData/Roaming/rex/init.lua.tmpl" | sha256sum }}
+# {{ include ".chezmoitemplates/rex-smart-find.lua" | sha256sum }}
+# {{ include ".chezmoitemplates/rex-safe-close.lua" | sha256sum }}
+# {{ includeTemplate "rex-home-hosts" . | sha256sum }}
+
+{{ template "rex-bin.ps1" }}
+if (-not $rex) { exit 0 }
+
+& $rex --autostart=false server status *> $null
+if ($LASTEXITCODE -ne 0) { exit 0 }
+& $rex --autostart=false config reload

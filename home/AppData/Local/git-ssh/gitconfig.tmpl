@@ -1,0 +1,23 @@
+{{- $dir := joinPath .chezmoi.homeDir "AppData/Local/git-ssh" | replace "\\" "/" -}}
+# Git on Windows, included from ~/.gitconfig (run_onchange_after_40). SSH and
+# commit signing go through 1Password's SSH agent, with Windows OpenSSH (Git's
+# bundled OpenSSH can't reach the agent's named pipe). Pushes to nlopez repos
+# go over SSH; fetches stay on HTTPS (no prompt for public repos, the
+# credential manager for private ones), so pulling, chezmoi's included, never
+# waits on 1Password.
+# Other owners keep HTTPS for both.
+[core]
+	sshCommand = {{ $dir }}/ssh.cmd
+[url "git@github.com:nlopez/"]
+	pushInsteadOf = https://github.com/nlopez/
+[user]
+	signingkey = key::{{ .signingkey }}
+[gpg]
+	format = ssh
+[gpg "ssh"]
+	program = C:/Windows/System32/OpenSSH/ssh-keygen.exe
+	allowedSignersFile = {{ $dir }}/allowed_signers
+[commit]
+	gpgsign = true
+[tag]
+	gpgsign = true

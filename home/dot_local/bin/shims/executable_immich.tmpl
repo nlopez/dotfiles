@@ -1,0 +1,13 @@
+{{- if eq .kind "home-mac" -}}
+#!/bin/sh
+# immich shim: runs the real immich CLI under `varlock run` so IMMICH_API_KEY
+# and IMMICH_INSTANCE_URL (dot_config/varlock/agents.env.tmpl, from 1Password)
+# exist only in that process, never in the shell environment.
+# Lives in ~/.local/bin/shims; drops its own dir from PATH, then runs the next
+# `immich` (the Nix profile's).
+{{ template "shim-resolve" (dict "cmd" "immich") }}
+
+exec "${XDG_DATA_HOME:-$HOME/.local/share}/mise/shims/varlock" run \
+  -p "${XDG_CONFIG_HOME:-$HOME/.config}/varlock/agents.env" \
+  --filter 'IMMICH_*' --inject vars --no-redact-stdout -- "$real" "$@"
+{{- end }}

@@ -1,0 +1,130 @@
+# Environment variables set by coding agents in the processes they spawn.
+# Consumed by .chezmoitemplates/in-coding-agent (git/ssh-sign, zsh).
+agents:
+  env_vars:
+  # Generic convention for coding agents
+  - AI_AGENT
+  # Antigravity CLI (agy)
+  - ANTIGRAVITY_AGENT
+  # Claude Code
+  - CLAUDECODE
+  # Cursor CLI
+  - CURSOR_AGENT
+  # Pi
+  - PI_CODING_AGENT
+  # GitHub machine user that coding agents act as: gh uses its token for every
+  # repo, and git uses it (commit author, signing key) in repos that would
+  # otherwise use the nlopez identity, pushing over HTTPS with the token
+  # (.chezmoitemplates/git-agent-https). It signs with OpenBao's transit key
+  # (below), registered on the account by hand as a signing key only, so the
+  # token needs no key-management scope, and a stolen token can't add a key of
+  # its own to make Verified commits.
+  #
+  # On an agent-linux account (kinds.yaml) this is the account's own identity,
+  # with the token in ~/.config/gh, installed by whatever provisions it. On
+  # other home machines, where agents share the human's account,
+  # run_after_42-agent-gh-login reads the token from 1Password (`token_ref`, an
+  # op:// reference into homelab-operator) into its own gh config dir,
+  # ~/.local/state/gh/<login>, and `enabled` makes ~/.config/shell/env point
+  # agents' GH_CONFIG_DIR there and GIT_CONFIG_GLOBAL at
+  # ~/.config/git/config_agent; until then agents there act as nlopez.
+  github:
+    login: nlopez-agent
+    id: 364711560
+    token_ref: op://eirjdyavzyx7tegpglsc2udq3a/6h6uxbwyguyv2u6ycrk6auk4fy/credential
+    # The account's signing key: OpenBao's transit key nlopez-agent-git, whose
+    # private half never leaves OpenBao (homelab ACCESS.md). git-ssh-sign-openbao
+    # signs with it, with an OpenBao token for the machine's tailnet identity
+    # from agent-broker. These dotfiles install it and the public half
+    # (~/.local/bin, ~/.config/git/nlopez-agent-transit.pub) on every home
+    # machine that runs coding agents, NixOS outposts' agent accounts included.
+    transit_signing_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGsAt5FHGco6NHssLp/9LpqRb+Ud8+Bs+yr8QCUO/p8w
+    enabled: true
+  # SilentShout42 (config_silentshout42): in its repos, coding agents on home
+  # machines act as it instead of the machine user, with credentials of their
+  # own rather than the human's. `token_ref` is a fine-grained token limited to
+  # SilentShout42's repos (Contents, Pull requests, Issues; no Workflows), which
+  # run_after_42-agent-gh-login logs into ~/.local/state/gh/<name> and the gh
+  # shim uses for the silentshout42 owner. `signing_key` is registered on the
+  # account by hand as a signing key only, and `signing_key_ref` is its private
+  # half, which run_after_51-agent-signing-key installs as ~/.ssh/<name>;
+  # config_silentshout42_agent signs with it. Until they are set, agents there
+  # push and use gh as the machine user.
+  silentshout42:
+    login: SilentShout42
+    name: silentshout42-agent
+    token_ref: op://eirjdyavzyx7tegpglsc2udq3a/glrp4an7juabpb6i7dwga572kq/credential
+    signing_key: ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAACAQDrBBuOIROP6xB4BNRZQDc+TC83rjmyKwneRzcl9iy9lBpGRqpdOb86qKRi/PLwKusI3dQYOdXCpujZ9X85HRIfdziU5taShbFA8rtQj689jpvaW/drPlkDDFDsAS+T5DMoBJ03ojs/y/P+ammlgKPCgtZUxFMAuKFLT5tVTlR70OIJEQ/BGtMHFJYfAt9ZOZ4V6ghA8PDmprNFo3h1BrfBcUHrvOkb4/VC5yy08xxnq+9JgfjKjKTHoZBBSMxdowVv94Cz9N/ZVKGt6fgm7rix2lHEgycPYNauUEl96wDJf0wVXBvqJHt/cBHkr8H/gW5GqPrlvOoRJkKBeq8tPjg2NPauvFRjXruP8wDVFLbAIVYdxVjzvsHd+FSi1PyWEP6ZMtDnJqo9KlMlgpa8BPXhckJOetk9qiZPzPSgDZqFtNemeGI9zodr1hflv6OWCIjzstjIUwiZXJ2AFv1tlHcrcSIyAU02lDvFSjF+aBrO+lNxKxhqk8it+9MuwZwj9UXiKR7a3DDjDETXHgwzbDrzMYXE+idbBlNicCgmo+jiZAAqVExS6t2gxK2bGusJFeyRIuDDRiEGDWXwVyQkCKfDNhX3WeuxnV08N7plHJbjBNXPYPnD53YObib8Z4P1hl1ezWDRu0Fu7X7KkGpF5shBBkqQG9S943Hq4t7BEakyHQ==
+    signing_key_ref: op://eirjdyavzyx7tegpglsc2udq3a/5ud2ahnlnekbn2y454idg7ezyu/private key?ssh-format=openssh
+  # MCP servers (defined in .chezmoitemplates/public-mcp-servers) that every
+  # harness gets alike: Claude Code, claude-freehand, Pi and Antigravity
+  # (.chezmoitemplates/agent-mcp-servers). Each lists its read-only tools,
+  # which .chezmoitemplates/agent-permissions.py allows without asking in
+  # every harness that has permission rules (mcp__<server>__<tool> in Claude
+  # Code, mcp(<server>/<tool>) in Antigravity; Pi doesn't gate MCP tools).
+  mcp:
+    # Preferred web research server (AGENTS.md).
+    kagi:
+    - kagi_search_fetch
+    - kagi_extract
+    # Shell history, captured output and agent threads (AGENTS.md).
+    atuin:
+    - atuin_history
+    - atuin_output
+    - atuin_output_search
+    - atuin_threads_search
+    - atuin_threads_list
+    - atuin_threads_read
+  # Permission rules per harness, side by side so they stay in parity. Each
+  # harness's modify_settings script applies its entry through
+  # .chezmoitemplates/agent-permissions.py: `allow` and `ask` rules are added,
+  # `retired` rules (once declared here) are removed, other rules users add are
+  # kept, and empty lists are dropped. `~/` inside a rule expands to $HOME.
+  # Both harnesses run with their default permissions: no ask rules, so they
+  # don't override Claude Code's auto mode.
+  permissions:
+    claude:
+      allow:
+      # homelab's AGENTS.md gives standing approval to merge your own PR once
+      # its conditions hold, and pr-land refuses when they don't; auto mode's
+      # classifier blocks the merge unless the user's prompt asked for it.
+      - Bash(scripts/pr-land *)
+      ask: []
+      retired:
+      - Bash(wt list)
+      - Bash(wt list *)
+      - Bash(wt switch *)
+      - Bash(wt remove)
+      - Bash(wt remove *)
+      - Bash(wt step *)
+      - Bash(wt -C * list)
+      - Bash(wt -C * list *)
+      - Bash(wt -C * switch *)
+      - Bash(wt -C * remove)
+      - Bash(wt -C * remove *)
+      - Bash(wt -C * step *)
+      - Bash(wt * -f)
+      - Bash(wt * -f *)
+      - Bash(wt * --force)
+      - Bash(wt * --force *)
+      - Bash(wt * -D)
+      - Bash(wt * -D *)
+      - Bash(wt * --force-delete)
+      - Bash(wt * --force-delete *)
+    antigravity:
+      # Main-checkout sessions write into linked worktrees.
+      allow:
+      - write_file(~/src/.worktrees)
+      - command(scripts/pr-land)
+      # delegate-claude runs claude-freehand with --dangerously-skip-permissions
+      # (agent-guard still checks its every Bash call), which auto mode's
+      # classifier blocks otherwise.
+      - command(delegate-claude)
+      ask: []
+      retired:
+      - command(wt list)
+      - command(wt switch)
+      - command(wt remove)
+      - command(wt step)
+      - 'command(regex:^wt\s+-C\s+\S+\s+(list|switch|remove|step)(\s|$))'
+      - 'command(regex:^wt\b.*\s(-[A-Za-z]*[fD]|--force|--force-delete)(\s|$))'

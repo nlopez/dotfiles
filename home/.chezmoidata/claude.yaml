@@ -1,0 +1,18 @@
+# Claude Code plugins installed at user scope by
+# .chezmoiscripts/run_onchange_after_18-claude-plugins.sh.tmpl. Each entry is
+# `<plugin>@<marketplace>` plus the GitHub repo that hosts the marketplace.
+# Anything else at user scope is uninstalled on apply by
+# .chezmoiscripts/run_after_20-claude-plugins-prune.sh.tmpl.
+# Private plugins live in the encrypted private data (claude.plugins).
+claude:
+  plugins:
+  - name: i-have-adhd@i-have-adhd
+    repo: ayghri/i-have-adhd
+  - name: cache-miss-detector@cache-miss-detector
+    repo: Moishe/claude-cache-miss-detector
+  - name: claude-md-management@claude-plugins-official
+    repo: anthropics/claude-plugins-official
+  - name: pstack@cursor-plugins
+    repo: cursor/plugins
+  - name: context-mode@context-mode
+    repo: mksglu/context-mode

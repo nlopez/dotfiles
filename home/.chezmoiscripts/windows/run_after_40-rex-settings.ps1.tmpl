@@ -1,0 +1,38 @@
+# Apply .chezmoidata/rex.yaml's Windows settings to this machine's Rex app,
+# through its client.setting.* actions. Acts only when the list differs from
+# the last one applied in full (a stamp file), so a closed app or a font that
+# is not installed yet is retried on the next apply.
+
+{{ template "rex-bin.ps1" }}
+if (-not $rex) { exit 0 }
+
+$stamp = Join-Path $env:LOCALAPPDATA 'rex\settings.sha256'
+$want = '{{ .rex.settings.windows | toJson | sha256sum }}'
+if ((Test-Path $stamp) -and ((Get-Content $stamp -Raw).Trim() -eq $want)) { exit 0 }
+
+$client = (& $rex --autostart=false client ls --json 2>$null | ConvertFrom-Json).clients |
+  Where-Object { $_.info.kind -eq 'app' -and $_.principal.transport -ne 'tailscale' } |
+  Select-Object -First 1 -ExpandProperty client_id
+if (-not $client) {
+  'rex-settings: the Rex app isn''t running; applying on the next apply'
+  exit 0
+}
+
+$failed = $false
+$settings = [ordered]@{
+{{- range $name, $value := .rex.settings.windows }}
+  {{ $name | squote }} = {{ dict "value" $value | toJson | squote }}
+{{- end }}
+}
+foreach ($name in $settings.Keys) {
+  $settings[$name] | & $rex --autostart=false -C $client do "client.setting.$name" --args - | Out-Null
+  if ($LASTEXITCODE -ne 0) { $failed = $true }
+}
+
+if ($failed) {
+  'rex-settings: some settings failed (above); retrying on the next apply'
+  exit 0
+}
+New-Item -ItemType Directory -Force (Split-Path $stamp) | Out-Null
+Set-Content -Path $stamp -Value $want
+"rex-settings: applied $($settings.Count) settings to the Rex app"

@@ -1,0 +1,34 @@
+{{- $lingering := stat (joinPath "/var/lib/systemd/linger" .chezmoi.username) -}}
+{{- $atuinReleases := regexFindAll `\$atuin(Fork)?Version := "[^"]+"` (include ".chezmoiexternal.toml.tmpl") -1 -}}
+{{- if not $atuinReleases }}{{ fail "atuin-daemon: no $atuinVersion in .chezmoiexternal.toml.tmpl" }}{{ end -}}
+#!/bin/bash
+
+# Where the user lingers, the systemd user manager runs atuin's daemon, and
+# atuin's autostart is off (config.toml). Autostart would put the daemon in the
+# cgroup of whichever terminal first needed it, which kills it when that
+# terminal closes (atuinsh/atuin#3561). Reruns when the unit changes, when
+# the atuin release in .chezmoiexternal.toml.tmpl changes (the running daemon
+# keeps the old binary until it restarts), or when lingering starts or stops.
+# {{ include "dot_config/systemd/user/atuin-daemon.service" | sha256sum }}
+# atuin releases: {{ $atuinReleases | join ", " }}
+# lingering: {{ if $lingering }}yes{{ else }}no{{ end }}
+
+set -eufo pipefail
+
+# sudo -i and other non-login shells leave XDG_RUNTIME_DIR unset, and
+# systemctl --user finds the user manager's bus there.
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+if ! systemctl --user show-environment >/dev/null 2>&1; then
+  echo "atuin-daemon: no systemd user manager, skipping" >&2
+  exit 0
+fi
+systemctl --user daemon-reload
+{{- if $lingering }}
+# An autostarted daemon holds the pidfile the unit's daemon needs.
+"$HOME/.local/bin/atuin" daemon stop >/dev/null 2>&1 || true
+systemctl --user enable atuin-daemon.service
+systemctl --user restart atuin-daemon.service
+{{- else }}
+# Autostart runs the daemon instead; stop a unit an earlier apply started.
+systemctl --user disable --now atuin-daemon.service 2>/dev/null || true
+{{- end }}

@@ -1,0 +1,37 @@
+data_dir = "{{ .chezmoi.homeDir }}/.local/share/atuin"
+sync_address = "https://pyrin.desertbluffs.com"
+# Used only when the daemon is unreachable; the daemon syncs on [daemon].sync_frequency.
+sync_frequency = "10m"
+
+auto_sync = true
+update_check = false
+
+# The daemon's in-memory index; the mode `atuin setup --only --daemon` sets.
+search_mode = "daemon-fuzzy"
+filter_mode = "global"
+filter_mode_shell_up_key_binding = "global"
+keymap_mode = "emacs"
+prefers_reduced_motion = true
+show_numeric_shortcuts = false
+
+store_failed = true
+
+history_filter = [
+  "^(echo|printf)([^|><]|$)*$",
+]
+
+[ai]
+enabled = false
+
+[logs]
+dir = "{{ .chezmoi.homeDir }}/.local/state/atuin/logs"
+
+[daemon]
+{{- /* Where the user lingers, a systemd user unit runs the daemon instead
+     (.chezmoiscripts/linux/run_onchange_after_31-atuin-daemon.sh). */}}
+autostart = {{ not (stat (joinPath "/var/lib/systemd/linger" .chezmoi.username)) }}
+enabled = true
+sync_frequency = "10m"
+
+[threads]
+capture = true

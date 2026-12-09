@@ -1,0 +1,20 @@
+{{- /* The layers of a selector-keyed table that apply to this machine, merged,
+   as JSON. Keys are selectors (.chezmoitemplates/selectors: base, an OS, gui
+   or headless, a kind), read general to specific: list layers are
+   concatenated in that order, map layers merged with later layers winning.
+   No matching layer gives an empty list.
+   Use: includeTemplate "layers" (dict "ctx" . "from" .nix.packages) | fromJson */ -}}
+{{- $list := list -}}
+{{- $map := dict -}}
+{{- $isMap := false -}}
+{{- range (includeTemplate "selectors" .ctx | fromJson) -}}
+{{-   with index $.from . -}}
+{{-     if kindIs "map" . -}}
+{{-       $isMap = true -}}
+{{-       $map = mergeOverwrite $map (deepCopy .) -}}
+{{-     else -}}
+{{-       $list = concat $list . -}}
+{{-     end -}}
+{{-   end -}}
+{{- end -}}
+{{- if $isMap }}{{ $map | toJson }}{{ else }}{{ $list | toJson }}{{ end -}}

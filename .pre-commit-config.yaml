@@ -1,0 +1,110 @@
+repos:
+- repo: https://github.com/gitleaks/gitleaks
+  rev: v8.30.1
+  hooks:
+  - id: gitleaks
+- repo: https://github.com/astral-sh/ruff-pre-commit
+  rev: v0.17.6
+  # Windows has no executable bit, so identify reads every file's shebang and tags
+  # Python-shebang templates and modify_ scripts as python. List what macOS checks:
+  # .py files plus the extensionless Python scripts git marks executable.
+  hooks:
+  - id: ruff-check
+    args: [--fix]
+    files: &ruff-files \.py$|^home/dot_local/bin/executable_(agent-guard|rex-session-start|wait-files)$
+  - id: ruff-format
+    files: *ruff-files
+- repo: https://github.com/pre-commit/mirrors-prettier
+  rev: v3.1.0
+  hooks:
+  # lts: nodeenv downloads the newest LTS release. Its default is nodejs.org's newest
+  # release, which can be a pre-release nodeenv can't parse (ekalinin/nodeenv#453).
+  # Don't pin `language_version: system`; that breaks Windows.
+  - id: prettier
+    language_version: lts
+    types_or: [javascript, jsx, ts, tsx, css, scss, html, json, markdown]
+- repo: local
+  hooks:
+  - id: private-patterns
+    name: private-patterns
+    language: script
+    entry: scripts/check-private.sh
+    types: [text]
+  - id: shellcheck
+    name: shellcheck
+    language: system
+    entry: scripts/shellcheck.py
+    # One run gets every matched file; a change to shared data or helpers checks all.
+    require_serial: true
+    files: ^(home/(\.chezmoiscripts/|\.chezmoitemplates/|\.chezmoidata/|dot_config/shell/env\.tmpl$|dot_local/(bin|libexec)/)|scripts/([^/]+\.sh|shellcheck\.py|chezmoi_lib\.py|package-plan\.py|macos-plan\.py)$)
+  - id: machine-guards
+    name: machine-guards
+    language: system
+    entry: scripts/machine-guards.py --list --strict
+    files: ^home/
+    pass_filenames: false
+  - id: agent-guards
+    name: agent-guards
+    language: system
+    entry: scripts/test-agent-guards.py
+    files: ^(home/dot_local/bin/executable_agent-guard|scripts/test-agent-guards\.py)$
+    pass_filenames: false
+  - id: agent-worktree-tests
+    name: agent-worktree-tests
+    language: system
+    entry: scripts/test-agent-worktree.py
+    files: ^(home/dot_local/bin/executable_agent-worktree|scripts/test-agent-worktree\.py)$
+    pass_filenames: false
+  - id: wait-files-tests
+    name: wait-files-tests
+    language: system
+    entry: scripts/test-wait-files.py
+    files: ^(home/dot_local/bin/executable_wait-files|scripts/test-wait-files\.py)$
+    pass_filenames: false
+  - id: chezmoi-lint
+    name: chezmoi-lint
+    language: system
+    entry: scripts/chezmoi-lint.py
+    pass_filenames: false
+    always_run: true
+  - id: chezmoi-lint-tests
+    name: chezmoi-lint-tests
+    language: system
+    entry: scripts/test-chezmoi-lint.py
+    files: ^scripts/(test-)?chezmoi-lint\.py$
+    pass_filenames: false
+  - id: git-hooks-tests
+    name: git-hooks-tests
+    language: system
+    entry: scripts/test-git-hooks.py
+    files: ^(home/dot_config/git/hooks/|scripts/test-git-hooks\.py$)
+    pass_filenames: false
+  - id: dotfiles-tests
+    name: dotfiles-tests
+    language: system
+    entry: scripts/test-dotfiles.py
+    files: ^scripts/(dotfiles\.sh|test-dotfiles\.py)$
+    pass_filenames: false
+  - id: broker-clients-tests
+    name: broker-clients-tests
+    language: system
+    entry: scripts/test-broker-clients.sh
+    files: ^(home/(dot_local/bin/(executable_(bao-tailnet-token|gh-broker-token|git-credential-agent-broker|git-ssh-sign-openbao)\.tmpl|shims/executable_gh\.tmpl)|dot_config/git/(nlopez-agent-transit\.pub|executable_ssh-sign|config_nlopez_agent)\.tmpl|\.chezmoidata/(agents|kinds)\.yaml|\.chezmoitemplates/nix-profile)|scripts/test-broker-clients\.sh)$
+    pass_filenames: false
+  - id: homelab-ssh-agent-tests
+    name: homelab-ssh-agent-tests
+    language: system
+    entry: scripts/test-homelab-ssh-agent.sh
+    files: ^(home/(dot_local/libexec/executable_homelab-ssh-agent|dot_ssh/modify_config\.tmpl|\.chezmoidata/machines\.yaml)|scripts/test-homelab-ssh-agent\.sh)$
+    pass_filenames: false
+  - id: nix-eval
+    name: nix-eval
+    language: system
+    entry: scripts/verify-dotfiles.sh nix-eval
+    files: ^(home/(\.chezmoidata/(nix|kinds)\.yaml|dot_config/nix/|\.chezmoitemplates/(nix-|layers|selectors))|scripts/verify-dotfiles\.sh)
+    pass_filenames: false
+  - id: yamlfmt
+    name: yamlfmt
+    language: system
+    entry: yamlfmt -conf .yamlfmt.yaml
+    types: [yaml]

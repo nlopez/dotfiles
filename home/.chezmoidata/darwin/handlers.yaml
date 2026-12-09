@@ -1,0 +1,56 @@
+# Default apps, applied by .chezmoiscripts/darwin/run_after_configure-handlers.sh.tmpl
+# with duti. `chezmoi diff` lists every entry whose live handler differs.
+#
+# Look up a file's UTI with `mdls -raw -name kMDItemContentType <file>` and an app's
+# bundle ID with `osascript -e 'id of app "<Name>"'`. URL schemes that apps register
+# for themselves (slack:, steam:, …) are left to the apps.
+macos:
+  handlers:
+    # UTI → bundle ID (role: all)
+    types:
+      public.plain-text: com.microsoft.VSCode
+      public.text: com.microsoft.VSCode
+      public.source-code: com.microsoft.VSCode
+      public.script: com.microsoft.VSCode
+      public.shell-script: com.microsoft.VSCode
+      public.json: com.microsoft.VSCode
+      public.yaml: com.microsoft.VSCode
+      public.xml: com.microsoft.VSCode
+      public.comma-separated-values-text: com.microsoft.VSCode
+      net.daringfireball.markdown: com.microsoft.VSCode
+      com.adobe.xmp: com.microsoft.VSCode
+      # .xmp where no app declares com.adobe.xmp: macOS derives this ID from the extension
+      dyn.ah62d4rv4ge81u5pu: com.microsoft.VSCode
+      org.w3.webvtt: com.microsoft.VSCode
+      public.x509-certificate: com.microsoft.VSCode
+      # .ts files: macOS types them as MPEG transport streams, not TypeScript
+      public.mpeg-2-transport-stream: com.microsoft.VSCode
+      public.unix-executable: com.mitchellh.ghostty
+      public.mpeg-4: io.mpv
+      org.matroska.mkv: io.mpv
+      # Music: foobar2000.
+      public.mp3: com.foobar2000.mac
+      org.xiph.flac: com.foobar2000.mac
+      com.apple.m4a-audio: com.foobar2000.mac
+      public.aac-audio: com.foobar2000.mac
+      com.microsoft.waveform-audio: com.foobar2000.mac
+      public.aiff-audio: com.foobar2000.mac
+      # .ogg, .oga, .opus
+      org.xiph.ogg-audio: com.foobar2000.mac
+      com.microsoft.windows-media-wma: com.foobar2000.mac
+      com.monkeysaudio.ape: com.foobar2000.mac
+      com.wavpack.wv: com.foobar2000.mac
+      public.html: org.mozilla.firefox
+    # URL scheme → bundle ID
+    schemes:
+      http: org.mozilla.firefox
+      https: org.mozilla.firefox
+      mailto: org.mozilla.firefox
+  # Overrides merged over `handlers`. Finicky routes links to the right browser
+  # (~/.config/finicky.js).
+  finicky_handlers:
+    types:
+      public.html: se.johnste.finicky
+    schemes:
+      http: se.johnste.finicky
+      https: se.johnste.finicky

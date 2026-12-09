@@ -1,0 +1,11 @@
+[Unit]
+Description=Atuin shell history daemon
+Documentation=https://docs.atuin.sh/reference/daemon/
+ConditionFileIsExecutable=%h/.local/bin/atuin
+
+[Service]
+ExecStart=%h/.local/bin/atuin daemon start
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

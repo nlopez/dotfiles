@@ -1,0 +1,43 @@
+# Shell abbreviations/aliases — single source of truth for zabrze
+# (~/.config/zabrze/config.toml).
+#
+# Complex snippets that use shell expansion (gcd, groot) are NOT listed here;
+# they remain as static TOML in the zabrze config template.
+#
+# global: true — zabrze expands the snippet anywhere on the line (not just at
+# the start).
+aliases:
+- {name: g, cmd: "git"}
+- {name: ga, cmd: "git add"}
+- name: gc
+  cmd: 'git commit -m "{}"'
+  cursor: "{}"
+- {name: gcane, cmd: "git commit --amend --no-edit"}
+- {name: gconf, cmd: "git config --list --show-origin --show-scope --includes"}
+- {name: gd, cmd: "git diff"}
+- {name: gdc, cmd: "git diff --cached"}
+- {name: gp, cmd: "git push"}
+- {name: grc, cmd: "git rebase --continue"}
+- {name: grhh, cmd: "git reset --hard HEAD"}
+- {name: gst, cmd: "git status"}
+- {name: gup, cmd: "git pull --ff-only"}
+- {name: cup, cmd: "chezmoi update --init"}
+- {name: cdry, cmd: "chezmoi update --init --dry-run --verbose"}
+- {name: wtc, cmd: "wt switch -x claude --create"}
+- {name: wtp, cmd: "wt switch -x pi --create"}
+- {name: k, cmd: "kubectl"}
+- {name: kd, cmd: "kubectl describe"}
+- {name: kdp, cmd: "kubectl describe pod"}
+- {name: ke, cmd: "kubectl exec -it"}
+- {name: kg, cmd: "kubectl get"}
+- {name: kgp, cmd: "kubectl get pod"}
+- {name: kns, cmd: "kubens"}
+- {name: kctx, cmd: "kubectx"}
+- {name: tf, cmd: "terraform"}
+- {name: claude, cmd: "claude-freehand"}
+- {name: tfinit, cmd: "terraform init", global: true}
+- {name: tfapply, cmd: "terraform apply tfplan.bin", global: true}
+- {name: tfshow, cmd: "terraform show tfplan.bin", global: true}
+- {name: tfsl, cmd: "terraform state list", global: true}
+- {name: tfss, cmd: "terraform state show", global: true}
+- {name: tfu, cmd: "terraform force-unlock -force", global: true}

@@ -1,0 +1,70 @@
+{{- if ne .kind "agent-linux" -}}
+{{- if ne .kind "outpost-admin" -}}
+#!/bin/bash
+
+# Log gh into the accounts coding agents act as, each in its own config dir:
+# the {{ .agents.github.login }} machine user in ~/.local/state/gh/{{ .agents.github.login }}, which
+# ~/.config/shell/env gives coding agents{{ if .agents.silentshout42.token_ref }}, and SilentShout42's agent token in
+# ~/.local/state/gh/{{ .agents.silentshout42.name }}, which the gh shim uses for its repos{{ end }}. The
+# tokens are outside-service credentials, so they live in homelab-operator,
+# which only the operator reads: `op read` asks for approval, once per machine
+# (agents.github.token_ref, agents.silentshout42.token_ref). Without a
+# reference or a working `op`, put the token in that dir's hosts.yml by hand,
+# in the format below. Separate dirs keep them out of the personal login's
+# account list, so `gh auth switch` and the default account never land on an
+# agent's account.
+#
+# The machine user's token needs only read:packages, for GHCR: the gh shim
+# gives agents agent-broker's App tokens for the repositories they push to.
+# `gh auth login` refuses a token without repo and read:org, so this writes
+# hosts.yml, in the form `gh auth login --insecure-storage` would, readable by
+# this user only.
+
+set -euo pipefail
+
+export PATH="{{ includeTemplate "agent-path" . }}:$PATH"
+
+# log_in <gh login> <config dir name> <1Password reference>
+log_in() {
+  local user=$1 ref=$3 token login
+  local dir="${XDG_STATE_HOME:-$HOME/.local/state}/gh/$2"
+  # Without a hosts.yml, `gh auth token` falls back to the default Keychain
+  # entry (the personal login), so check for this dir's own login by name.
+  if [[ -f $dir/hosts.yml ]] &&
+    GH_CONFIG_DIR=$dir gh auth token --hostname github.com --user "$user" >/dev/null 2>&1; then
+    return 0
+  fi
+  [[ -n $ref ]] || return 0
+  if ! token=$(op read --no-newline "$ref" 2>/dev/null) || [[ -z $token ]]; then
+    echo "agent-gh-login: op can't read the $user token; put it in $dir/hosts.yml by hand (run_after_42-agent-gh-login has the format)" >&2
+    return 0
+  fi
+  # An explicit GH_TOKEN bypasses the gh shim's account routing.
+  login=$(GH_TOKEN=$token gh api user --jq .login 2>/dev/null) || login="no account (rejected)"
+  if [[ $login != "$user" ]]; then
+    echo "agent-gh-login: the token at $ref is for $login, not $user; not logging in" >&2
+    return 0
+  fi
+  mkdir -p "$dir"
+  (
+    umask 077
+    cat >"$dir/hosts.yml" <<EOF
+github.com:
+    users:
+        $user:
+            oauth_token: $token
+    git_protocol: https
+    oauth_token: $token
+    user: $user
+EOF
+  )
+}
+
+log_in {{ .agents.github.login | quote }} {{ .agents.github.login | quote }} {{ .agents.github.token_ref | quote }}
+{{- with .agents.silentshout42 }}
+{{- if .token_ref }}
+log_in {{ .login | quote }} {{ .name | quote }} {{ .token_ref | quote }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

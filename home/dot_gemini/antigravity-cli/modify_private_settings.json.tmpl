@@ -1,0 +1,69 @@
+#!/usr/bin/env python3
+# Managed by chezmoi — source: home/dot_gemini/antigravity-cli/modify_private_settings.json.tmpl
+# ⚠️  DO NOT EDIT ~/.gemini/antigravity-cli/settings.json for these keys; they
+#     are reset on every `chezmoi apply`. All other keys are left untouched.
+#
+# Receives the current settings.json on stdin, writes the replacement to stdout.
+#
+# Configures: statusLine (shared ~/.pi/agent/extensions/statusline.ts, replacing
+#             agy's default status bar),
+#             title (terminal title from conversation_title, so Rex tabs show
+#             the conversation name instead of Antigravity + cwd),
+#             useTerminalCursor (True, matching Pi's showHardwareCursor),
+#             trustedWorkspaces (repos/worktrees under .chezmoidata/trust.yaml),
+#             permissions (agents.permissions.antigravity and the agents.mcp
+#             tools in .chezmoidata/agents.yaml, plus read-only Nix mounts on
+#             Linux).
+import base64
+import os
+
+{{ template "json-settings-emit.py" }}
+{{ template "trusted-repos.py" }}
+{{ template "agent-permissions.py" }}
+
+current_raw = sys.stdin.read()
+current = load_settings(current_raw)
+
+# Status line: single TypeScript implementation shared with Pi and Claude Code,
+# replacing agy's built-in status bar.
+current["statusLine"] = {
+    "type": "command",
+    "command": "{{ includeTemplate "nix-profile" . }}/bin/node " + os.path.expanduser("~/.pi/agent/extensions/statusline.ts") + " --no-prs",
+}
+
+# Terminal window title: mirror the active conversation title via OSC 0/2
+# (empty before a conversation has one so Rex falls back to Antigravity + cwd).
+current["title"] = {
+    "type": "command",
+    "command": "{{ includeTemplate "nix-profile" . }}/bin/jq -r '.conversation_title | strings | select(length > 0)'",
+}
+
+current["useTerminalCursor"] = True
+
+TRUSTED_DIRS = json.loads(base64.b64decode("{{ includeTemplate "trusted-dirs.tmpl" . | b64enc }}").decode())
+desired_trust = list(TRUSTED_DIRS) + list(iter_trusted_repos(TRUSTED_DIRS))
+
+existing_trust = [
+    p for p in (current.get("trustedWorkspaces") or [])
+    if not is_stale_worktree(p)
+]
+current["trustedWorkspaces"] = existing_trust + [p for p in desired_trust if p not in existing_trust]
+
+perms = json.loads({{ .agents.permissions.antigravity | toJson | quote }})
+{{- if eq .chezmoi.os "linux" }}
+# Antigravity's Linux sandbox (sbox) only mounts standard FHS paths by default,
+# so Nix store symlinks and nix-ld fail with ENOENT after pivot_root
+# (google-antigravity/antigravity-cli#1753). read_file allow rules are mounted
+# read-only into the sandbox.
+nix_profiles = os.path.dirname({{ includeTemplate "nix-profile" . | quote }})
+perms["allow"] = list(perms.get("allow") or []) + [
+    "read_file(/nix/store)",
+    f"read_file({nix_profiles})",
+{{- if eq .chezmoi.osRelease.id "nixos" }}
+    "read_file(/run/current-system)",
+{{- end }}
+]
+{{- end }}
+sync_permissions(current, perms, json.loads({{ .agents.mcp | toJson | quote }}), "mcp({server}/{tool})")
+
+emit_settings(current, current_raw, ensure_ascii=False)

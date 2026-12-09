@@ -1,0 +1,10 @@
+#!/bin/bash
+# Claude Code from Anthropic's native installer, which keeps it on the latest
+# release by updating itself in the background (autoUpdatesChannel in
+# dot_claude/modify_settings.json.tmpl). This installs it only when it is
+# missing.
+
+set -eufo pipefail
+
+[ -x "$HOME/.local/bin/claude" ] && exit 0
+curl -fsSL https://claude.ai/install.sh | bash -s latest

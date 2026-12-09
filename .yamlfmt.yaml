@@ -1,0 +1,4 @@
+formatter:
+  indentless_arrays: true
+  # yamlfmt writes CRLF on Windows unless told otherwise (see .gitattributes).
+  line_ending: lf

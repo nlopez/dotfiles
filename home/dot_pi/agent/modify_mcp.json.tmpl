@@ -1,0 +1,34 @@
+#!/usr/bin/env python3
+# Managed by chezmoi — source: home/dot_pi/agent/modify_mcp.json.tmpl
+# Pi's MCP servers are exactly the ones every harness gets
+# (.chezmoitemplates/agent-mcp-servers, from agents.mcp in
+# .chezmoidata/agents.yaml). This script writes their entries into mcp.json,
+# preserving runtime keys Pi adds to them (e.g. enabled state, exposure), and
+# removes every other server.
+#
+# HTTP servers (Kagi) sign in with OAuth through /mcp afterwards. Over SSH,
+# paste the browser's redirected URL into the sign-in screen.
+import base64
+
+{{ template "json-settings-emit.py" }}
+
+MANAGED = json.loads(base64.b64decode("{{ includeTemplate "agent-mcp-servers" . | b64enc }}").decode())
+DROP_KEYS = ("command", "args", "env", "type", "url", "headers", "oauth", "description")
+
+
+current_raw = sys.stdin.read()
+current = load_settings(current_raw)
+mcp_servers = current.get("mcpServers")
+if not isinstance(mcp_servers, dict):
+    mcp_servers = {}
+
+servers = {}
+for name, spec in MANAGED.items():
+    existing = mcp_servers.get(name)
+    kept = {}
+    if isinstance(existing, dict):
+        kept = {k: v for k, v in existing.items() if k not in DROP_KEYS}
+    servers[name] = {**kept, **spec}
+current["mcpServers"] = servers
+
+emit_settings(current, current_raw, ensure_ascii=False)

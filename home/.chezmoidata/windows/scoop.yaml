@@ -1,0 +1,108 @@
+# Scoop buckets and apps on Windows machines. run_after_10-scoop adds missing
+# buckets, installs missing apps and uv tools, and uninstalls undeclared ones
+# (keeping dependencies of declared apps).
+scoop:
+  buckets:
+  - main
+  - extras
+  - versions
+  - nonportable
+  - games
+  - nerd-fonts
+  apps:
+  # CLI and development
+  # 1Password CLI (op).
+  - 1password-cli
+  - 7zip
+  # Google Antigravity's agent CLI (agy).
+  - antigravity-cli
+  - chezmoi
+  - claude-code
+  - dark
+  - deno
+  - ffmpeg
+  - gh
+  # Also provides bash, which run_after_10-scoop shims onto PATH.
+  - git
+  # sudo for PowerShell commands (Windows sudo runs only executables).
+  - gsudo
+  - innounp
+  - jq
+  - k9s
+  - kubectl
+  - oxipng
+  - python
+  - ripgrep
+  # pre-commit's system hooks (.pre-commit-config.yaml).
+  - shellcheck
+  - uv
+  - yamlfmt
+  - yt-dlp
+  # ykman.
+  - yubikey-manager-cli
+  # Rex's terminal font (.chezmoidata/rex.yaml).
+  - IosevkaTerm-NF-Mono
+  # Apps
+  - autohotkey
+  - bulk-crap-uninstaller
+  - copyq
+  - cpu-z
+  - cryptomator
+  - discord
+  - eartrumpet
+  - equibop
+  - everything
+  - fancontrol
+  - firefox
+  - foobar2000
+  - gimp
+  - github
+  - googlechrome
+  - hwinfo
+  - irfanview
+  - krita
+  - libreoffice
+  - losslesscut
+  - mediainfo-gui
+  - mpv
+  - nvcleanstall
+  - nvidia-profile-inspector
+  - obsidian
+  - ollama-full
+  - paint.net
+  - powertoys
+  - proton-drive
+  - protonmail-bridge
+  - sharex
+  - shutup10
+  - signal
+  - standardnotes
+  - sumatrapdf
+  - sysinternals
+  - thunderbird
+  - vial
+  - vlc
+  - vscode
+  - winaero-tweaker
+  - windhawk
+  - windirstat
+  - windowsdesktop-runtime-10.0
+  - wireshark
+  # Yubico Authenticator.
+  - yubioath
+  # Games
+  - battlenet
+  - pathofbuilding-community
+  - steam
+  # Nonportable (installers that change the system)
+  - bluestacks-np
+  - equalizer-apo-np
+  - icaros-np
+  - link-shell-extension-np
+  - peace-np
+  - winfsp-np
+  # PyPI tools scoop doesn't package; installed with `uv tool install` after
+  # the apps above (uv comes from scoop).
+  uv_tools:
+  - pre-commit
+  - unique-namer

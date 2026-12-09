@@ -1,0 +1,55 @@
+#!/usr/bin/env python3
+# Managed by chezmoi — source: home/dot_gemini/config/modify_mcp_config.json.tmpl
+# ⚠️  DO NOT EDIT ~/.gemini/config/mcp_config.json for managed servers; they
+#     are updated on every `chezmoi apply`. Unmanaged servers and runtime keys
+#     (disabled, enabledTools, disabledTools, tools, timeoutSeconds) are kept.
+#
+# Receives the current mcp_config.json on stdin, writes the replacement to stdout.
+#
+# Configures: public MCP servers (.chezmoitemplates/public-mcp-servers) and
+#             private MCP servers (.chezmoitemplates/private-mcp-servers),
+#             matching Claude Code.
+import base64
+
+{{ template "json-settings-emit.py" }}
+
+{{- $servers := merge (includeTemplate "public-mcp-servers" . | fromJson) (includeTemplate "private-mcp-servers" . | fromJson) }}
+
+MANAGED = json.loads(base64.b64decode("{{ $servers | toJson | b64enc }}").decode())
+DROP = set(json.loads(base64.b64decode("{{ includeTemplate "mcp-retired" . | b64enc }}").decode()))
+PRESERVE = ("disabled", "enabledTools", "disabledTools", "tools", "timeoutSeconds")
+
+current_raw = sys.stdin.read()
+current = load_settings(current_raw)
+mcp_servers = current.setdefault("mcpServers", {})
+
+for name, spec in MANAGED.items():
+    existing = mcp_servers.get(name)
+    if not isinstance(existing, dict):
+        existing = {}
+
+    if "command" in spec:
+        entry = {"command": spec["command"], "args": spec.get("args", [])}
+        if "env" in spec:
+            entry["env"] = spec["env"]
+    elif "url" in spec:
+        entry = {"serverUrl": spec["url"]}
+        if "headers" in spec:
+            entry["headers"] = spec["headers"]
+        elif "headers" in existing:
+            entry["headers"] = existing["headers"]
+        oauth = spec.get("oauth")
+        if isinstance(oauth, dict) and oauth.get("clientId"):
+            entry["oauth"] = {k: v for k, v in oauth.items() if k in ("clientId", "clientSecret") and v}
+    else:
+        continue
+
+    for key in PRESERVE:
+        if key in existing:
+            entry[key] = existing[key]
+    mcp_servers[name] = entry
+
+for name in DROP:
+    mcp_servers.pop(name, None)
+
+emit_settings(current, current_raw, ensure_ascii=False)

@@ -1,0 +1,28 @@
+#!/bin/bash
+# Serve oMLX on port {{ .omlx.port }} (.chezmoidata/omlx.yaml): set server.port in its
+# settings.json, which `omlx serve` reads under brew services and from the
+# app, and restart the brew service if it's loaded. Runs after 00-brew-bundle
+# so omlx exists.
+
+set -eufo pipefail
+
+export PATH="{{ includeTemplate "nix-profile" . }}/bin:$PATH"
+[ -x "{{ .packages.darwin.brew_prefix }}/bin/omlx" ] || exit 0
+
+# settings.json is in oMLX's base path: the one the app moved it to, or ~/.omlx.
+base=$(head -n 1 "$HOME/Library/Application Support/oMLX/base-path" 2>/dev/null || true)
+base=${base:-$HOME/.omlx}
+base=${base/#\~/$HOME}
+settings="$base/settings.json"
+
+mkdir -p "$base"
+[ -s "$settings" ] || echo '{}' >"$settings"
+tmp=$(mktemp "$settings.XXXXXX")
+jq --argjson port {{ .omlx.port }} '.server.port = $port' "$settings" >"$tmp"
+mv "$tmp" "$settings"
+
+job="gui/$(id -u)/homebrew.mxcl.omlx"
+if launchctl print "$job" >/dev/null 2>&1; then
+  launchctl kickstart -k "$job"
+fi
+echo "omlx-port: oMLX serves on port {{ .omlx.port }}"

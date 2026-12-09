@@ -1,0 +1,9 @@
+k9s:
+  screenDumpDir: {{ .chezmoi.homeDir }}/.local/state/k9s/screen-dumps
+  apiServerTimeout: 2m0s
+  shellPod:
+    image: busybox:1.37.0
+    namespace: default
+    limits:
+      cpu: 100m
+      memory: 100Mi

@@ -1,0 +1,14 @@
+#!/bin/bash
+
+# One-time, on Macs that still run the Homebrew tailscaled: move to the
+# Tailscale app. Log the old node out so the app can take its device name, and
+# stop the root daemon before brew bundle installs the app and removes the formula.
+
+set -uo pipefail
+
+if [[ -e /Library/LaunchDaemons/sh.brew.tailscale.plist ]]; then
+  {{ template "sudo-notice" "log out and stop the Homebrew tailscaled; the Tailscale app replaces it" }}
+  sudo "{{ .packages.darwin.brew_prefix }}/bin/tailscale" logout 2>/dev/null || true
+  sudo brew services stop tailscale
+  echo "tailscaled: stopped; open Tailscale.app and log in" >&2
+fi

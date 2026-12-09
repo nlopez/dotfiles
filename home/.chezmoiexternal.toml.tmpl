@@ -1,0 +1,77 @@
+{{- /* Windows takes no externals: they are macOS and Linux tools. */ -}}
+{{- if ne .chezmoi.os "windows" -}}
+{{- /* Rust release assets name a target triple (atuin, zabrze): .chezmoidata/per_os.yaml. */ -}}
+{{- $rustTriple := printf "%s-%s" (index .per_arch.rust .chezmoi.arch) (index .per_os.rust_target .chezmoi.os) -}}
+
+{{- /* renovate: datasource=github-releases depName=jdx/mise */ -}}
+{{- $miseVersion := "v2026.11.16" -}}
+{{- $miseOS := index .per_os.mise_os .chezmoi.os -}}
+{{- $miseArch := index .per_arch.mise .chezmoi.arch -}}
+
+{{- /* renovate: datasource=github-releases depName=FiloSottile/age */ -}}
+{{- $ageVersion := "v1.3.2" -}}
+{{- $ageOS := .chezmoi.os -}}
+{{- $ageArch := .chezmoi.arch -}}
+
+{{- /* renovate: datasource=github-releases depName=Ryooooooga/zabrze */ -}}
+{{- $zabrzeVersion := "v0.7.3" -}}
+
+{{- /* atuin comes from the nlopez/atuin fork: upstream built with rustls, as
+     upstream's native-tls stops at TLS 1.2 on macOS and the homelab gateway
+     that fronts the sync server requires TLS 1.3 (atuinsh/atuin#4584). Its
+     fork-release workflow publishes assets under upstream's names. */ -}}
+{{- /* renovate: datasource=github-releases depName=nlopez/atuin */ -}}
+{{- $atuinForkVersion := "v18.26.0-nlopez.1" -}}
+
+# atuin — https://github.com/atuinsh/atuin
+# Declarative take on https://setup.atuin.sh: the same release binary its
+# cargo-dist installer fetches, without ~/.atuin/bin or rc-file edits. Shell
+# init lives in dot_config/zsh/dot_zshrc.tmpl; agent hooks (`atuin hook
+# install`) are declared in dot_claude/modify_settings.json.tmpl,
+# dot_gemini/config/modify_hooks.json.tmpl, and the pi extension below. History
+# import and `atuin login` stay manual.
+[".local/bin/atuin"]
+    type = "archive-file"
+    url = "https://github.com/nlopez/atuin/releases/download/{{ $atuinForkVersion }}/atuin-{{ $rustTriple }}.tar.gz"
+    path = "atuin"
+    stripComponents = 1
+    executable = true
+
+{{- if not .headless }}
+# age — https://github.com/FiloSottile/age
+[".local/bin/age"]
+    type = "archive-file"
+    url = "https://github.com/FiloSottile/age/releases/download/{{ $ageVersion }}/age-{{ $ageVersion }}-{{ $ageOS }}-{{ $ageArch }}.tar.gz"
+    path = "age/age"
+    executable = true
+
+[".local/bin/age-keygen"]
+    type = "archive-file"
+    url = "https://github.com/FiloSottile/age/releases/download/{{ $ageVersion }}/age-{{ $ageVersion }}-{{ $ageOS }}-{{ $ageArch }}.tar.gz"
+    path = "age/age-keygen"
+    executable = true
+{{- end }}
+
+
+# mise — https://github.com/jdx/mise (fallback for tools nixpkgs lacks)
+[".local/bin/mise"]
+    type = "archive-file"
+    url = "https://github.com/jdx/mise/releases/download/{{ $miseVersion }}/mise-{{ $miseVersion }}-{{ $miseOS }}-{{ $miseArch }}.tar.gz"
+    path = "mise/bin/mise"
+    executable = true
+
+# zabrze — https://github.com/Ryooooooga/zabrze
+[".local/bin/zabrze"]
+    type = "archive-file"
+    url = "https://github.com/Ryooooooga/zabrze/releases/download/{{ $zabrzeVersion }}/zabrze-{{ $zabrzeVersion }}-{{ $rustTriple }}.tar.gz"
+    path = "zabrze"
+    executable = true
+
+# Nerd Fonts (Iosevka) are intentionally NOT managed by chezmoi as externals:
+# the release zips are ~375MB each and chezmoi must fully decompress an
+# "archive" external into memory to compute its target state on every
+# apply/status/diff, even when excluded from application — this alone cost
+# several seconds and ~3GB of peak heap on every invocation. Install fonts
+# manually (e.g. via your package manager, or download once from
+# https://github.com/ryanoasis/nerd-fonts/releases) instead.
+{{- end }}

@@ -1,0 +1,41 @@
+#!/bin/bash
+
+# Copy the .app bundles in the Nix profile (.chezmoidata/nix.yaml) into
+# ~/Applications/Nix Apps. Spotlight, Launchpad, and Launch Services ignore
+# symlinked bundles, so default-app handlers (duti) need a real copy. The
+# directory is owned by this script: apps dropped from the profile are removed.
+# Runs before run_after_configure-handlers, which needs the bundles registered.
+
+set -euo pipefail
+
+SRC="{{ includeTemplate "nix-profile" . }}/Applications"
+DEST="$HOME/Applications/Nix Apps"
+STAMP="$DEST/.source"
+LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+
+want=""
+[ -d "$SRC" ] && want="$(readlink -f "$SRC")"
+have="$(cat "$STAMP" 2>/dev/null || true)"
+[ "$want" = "$have" ] && exit 0
+
+if [ -d "$DEST" ]; then
+  # Store copies are read-only; trash needs write access to move them.
+  chmod -R u+w "$DEST"
+  for app in "$DEST"/*.app; do
+    [ -e "$app" ] && "$LSREGISTER" -u "$app" 2>/dev/null || true
+  done
+  trash "$DEST"
+fi
+[ -n "$want" ] || exit 0
+
+mkdir -p "$DEST"
+for app in "$SRC"/*.app; do
+  [ -e "$app" ] || continue
+  name="$(basename "$app")"
+  # -L: bundles from buildEnv/wrappers are trees of symlinks into the store.
+  cp -RL "$app" "$DEST/$name"
+  chmod -R u+w "$DEST/$name"
+  "$LSREGISTER" -f "$DEST/$name"
+  echo "nix-apps: installed $DEST/$name"
+done
+echo "$want" >"$STAMP"

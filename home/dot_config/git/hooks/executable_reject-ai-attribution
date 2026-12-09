@@ -1,0 +1,13 @@
+#!/bin/sh
+# commit-msg hook: reject AI attribution, meaning Co-Authored-By trailers that
+# name an AI tool or an agent identity (<login>-agent) and "Generated with/by
+# <tool>" lines. Human co-authors pass. Wired up globally via
+# [hook "reject-ai-attribution"] in ~/.config/git/config.
+
+msg=${1:?usage: reject-ai-attribution <commit-msg-file>}
+tools='claude|anthropic|openai|chatgpt|codex|copilot|gemini|cursor|devin|aider'
+hits=$(grep -v '^#' "$msg" | grep -inE \
+  "^[[:space:]]*co-authored-by:.*(${tools}|-agent\b)|generated (with|by) \[?(${tools})")
+[ -z "$hits" ] && exit 0
+printf 'error: the commit message carries AI attribution:\n%s\nRemove those lines and commit again.\n' "$hits" >&2
+exit 1

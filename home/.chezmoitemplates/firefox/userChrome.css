@@ -1,0 +1,9 @@
+/* Hide the tab close button */
+.tabbrowser-tab .tab-close-button {
+  visibility: collapse !important;
+}
+
+/* Disable click-to-mute on the tab audio icon */
+.tabbrowser-tab :is(.tab-audio-button, .tab-icon-overlay) {
+  pointer-events: none !important;
+}

@@ -1,0 +1,66 @@
+{{- /* Copies .chezmoitemplates/firefox/ into every Firefox profile. Profile
+   directory names are random per machine, so these can't be plain target files.
+   Prefs go in the org.mozilla.firefox policy in .chezmoidata/darwin/defaults.yaml
+   when its allowlist permits, user.js otherwise.
+   Firefox sends the Sync device name to the account only when it registers the
+   device, so a signed-in profile whose stamp file doesn't hold the current name
+   gets its registration cleared to force that on the next launch.
+   Renders empty (chezmoi skips it) when every profile already matches. */ -}}
+{{- /* shortcut: only profiles under Profiles/, not ones profiles.ini points elsewhere (IsRelative=0); parse profiles.ini if that ever happens. */ -}}
+{{- $deviceName := includeTemplate "hostname" . }}
+{{- $files := dict
+      "chrome/userChrome.css" (include ".chezmoitemplates/firefox/userChrome.css")
+      "user.js" (includeTemplate "firefox/user.js.tmpl" .) }}
+{{- $stampName := ".chezmoi-fxa-device-name" }}
+{{- $pending := list }}
+{{- $reregister := list }}
+{{- range glob (joinPath .chezmoi.homeDir "Library/Application Support/Firefox/Profiles/*") }}
+{{-   $profile := . }}
+{{-   if (stat $profile).isDir }}
+{{-   range $rel, $want := $files }}
+{{-     $path := joinPath $profile $rel }}
+{{-     if or (not (stat $path)) (ne (include $path) $want) }}
+{{-       $pending = append $pending (dict "path" $path "body" $want) }}
+{{-     end }}
+{{-   end }}
+{{-   $stamp := joinPath $profile $stampName }}
+{{-   if and (stat (joinPath $profile "signedInUser.json")) (or (not (stat $stamp)) (ne (include $stamp) $deviceName)) }}
+{{-     $reregister = append $reregister $profile }}
+{{-   end }}
+{{-   end }}
+{{- end }}
+{{- if or $pending $reregister -}}
+#!/bin/bash
+
+# Writes Firefox profile files declared in .chezmoitemplates/firefox/.
+
+set -euo pipefail
+{{ range $pending }}
+mkdir -p {{ dir .path | quote }}
+cat > {{ .path | quote }} <<'CHEZMOI_EOF'
+{{ .body }}CHEZMOI_EOF
+echo "firefox: wrote {{ .path }}"
+{{- end }}
+{{- if $pending }}
+{{ template "firefox-restart-notice" "user.js and userChrome.css" }}
+{{- end }}
+{{- if $reregister }}
+
+# Clearing device.registrationVersion makes Firefox re-register this device,
+# with the device name from user.js, on its next launch. Firefox rewrites
+# signedInUser.json while running, so wait until it's closed.
+if pgrep -xq firefox; then
+  printf '\033[38;5;208m==> firefox: quit Firefox and re-run chezmoi apply to set the Sync device name to %s\033[0m\n' {{ quote $deviceName }} >&2
+else
+  JQ={{ joinPath (includeTemplate "nix-profile" .) "bin/jq" | quote }}
+{{-   range $reregister }}
+  account={{ joinPath . "signedInUser.json" | quote }}
+  cp -p "$account" "$account.bak"
+  "$JQ" 'del(.accountData.device.registrationVersion)' "$account.bak" > "$account.tmp"
+  mv "$account.tmp" "$account"
+  printf '%s' {{ $deviceName | quote }} > {{ joinPath . $stampName | quote }}
+  echo "firefox: {{ . }} re-registers as {{ $deviceName }} on next launch"
+{{-   end }}
+fi
+{{- end }}
+{{- end }}

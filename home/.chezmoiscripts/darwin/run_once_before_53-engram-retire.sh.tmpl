@@ -1,0 +1,16 @@
+{{- if not .headless -}}
+#!/bin/bash
+
+# One-time (2026-11-29): Engram and the com.local.env-vars job were retired. Stop
+# what they left running: the Engram LaunchAgents, the unsupervised daemon, and
+# the launchd environment variable. .chezmoiremove deletes their files; the
+# Engram data under ~/.local/share/engram stays.
+
+DOMAIN="gui/$(id -u)"
+for label in engram engram-cloud engram-cloud-tls engram-cloud-enroll engram-postgres env-vars; do
+  launchctl bootout "$DOMAIN/com.local.$label" 2>/dev/null || true
+done
+launchctl unsetenv ENGRAM_DATA_DIR 2>/dev/null || true
+pkill -f 'engram serve$' 2>/dev/null || true
+echo "engram: stopped the retired Engram jobs"
+{{- end }}

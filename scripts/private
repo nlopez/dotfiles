@@ -1,0 +1,33 @@
+#!/bin/bash
+# Encrypt a whole file to the home age recipient.
+#   scripts/private add <selector> <target-path>   encrypt the file, list it under
+#                                                  <selector> (an OS or kind; see
+#                                                  .chezmoitemplates/selectors) in
+#                                                  home/.chezmoidata/encrypted.yaml
+
+set -euo pipefail
+
+repo=$(cd "$(dirname "$0")/.." && pwd)
+cz() { chezmoi -S "$repo" "$@"; }
+
+case ${1:-} in
+add)
+  [[ $# -eq 3 ]] || { echo "usage: private add <selector> <target-path>" >&2; exit 2; }
+  sel=$2
+  # chezmoi encrypts to the recipient its config names; only this repo's kinds
+  # name the home recipient.
+  cz execute-template --no-tty '{{ hasKey .kinds (.kind | default "") }}' | grep -qx true ||
+    { echo "private: this machine's chezmoi kind is not one of this repo's; encrypt from a home machine" >&2; exit 1; }
+  abs=$(cd "$(dirname "$3")" && pwd)/$(basename "$3")
+  rel=${abs#"$HOME"/}
+  [[ $rel != "$abs" ]] || { echo "private: $3 is not under \$HOME" >&2; exit 1; }
+  cz add --encrypt "$abs"
+  P=$rel S=$sel yq -i '.encrypted[strenv(S)] |= ((. // []) + [strenv(P)] | unique)' \
+    "$repo/home/.chezmoidata/encrypted.yaml"
+  echo "private: $rel encrypted, deployed on $sel"
+  ;;
+*)
+  sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//'
+  exit 2
+  ;;
+esac

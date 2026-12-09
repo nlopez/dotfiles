@@ -1,0 +1,30 @@
+#!/bin/bash
+
+# Run the Kiri engine at login via the LaunchAgent in
+# Library/LaunchAgents/com.local.kiri.plist (instead of `brew services` or the
+# agent `kiri setup` writes), then point the docker CLI at it. Reloads the job
+# when the plist changes. Runs after 00-brew-bundle so the kiri cask exists.
+# {{ include "Library/LaunchAgents/com.local.kiri.plist.tmpl" | sha256sum }}
+
+set -eufo pipefail
+
+KIRI="/Applications/Kiri.app/Contents/MacOS/kiri"
+[ -x "$KIRI" ] || { echo "kiri-service: kiri not found, skipping" >&2; exit 0; }
+
+{{ template "launchd-reload" }}
+
+DOMAIN="gui/$(id -u)"
+PLIST="$HOME/Library/LaunchAgents/com.local.kiri.plist"
+
+mkdir -p "${XDG_STATE_HOME:-$HOME/.local/state}/kiri"
+
+# Stop the retired Colima job and any brew-services Kiri job.
+launchctl bootout "$DOMAIN/com.local.colima" 2>/dev/null || true
+launchctl bootout "$DOMAIN/homebrew.mxcl.kiri" 2>/dev/null || true
+
+launchd_reload "$DOMAIN" "com.local.kiri" "$PLIST"
+
+# The `kiri` docker context as docker's current one. No LaunchAgent (above),
+# no shell profile edits (PATH is declared here), and no *.kiri.local
+# resolver, which needs an administrator (`kiri setup --domains` adds it).
+"$KIRI" setup --use --no-agent --no-profiles --no-domains

@@ -1,0 +1,5 @@
+// Prefs that the org.mozilla.firefox policy can't set. Firefox reapplies this
+// file on every start.
+
+// Firefox Sync device name
+user_pref("identity.fxaccounts.account.device.name", {{ includeTemplate "hostname" . | toJson }});

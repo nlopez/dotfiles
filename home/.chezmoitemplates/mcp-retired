@@ -1,0 +1,3 @@
+{{- /* JSON array of retired MCP server names. */ -}}
+{{- $p := includeTemplate "private-data" . | fromYaml -}}
+{{- $drop := concat (list "figma" "netbox") ($p.mcp_retired | default list) -}}{{- $drop | toJson -}}

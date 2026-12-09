@@ -1,0 +1,58 @@
+# Imports illust_<id>.zip downloads and their illust_<id>/ folders from
+# ~/Downloads into the Photos library (album "Pixiv") in one photos-import
+# batch, then trashes the zips and the folders. Likewise imports every
+# "[twitter] ..." download into the album "Twitter" and trashes the files.
+# photos-import goes through PhotoKit, so Photos.app stays closed, and skips
+# files already in the library. Each import is killed after 10 minutes,
+# leaving the downloads for the next run.
+#
+#   organize sim illust   # preview
+#   organize run illust
+rules:
+- name: Unpack illust zips
+  locations: ~/Downloads
+  filters:
+  - regex: '^illust_\d+\.zip$'
+  actions:
+  - shell: "ditto -x -k '{path}' '{path.parent}'"
+  - trash
+- name: Trash empty illust folders
+  locations: ~/Downloads
+  targets: dirs
+  filters:
+  - regex: '^illust_\d+$'
+  - python: |
+      return not any(not p.name.startswith(".") for p in path.rglob("*"))
+  actions:
+  - trash
+- name: Import illust folders into Photos
+  locations: ~/
+  targets: dirs
+  filters:
+  - name: Downloads
+  # Returns the space-separated illust_<id> folder names, or None (no match).
+  - python: |
+      import re
+      return " ".join(sorted(
+          p.name for p in path.iterdir()
+          if p.is_dir() and re.fullmatch(r"illust_\d+", p.name)
+      )) or None
+  actions:
+  # One import call for every folder; a failed or timed-out import skips the
+  # trash.
+  - shell: "cd '{path}' && timeout 600 photos-import --walk --album Pixiv {python} && trash {python}"
+- name: Import twitter downloads into Photos
+  locations: ~/
+  targets: dirs
+  filters:
+  - name: Downloads
+  # Returns the shell-quoted "[twitter] ..." file names, or None (no match).
+  - python: |
+      import shlex
+      return " ".join(sorted(
+          shlex.quote(p.name) for p in path.iterdir()
+          if p.is_file() and p.name.startswith("[twitter]")
+      )) or None
+  actions:
+  # One import call for every file; a failed or timed-out import skips the trash.
+  - shell: "cd '{path}' && timeout 600 photos-import --album Twitter {python} && trash {python}"

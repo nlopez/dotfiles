@@ -1,0 +1,35 @@
+{{- $p := includeTemplate "private-data" . | fromYaml -}}
+{{- $private := not .headless -}}
+#!/bin/bash
+
+# Installs the Claude Code plugins in .chezmoidata/claude.yaml at user scope,
+# plus the private ones (claude.plugins in the private data) on home
+# machines.
+# Re-runs when the plugin lists change. User-scope MCP servers are reconciled
+# beforehand by run_after_17-claude-mcp.sh.tmpl.
+
+set -eufo pipefail
+
+export PATH="{{ includeTemplate "agent-path" . }}:$PATH"
+
+command -v claude >/dev/null 2>&1 || { echo "claude not found, skipping" >&2; exit 0; }
+
+marketplaces="$(claude plugin marketplace list 2>/dev/null || true)"
+plugins="$(claude plugin list 2>/dev/null || true)"
+{{- range .claude.plugins }}
+{{- $marketplace := splitList "@" .name | last }}
+
+if ! printf '%s\n' "$marketplaces" | grep -qE {{ printf "^\\s*❯ %s\\s*$" $marketplace | squote }}; then
+  claude plugin marketplace add {{ .repo | squote }}
+fi
+if ! printf '%s\n' "$plugins" | grep -qF {{ .name | squote }}; then
+  claude plugin install {{ .name | squote }} --scope user
+fi
+{{- end }}
+{{- if $private }}
+{{ range ($p.claude.plugins | default list) }}
+if ! printf '%s\n' "$plugins" | grep -qF {{ . | squote }}; then
+  claude plugin install {{ . | squote }} --scope user
+fi
+{{- end }}
+{{- end }}

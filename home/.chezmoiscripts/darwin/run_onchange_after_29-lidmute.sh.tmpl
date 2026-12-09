@@ -1,0 +1,19 @@
+{{- if not .headless -}}
+#!/bin/bash
+
+# Build lidmute (mutes audio while the lid is closed) and run it at login via
+# the LaunchAgent in Library/LaunchAgents/com.local.lidmute.plist; rebuild and
+# restart it when the source or the plist changes.
+# {{ include "dot_local/libexec/lidmute/lidmute.swift" | sha256sum }}
+# {{ include "Library/LaunchAgents/com.local.lidmute.plist.tmpl" | sha256sum }}
+
+set -eufo pipefail
+
+{{ template "launchd-reload" }}
+
+dir="$HOME/.local/libexec/lidmute"
+/usr/bin/swiftc -O -swift-version 5 -o "$dir/lidmute.new" "$dir/lidmute.swift"
+mv -f "$dir/lidmute.new" "$dir/lidmute"
+mkdir -p "$HOME/.local/state/lidmute"
+launchd_reload "gui/$(id -u)" "com.local.lidmute" "$HOME/Library/LaunchAgents/com.local.lidmute.plist"
+{{- end }}

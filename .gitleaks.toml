@@ -1,0 +1,10 @@
+# gitleaks' default rules, plus age post-quantum identities (age-keygen -pq),
+# which the default age-secret-key rule doesn't match.
+[extend]
+useDefault = true
+
+[[rules]]
+id = "age-pq-secret-key"
+description = "age post-quantum secret key"
+regex = '''AGE-SECRET-KEY-PQ-1[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{20,}'''
+keywords = ["age-secret-key-pq-1"]

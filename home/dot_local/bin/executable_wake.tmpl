@@ -1,0 +1,52 @@
+#!/usr/bin/env python3
+"""wake — send a Wake-on-LAN magic packet to a home machine.
+
+Usage:
+  wake HOST
+
+Tailscale does not carry LAN broadcasts, so the packet is sent by a relay:
+an always-on machine on HOST's LAN, reached over Tailscale SSH. This works
+from anywhere on the tailnet.
+"""
+
+import shlex
+import subprocess
+import sys
+
+HOSTS = {
+{{- range $name, $meta := .machine_meta }}
+{{- if hasKey $meta "wol" }}
+    {{ $name | quote }}: ({{ $meta.wol.mac | quote }}, {{ $meta.wol.relay | quote }}, {{ $meta.wol.broadcast | quote }}),
+{{- end }}
+{{- end }}
+}
+
+SEND = """
+import socket, sys
+mac, bcast = sys.argv[1:]
+packet = b"\\xff" * 6 + bytes.fromhex(mac.replace(":", "")) * 16
+with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+    for port in (9, 7):
+        s.sendto(packet, (bcast, port))
+"""
+
+
+def main() -> int:
+    if len(sys.argv) != 2 or sys.argv[1] not in HOSTS:
+        print(__doc__.strip(), file=sys.stderr)
+        print("\nHosts: " + ", ".join(sorted(HOSTS)), file=sys.stderr)
+        return 2
+    name = sys.argv[1]
+    mac, relay, bcast = HOSTS[name]
+    remote = shlex.join(["python3", "-c", SEND, mac, bcast])
+    result = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", relay, remote])
+    if result.returncode != 0:
+        print(f"wake: relay {relay} failed (exit {result.returncode})", file=sys.stderr)
+        return 1
+    print(f"wake: {relay} sent a magic packet to {name} ({mac})")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

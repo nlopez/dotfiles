@@ -1,0 +1,40 @@
+{{- if not (has .kind (list "outpost-admin" "agent-linux")) -}}
+{{- with .agents.silentshout42 -}}
+{{- if and .signing_key .signing_key_ref -}}
+#!/bin/bash
+
+# Install SilentShout42's coding agent key, ~/.ssh/{{ .name }}
+# (agents.silentshout42), from 1Password. It is registered on the account by
+# hand as a signing key only; agents push over HTTPS with a token
+# (git-agent-https). The {{ $.agents.github.login }} machine user has no key file: it signs with
+# OpenBao's transit key (git-ssh-sign-openbao, agents.yaml).
+
+set -euo pipefail
+
+tmp=''
+trap '[[ -z $tmp ]] || rm -f "$tmp"' EXIT
+
+# install_key <name> <public key> <1Password reference>: installs ~/.ssh/<name>
+# when ~/.ssh/<name>.pub isn't the public key.
+install_key() {
+  local name=$1 want=$2 ref=$3
+  local key="$HOME/.ssh/$name"
+  [[ "$(cut -d' ' -f1,2 "$key.pub" 2>/dev/null)" == "$want" ]] && return 0
+  # A temporary file in ~/.ssh, so the key is never readable by others.
+  mkdir -p "$HOME/.ssh"
+  tmp=$(mktemp "$HOME/.ssh/.$name.XXXXXX")
+  if op read "$ref" >"$tmp" 2>/dev/null &&
+    [[ "$(ssh-keygen -y -f "$tmp" 2>/dev/null | cut -d' ' -f1,2)" == "$want" ]]; then
+    mv "$tmp" "$key"
+    echo "$want $name" >"$key.pub"
+  else
+    rm -f "$tmp"
+    echo "agent-signing-key: couldn't read the $name signing key from 1Password; install it by hand as $key (0600), with $key.pub" >&2
+  fi
+  tmp=''
+}
+
+install_key {{ .name | quote }} {{ .signing_key | quote }} {{ .signing_key_ref | quote }}
+{{- end }}
+{{- end }}
+{{- end }}

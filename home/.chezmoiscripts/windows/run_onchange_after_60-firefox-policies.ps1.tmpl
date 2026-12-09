@@ -1,0 +1,17 @@
+{{- $policies := .firefox.policies -}}
+# Writes Firefox enterprise policies, declared in .chezmoidata/firefox.yaml,
+# to scoop Firefox's distribution\policies.json (scoop persists that directory
+# across updates). about:policies shows which ones are active.
+$firefox = scoop prefix firefox 6>$null
+if (-not $firefox) {
+  'firefox: not installed with scoop, skipping policies'
+  return
+}
+$dir = Join-Path $firefox 'distribution'
+New-Item -ItemType Directory -Force $dir | Out-Null
+$json = @'
+{{ dict "policies" $policies | toPrettyJson }}
+'@
+[IO.File]::WriteAllText((Join-Path $dir 'policies.json'), $json)
+"firefox: wrote $dir\policies.json"
+{{ template "firefox-restart-notice.ps1" "its policies" }}

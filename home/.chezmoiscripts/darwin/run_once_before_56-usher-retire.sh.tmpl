@@ -1,0 +1,10 @@
+{{- if eq .kind "home-mac" -}}
+#!/bin/bash
+
+# One-time (2026-11-30): usher is retired. Stop its daemon before
+# .chezmoiremove deletes Usher.app and the LaunchAgent.
+
+launchctl bootout "gui/$(id -u)/com.nlopez.usher" 2>/dev/null || true
+pkill -f 'Usher\.app/Contents/MacOS/usher' 2>/dev/null || true
+echo "usher: stopped the daemon"
+{{- end }}

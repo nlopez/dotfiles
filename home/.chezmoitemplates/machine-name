@@ -1,0 +1,2 @@
+{{- /* A home machine's declared name from .chezmoidata/machines.yaml, looked up
+   by its hardware ID. Empty on other machines. */ -}}{{-   index .machines (includeTemplate "hardware-id" .) | default "" -}}

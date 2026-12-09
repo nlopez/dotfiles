@@ -1,0 +1,14 @@
+#!/bin/bash
+# core.sshCommand for nlopez repos: id_nlopez.pub through the 1Password agent.
+# Coding agents don't come here: their GitHub traffic goes over HTTPS as the
+# {{ .agents.github.login }} machine user (.chezmoitemplates/git-agent-https).
+set -euo pipefail
+
+# id_nlopez.pub only names a key for the 1Password agent to sign with. Without
+# the agent (a headless machine), ssh would try to load it as a private key and
+# warn "bad permissions", so leave the choice to ~/.ssh/config.
+if [[ ! -S "{{ index .per_os.ssh_auth_sock .chezmoi.os | replace "~" .chezmoi.homeDir }}" ]]; then
+  exec ssh "$@"
+fi
+
+exec ssh -o IdentityFile="$HOME/.ssh/id_nlopez.pub" -o IdentitiesOnly=yes "$@"

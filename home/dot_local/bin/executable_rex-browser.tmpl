@@ -1,0 +1,81 @@
+{{- if ne .chezmoi.os "windows" -}}
+#!/bin/sh
+# $BROWSER in Rex terminals and on headless Linux (~/.config/shell/env), and
+# xdg-open on headless Linux (links here): opens each URL or file on the
+# computer of the Rex client that owns the pane, so sign-ins like gh auth login
+# --web reach the browser in front of you. A single command name, since tools
+# split $BROWSER differently.
+#
+# rex open forwards a localhost link itself, but not a sign-in page whose
+# redirect_uri points at a port here (aws sso login, az login, MCP OAuth,
+# claude auth login). For those, the Mac in front of you listens on that port
+# and forwards it here: this creates a session labeled
+# callback:<client label>:<port> on this machine's Rex server, and the Mac's
+# rex-callbacks watcher (~/.config/rex/callbacks.lua) answers with a forward in
+# that session. The session, and the forward with it, ends after five minutes.
+# The Mac connects here, not the other way round, so this works where this
+# machine reaches no Rex server (a tag:agent-outpost node). When no forward
+# shows up, a warning says why and how to finish the sign-in by hand; the link
+# still opens. When the Mac can't listen on the port (another program there
+# has it), its watcher relabels the session callback-failed:<reason>, and the
+# warning gives that reason.
+#
+# The warning goes to stderr, and to the terminal too when stderr is somewhere
+# else: some CLIs' auth login commands start the browser with stderr
+# discarded.
+warn() {
+  printf 'rex-browser: %s\n' "$*" >&2
+  [ -t 2 ] || { printf 'rex-browser: %s\n' "$*" >/dev/tty; } 2>/dev/null || true
+}
+fallback() {
+  warn "$1, so the sign-in redirect to localhost:$2 won't reach this machine." \
+    "If the program offers to paste a code, use that. Otherwise copy the" \
+    "localhost:$2 address the browser lands on and run: curl '<address>'"
+}
+for url in "$@"; do
+  port=$(printf '%s\n' "$url" | sed -e 's/%3[Aa]/:/g' -e 's/%2[Ff]/\//g' |
+    sed -nE 's#.*[?&]redirect_uri=https?://(localhost|127\.0\.0\.1):([0-9]+).*#\2#p')
+  [ -n "$port" ] || continue
+  app=$(rex client ls ${REX_BLOCK:+-s "$REX_BLOCK"} --json |
+    jq -c 'first(.clients[] | select(.info.kind == "app"))')
+  if [ -z "$app" ]; then
+    fallback "no Rex app client found" "$port"
+    continue
+  fi
+  # An app on this machine reaches the port already.
+  [ "$(printf '%s' "$app" | jq -r .principal.transport)" != unix ] || continue
+  host=$(printf '%s' "$app" | jq -r '.info.label // empty')
+  if [ -z "$host" ]; then
+    fallback "the Rex app has no label" "$port"
+    continue
+  fi
+  sid=$(rex api call session.create "$(jq -nc --arg l "callback:$host:$port" '{label: $l}')" |
+    jq -r '.session_id // empty')
+  if [ -z "$sid" ]; then
+    fallback "can't create a callback session" "$port"
+    continue
+  fi
+  (sleep 300; rex api call session.destroy "{\"session_id\":\"$sid\"}") \
+    </dev/null >/dev/null 2>&1 &
+  # The forward's block shows up once the Mac listens, or the Mac relabels the
+  # session when it can't; give it three seconds.
+  tries=0
+  until rex api call session.list_blocks "{\"session_id\":\"$sid\"}" 2>/dev/null |
+    jq -e '.blocks | length > 0' >/dev/null; do
+    failed=$(rex api call session.list 2>/dev/null | jq -r --arg s "$sid" \
+      'first(.sessions[] | select(.session_id == $s) | .label |
+        select(startswith("callback-failed:")) | ltrimstr("callback-failed:"))')
+    if [ -n "$failed" ]; then
+      fallback "$host can't listen on localhost:$port ($failed)" "$port"
+      break
+    fi
+    tries=$((tries + 1))
+    if [ "$tries" -ge 10 ]; then
+      fallback "$host didn't forward the port (rex-callbacks isn't running there)" "$port"
+      break
+    fi
+    sleep 0.3
+  done
+done
+exec rex open "$@"
+{{- end }}

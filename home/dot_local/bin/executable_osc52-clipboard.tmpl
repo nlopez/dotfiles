@@ -1,0 +1,14 @@
+{{- if .headless -}}
+#!/bin/sh
+# xsel and xclip on headless Linux (both link here): copying writes the text
+# to the terminal as an OSC 52 escape, which Rex puts on the clipboard of the
+# computer showing that pane. Pasting can't work that way, so it fails, and
+# callers such as gh fall back to printing the text.
+for arg in "$@"; do
+  case "$arg" in
+    -o | --output | -out) exit 1 ;;
+  esac
+done
+data=$(base64 | tr -d '\n')
+printf '\033]52;c;%s\a' "$data" >/dev/tty 2>/dev/null || exit 1
+{{- end }}

@@ -1,0 +1,6 @@
+# oMLX, the local model server on the Mac (jundot/omlx/omlx in
+# darwin/packages.yaml). Not its default 8000: that's the first port some
+# loopback sign-ins try, and rex-callbacks has to listen on a
+# sign-in's port here to forward it to the host the sign-in runs on.
+omlx:
+  port: 9001

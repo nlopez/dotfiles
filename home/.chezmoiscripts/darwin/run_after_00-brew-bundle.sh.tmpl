@@ -1,0 +1,36 @@
+{{- /* Renders empty (chezmoi skips it) when the installed set matches
+   .chezmoidata/darwin/packages.yaml exactly: nothing missing, nothing undeclared.
+   Otherwise the plan shows in `chezmoi diff`. */ -}}
+{{- $nixBin := printf "%s/bin" (includeTemplate "nix-profile" .) }}
+{{- $cleanup := .packages.darwin.brew.cleanup | toString }}
+{{- $plan := output "sh" "-c" "PATH=\"$1:$PATH\"; printf '%s' \"$5\" | python3 \"$2\" brew \"$3\" \"$4\"" "sh" $nixBin (joinPath .chezmoi.workingTree "scripts/package-plan.py") (printf "%s/bin/brew" .packages.darwin.brew_prefix) $cleanup (includeTemplate "Brewfile" .) | trim }}
+{{- if $plan -}}
+#!/bin/bash
+
+# Installs everything in ~/.config/brew/Brewfile. With brew.cleanup on, also
+# uninstalls anything undeclared (brew bundle cleanup --force); preview with `brew-cleanup`.
+#
+# Pending changes:
+{{- range splitList "\n" $plan }}
+#   {{ . }}
+{{- end }}
+#
+# Trust is handled declaratively via `trusted: true` in the Brewfile itself
+# (Brew Bundle format: https://docs.brew.sh/Brew-Bundle-and-Brewfile#trusted).
+
+set -eufo pipefail
+
+# `mas` and `uv` (for the Brewfile's mas/uv entries) come from the Nix profile;
+# put it first so brew bundle doesn't install its own copies.
+export PATH="{{ $nixBin }}:$PATH"
+
+# HOMEBREW_BUNDLE_FILE is exported in .zprofile → ~/.config/brew/Brewfile
+BREWFILE="${HOMEBREW_BUNDLE_FILE:-{{ .chezmoi.homeDir }}/.config/brew/Brewfile}"
+# --no-upgrade: apply installs what is missing and never upgrades, matching the
+# plan above. Self-updating casks always look outdated to Homebrew; upgrade
+# with `brew upgrade` when you choose to.
+brew bundle install --no-upgrade --file="${BREWFILE}"
+{{- if .packages.darwin.brew.cleanup }}
+brew bundle cleanup --force --file="${BREWFILE}"
+{{- end }}
+{{- end }}

@@ -1,0 +1,3 @@
+{{- if and .agents.github.enabled (has .kind (list "home-mac" "home-server" "agent-linux")) -}}
+{{ .agents.github.transit_signing_key }} {{ .agents.github.login }} transit key in the homelab OpenBao (agents.yaml)
+{{ end -}}

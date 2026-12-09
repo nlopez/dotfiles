@@ -1,0 +1,29 @@
+# Values that differ by OS or CPU, read as
+#   {{ index .per_os.<key> .chezmoi.os }}   or   {{ index .per_arch.<key> .chezmoi.arch }}
+# Windows takes only AppData (.chezmoiignore), so it has no entries here.
+per_os:
+  # 1Password SSH agent socket; templates expand the leading ~.
+  ssh_auth_sock:
+    darwin: ~/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock
+    linux: ~/.1password/agent.sock
+  # 1Password's SSH signing helper for git (gpg.ssh.program).
+  op_ssh_sign:
+    darwin: /Applications/1Password.app/Contents/MacOS/op-ssh-sign
+    linux: /opt/1Password/op-ssh-sign
+  # Rust target triple vendor/OS part, as in release asset names.
+  rust_target:
+    darwin: apple-darwin
+    linux: unknown-linux-gnu
+  # mise release asset OS name.
+  mise_os:
+    darwin: macos
+    linux: linux
+per_arch:
+  # Rust target triple CPU part.
+  rust:
+    amd64: x86_64
+    arm64: aarch64
+  # mise release asset CPU name.
+  mise:
+    amd64: x64
+    arm64: arm64

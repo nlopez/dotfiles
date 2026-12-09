@@ -1,0 +1,30 @@
+{{- /* Renders empty (chezmoi skips it) when every key in
+   .chezmoidata/darwin/defaults.yaml already has its declared value.
+   Otherwise the drift shows in `chezmoi diff`. */ -}}
+{{- $script := joinPath .chezmoi.workingTree "scripts/macos-plan.py" }}
+{{- $defaults := deepCopy .macos.defaults }}
+{{- $_ := set (index $defaults "com.knollsoft.Rectangle") "launchOnLogin" (not .headless) }}
+{{- $_ := set (index $defaults "com.apple.screencapture") "location" (joinPath .chezmoi.homeDir "Desktop") }}
+{{- $_ := set $defaults "org.mozilla.firefox" (merge (dict "EnterprisePoliciesEnabled" true) (deepCopy .firefox.policies)) }}
+{{- $declared := $defaults | toJson }}
+{{- $plan := output "python3" $script "defaults" "plan" $declared | trim }}
+{{- if $plan -}}
+#!/bin/bash
+
+# Writes the macOS defaults that differ from .chezmoidata/darwin/defaults.yaml,
+# then restarts Dock, Finder or SystemUIServer as needed.
+#
+# Pending changes:
+{{- range splitList "\n" $plan }}
+#   {{ . }}
+{{- end }}
+
+set -eufo pipefail
+
+python3 {{ $script | quote }} defaults apply <<'JSON'
+{{ $declared }}
+JSON
+{{- if regexMatch "(?m)^\\S+ org\\.mozilla\\.firefox " $plan }}
+{{ template "firefox-restart-notice" "its policies" }}
+{{- end }}
+{{- end }}

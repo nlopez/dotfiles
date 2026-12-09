@@ -1,0 +1,6 @@
+# Age-encrypted whole files (encrypted_* sources), as target paths relative to
+# $HOME, keyed by selector (.chezmoitemplates/selectors: an OS or kind).
+# .chezmoiignore deploys each one only on non-headless machines the selector
+# matches, with age configured, and skips them all under CHEZMOI_SKIP_SECRETS.
+# Add files with `scripts/private add <selector> <path>`.
+encrypted: {}

@@ -1,0 +1,12 @@
+{{- $name := includeTemplate "machine-name" . -}}
+{{- if $name -}}
+# Names this PC from .chezmoidata/machines.yaml. A rename takes effect after a
+# restart; until then the registry's ComputerName holds the pending name, so
+# this asks only once. -ne ignores case, as Windows names do.
+$want = '{{ $name }}'
+$pending = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\ComputerName\ComputerName').ComputerName
+if ($pending -ne $want) {
+  "hostname: renaming $pending to $want (UAC prompt; restart to finish)"
+  Start-Process powershell.exe -Verb RunAs -Wait -ArgumentList '-NoProfile', '-Command', "Rename-Computer -NewName '$want' -Force"
+}
+{{- end }}

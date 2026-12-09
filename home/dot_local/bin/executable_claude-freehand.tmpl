@@ -1,0 +1,137 @@
+#!/usr/bin/env bash
+# claude-freehand: start Claude Code the Freehand way (https://github.com/microsoft/FreeHand): a short system prompt
+# that describes the runtime, Bash, Kagi web search and atuin history as the only tools, no plugins but i-have-adhd, and a one-line context/cost
+# meter after every tool call. It runs on whatever Claude Code login is active, a Claude subscription included.
+#
+# Kept from a normal session: CLAUDE.md files, the project's settings, auto-memory, the atuin and agent-guard hooks that
+# ~/.claude/settings.json also runs, the MCP servers every harness gets (agents.mcp in agents.yaml: atuin and Kagi) with
+# their read-only tools allowed, the i-have-adhd plugin when ~/.claude/settings.json enables it (its SessionStart hook
+# loads the rules when ~/.claude/.i-have-adhd-always exists), Kagi signed in with the OAuth token of the user-scope server of the same name and config, the empty attribution (no Co-Authored-By trailer or "Generated with Claude Code" line), and
+# what ~/.claude/settings.json holds for Rex and the status line, read when the session starts: the hooks `rex skill
+# setup` keeps there, run as they are, and the statusLine.
+# Left out: the rest of the user settings (every other plugin, output style, permissions) and every other MCP server. Defaults,
+# each replaced by your own flag: the model and the effort /effort saves in ~/.claude/settings.json (else high), --permission-mode auto. Added
+# as Freehand's first message adds them, by context.ts at the start of the session and after /clear or compaction:
+# AGENTS.md files and one line per skill, a repository's only in a folder you trust. Claude Code's own AGENTS.md
+# loader is turned off, so that it does not add them a second time.
+#
+# Code Mode (https://code.claude.com/docs/en/code-mode) is on by default: Claude calls Bash, Kagi and atuin from JavaScript
+# through the REPL tool. CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=0 claude-freehand turns it off; an unset or empty variable
+# leaves it on. Print mode follows the same value, since it goes into --settings. A session resumes only in the mode it
+# started in, so resume one started with the variable at 0 with it at 0 again.
+# Without Code Mode, REPL in --tools adds no tool. Any --tools list leaves out background code, but Bash run in the
+# background from code still works.
+#
+# Adapted from https://github.com/dolphin278/freehand-ports and https://github.com/VladShumlin/claude-freehand (MIT).
+#
+# An interactive session started in a repository's main checkout runs in a linked worktree of its own instead:
+# `agent-worktree create` makes one from origin's default branch at ~/src/.worktrees/<owner>/<repo>.<branch>,
+# this script locks it ("agent session ...") while the session runs, and `agent-worktree finish` removes it at
+# exit when it holds no changes and no commits missing from origin. Print mode, --resume, --continue, -w (Claude
+# Code's own worktree, which the WorktreeCreate hook also hands to agent-worktree), a linked worktree or a
+# directory outside git run where they are, as does CLAUDE_FREEHAND_WORKTREE=0.
+#
+# usage: claude-freehand [claude flags]      e.g. claude-freehand -p "fix the failing test"
+set -euo pipefail
+
+lib="$(cd "$(dirname "$0")/../libexec/claude-freehand" && pwd)"
+
+print=0; model=0; mode=0; stay=0
+for a in "$@"; do
+  case "$a" in
+    -p|--print) print=1 ;;
+    -w|--worktree|--worktree=*|-r|--resume|--resume=*|-c|--continue|--from-pr|--from-pr=*) stay=1 ;;
+    --model|--model=*) model=1 ;;
+    --permission-mode|--permission-mode=*|--dangerously-skip-permissions) mode=1 ;;
+    # Claude Code reads only the last --settings, so one of yours would drop the meter and the guard.
+    --settings|--settings=*|--tools|--tools=*|--setting-sources|--setting-sources=*)
+      echo "claude-freehand: it sets ${a%%=*} itself; run claude for a different one." >&2
+      exit 2 ;;
+  esac
+done
+
+prompt="$(cat "$lib/prompt.md")"
+prompt+=$'\n\n'"Today: $(date +%F). Platform: $(uname -s) $(uname -m)."
+code_mode="${CLAUDE_CODE_EXPERIMENTAL_CODE_MODE:-1}"
+# Code Mode's REPL tool offers file(), edit() and write() even when --tools leaves out the tools behind them.
+case "$(printf %s "$code_mode" | tr '[:upper:]' '[:lower:]')" in
+  1 | true | yes | on)
+    prompt+=$'\n\n'"Code Mode: your code reaches Bash (\$ or Bash()) and the Kagi and atuin tools only; file(), edit() and write() "
+    prompt+="fail, so read and change files through Bash." ;;
+esac
+if [ "$print" = 0 ]; then
+  prompt+=$'\n\n'"This is an interactive session with a person: your reply is shown to them, and their next message "
+  prompt+="continues the session."
+fi
+settings="$(jq -cn \
+  --arg atuin "$HOME/.local/bin/atuin hook claude-code" \
+  --arg guard "$HOME/.local/bin/agent-guard" \
+  --arg meter "node --no-warnings $lib/meter.ts" \
+  --arg context "node --no-warnings $lib/context.ts" \
+  --arg wt_create "$HOME/.local/bin/agent-worktree hook-create" \
+  --arg wt_remove "$HOME/.local/bin/agent-worktree hook-remove" \
+  --arg code_mode "$code_mode" \
+  --argjson allow '{{ $a := list }}{{ range $server, $tools := .agents.mcp }}{{ range $tools }}{{ $a = append $a (printf "mcp__%s__%s" $server .) }}{{ end }}{{ end }}{{ $a | toJson }}' \
+  --argjson status_line "$(jq -c '.statusLine // null' "$HOME/.claude/settings.json" 2> /dev/null || echo null)" \
+  --argjson user_hooks "$(jq -c '.hooks // {}' "$HOME/.claude/settings.json" 2> /dev/null || echo '{}')" \
+  --argjson user_plugins "$(jq -c '.enabledPlugins // {}' "$HOME/.claude/settings.json" 2> /dev/null || echo '{}')" \
+  --argjson user_effort "$(jq -c '{effortLevel, modelSettings} | with_entries(select(.value != null))' "$HOME/.claude/settings.json" 2> /dev/null || echo '{}')" '
+  def run($matcher; $command): [{matcher: $matcher, hooks: [{type: "command", command: $command}]}];
+  # Claude Code reads the Code Mode variable from the shell only in an interactive session, and from here in both.
+  # Claude Code reads AGENTS.md itself when the feature flag it last cached allows it; context.ts adds them instead.
+  {env: {CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: $code_mode}, attribution: {commit: "", pr: ""}, permissions: {allow: $allow},
+  enabledPlugins: ($user_plugins | with_entries(select(.key == "i-have-adhd@i-have-adhd"))),
+  pluginConfigs: {"cc-plugin-agents-md@builtin": {options: {instructionFiles: "claude-md"}}}, hooks: {
+    SessionStart: run("startup|clear|compact"; $context),
+    PreToolUse: (run("^Bash$"; $atuin) + run("Bash"; $guard)),
+    PostToolUse: (run("^Bash$"; $atuin) + run(""; $meter)),
+    PostToolUseFailure: run("^Bash$"; $atuin),
+    WorktreeCreate: [{hooks: [{type: "command", command: $wt_create}]}],
+    WorktreeRemove: [{hooks: [{type: "command", command: $wt_remove}]}]
+  }} + if $status_line then {statusLine: $status_line} else {} end
+  # The effort /effort saves, per model or for all, as Freehand keeps a saved reasoning_effort; high when none is saved.
+  + {effortLevel: "high"} + $user_effort
+  # The hook groups that run rex, picked out as dot_claude/modify_settings.json.tmpl keeps them.
+  | reduce ($user_hooks | to_entries[] | select(.value | type == "array")
+      | .value |= map(select(any(.hooks[]?; .command? // "" | test("(^|[\\s\"\\x27/])rex\\s"))))
+      | select(.value != [])) as $e (.; .hooks[$e.key] += $e.value)')"
+
+defaults=()
+if [ "$model" = 0 ]; then
+  defaults+=(--model "$(jq -r '.model // "opus"' "$HOME/.claude/settings.json" 2> /dev/null || echo opus)")
+fi
+[ "$mode" = 1 ] || defaults+=(--permission-mode auto)
+
+# Nonessential traffic includes the native install's self-updates, which normal sessions still run.
+export CLAUDE_CODE_DISABLE_BUNDLED_SKILLS=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
+
+worktree=""
+if [ "$print" = 0 ] && [ "$stay" = 0 ] && [ "${CLAUDE_FREEHAND_WORKTREE:-1}" != 0 ] &&
+  git rev-parse --is-inside-work-tree > /dev/null 2>&1 &&
+  [ "$(git rev-parse --path-format=absolute --git-dir)" = "$(git rev-parse --path-format=absolute --git-common-dir)" ] &&
+  git remote get-url origin > /dev/null 2>&1; then
+  prefix="$(git rev-parse --show-prefix)"
+  worktree="$("$HOME/.local/bin/agent-worktree" create)"
+  git -C "$worktree" worktree lock --reason "agent session $(git -C "$worktree" branch --show-current) (pid $$)" "$worktree"
+  cd "$worktree/$prefix" 2> /dev/null || cd "$worktree"
+  echo "claude-freehand: session worktree $worktree" >&2
+fi
+
+args=(
+  --system-prompt "$prompt"
+  --tools "Bash,REPL"
+  --setting-sources "project,local"
+  --settings "$settings"
+  --strict-mcp-config
+  --mcp-config '{{ dict "mcpServers" (includeTemplate "agent-mcp-servers" . | fromJson) | toJson }}'
+  "${defaults[@]}"
+  "$@"
+)
+[ -n "$worktree" ] || exec claude "${args[@]}"
+# Ctrl-C belongs to Claude Code: a handler (not an ignored signal, which claude would inherit) keeps this
+# shell alive to clean up after it.
+trap ':' INT
+status=0
+claude "${args[@]}" || status=$?
+"$HOME/.local/bin/agent-worktree" finish "$worktree" || true
+exit "$status"

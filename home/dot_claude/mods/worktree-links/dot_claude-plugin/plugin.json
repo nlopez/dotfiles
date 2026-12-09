@@ -1,0 +1,5 @@
+{
+  "name": "worktree-links",
+  "version": "0.1.0",
+  "description": "Links relative file paths in assistant replies to the worktree files the session worked on."
+}

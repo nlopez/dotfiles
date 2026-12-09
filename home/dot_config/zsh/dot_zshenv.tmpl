@@ -1,0 +1,43 @@
+{{- /* ~/.config/zsh/zshenv — runs for EVERY zsh session: login, interactive, non-interactive,
+   scripts, and agent subshells. Keep this minimal; interactive-only setup stays
+   in zshrc, login-only setup stays in zprofile.
+
+   ~/.zshenv is a symlink to this file (see home/symlink_dot_zshenv.tmpl), so
+   zsh's very first read of ~/.zshenv (before ZDOTDIR is known) already runs
+   this exact content — including the ZDOTDIR export below. That makes every
+   later stage (.zprofile, .zshrc, .zlogin) find its file under ZDOTDIR too,
+   for every kind of zsh invocation, without needing ZDOTDIR pre-exported by
+   a parent shell. See https://zsh.org/mla/workers/2013/msg00698.html.
+*/ -}}
+# Must be the very first thing: this file is read as ~/.zshenv (via symlink)
+# before ZDOTDIR exists, so zsh doesn't yet know where to find .zprofile,
+# .zshrc, or .zlogin. Exporting it here — and only here — makes every
+# subsequent zsh stage, in every shell type, resolve under $ZDOTDIR.
+export ZDOTDIR="${XDG_CONFIG_HOME:-$HOME/.config}/zsh"
+
+# Load shared POSIX env (Nix profile PATH, etc.) for all shell types.
+. "${XDG_CONFIG_HOME:-$HOME/.config}/shell/env"
+
+# Deduplicate PATH entries (zsh-specific; harmless no-op if already unique).
+typeset -U path
+
+# Disable macOS Terminal.app session saving — writes to ~/.zsh_sessions/
+# which is not XDG-compliant. We use in-memory history instead.
+export SHELL_SESSIONS_DISABLE=1
+
+# Zsh history (XDG_STATE_HOME/zsh/history)
+export HISTFILE="${XDG_STATE_HOME:-$HOME/.local/state}/zsh/history"
+
+# Completion setup (compinit, cache, dump) lives in .zshrc — it is interactive-only.
+{{- if eq .chezmoi.os "linux" }}
+# Ubuntu's /etc/zsh/zshrc runs its own bare `compinit` before .zshrc unless this
+# is set, doubling startup cost and dumping to $ZDOTDIR/.zcompdump (outside the
+# XDG cache dir .zshrc uses).
+skip_global_compinit=1
+{{- if eq .chezmoi.osRelease.id "nixos" }}
+# NixOS's generated /etc/zprofile and /etc/zshrc redo what .zshrc sets up (a
+# second compinit, dircolors, a prompt theme, `hostname --fqdn`), ~150 ms per
+# interactive shell. They suggest this option to skip them; /etc/zshenv still runs.
+setopt no_global_rcs
+{{- end }}
+{{- end }}

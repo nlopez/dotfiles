@@ -1,0 +1,196 @@
+# Targets chezmoi deletes on every apply. Each entry guards against a file that
+# something can recreate; one-time migration entries are removed once every
+# machine has applied them.
+{{- /* None of these apply to Windows, whose home directory holds unrelated
+       files at some of the same paths. */}}
+{{ if ne .chezmoi.os "windows" -}}
+
+# Login bash would read it instead of ~/.profile, which this repo manages
+.bash_profile
+
+# Home machines authorize no key for sshd; SSH to them, where enabled, is Tailscale SSH
+.ssh/authorized_keys
+
+# macOS Terminal.app session files — disabled via SHELL_SESSIONS_DISABLE=1
+.zsh_sessions/
+
+# Completion cache and dump files — kept under XDG via zstyle/compinit
+.zcompcache/
+.zcompdump-*
+.zcompdump-local-*
+
+# One-time: retired the terminal-browser app and the Hugging Face CLI, and the
+# agent skills they installed in each harness's skills folder (2026-12-06)
+.agents/skills/hf-cli
+.claude/skills/hf-cli
+.agents/skills/terminal-browser
+.claude/skills/terminal-browser
+.codex/skills/terminal-browser
+.cursor/skills/terminal-browser
+.gemini/skills/terminal-browser
+
+# One-time: pbcopy moved from ~/.local/bin/shims to ~/.local/bin (2026-11-29)
+.local/bin/shims/pbcopy
+
+# One-time: retired usher (2026-11-30). run_once_before_56-usher-retire stops
+# its daemon first.
+.local/bin/usher
+.local/bin/pbcopy
+.config/usher
+.local/state/usher
+Applications/Usher.app
+Library/LaunchAgents/com.nlopez.usher.plist
+
+# One-time: retired chezmoi-diff.sh and fix-git-aliases.sh (2026-11-29)
+.local/bin/chezmoi-diff.sh
+.local/bin/fix-git-aliases.sh
+
+# One-time: retired tsapi (2026-11-30)
+.local/bin/tsapi
+
+# One-time: remote-open, remote-ssh-agent, and remote-open-operator became
+# usher, usher-agent, and usher-daemon (2026-11-29)
+.local/bin/remote-open
+.local/bin/remote-ssh-agent
+.local/bin/remote-open-operator
+.local/share/remote-open
+.local/share/remote-ssh-agent
+Library/LaunchAgents/com.local.remote-open-operator.plist
+.ssh/remote-agent.sock
+.ssh/remote-agent
+.cache/remote-ssh-agent
+
+# One-time: the usher Go daemon replaced usher-agent and usher-daemon, and
+# ~/.local/bin/usher is now its link (2026-11-29). The Go daemon keeps its own
+# state in ~/.local/state/usher, so only the scripts' files there go.
+.local/bin/usher-agent
+.local/bin/usher-daemon
+.local/bin/usher-go
+.local/share/usher
+.local/share/usher-agent
+Library/LaunchAgents/com.local.usher-daemon.plist
+.ssh/usher.sock
+.ssh/usher
+.cache/usher-agent
+.local/state/usher/operator.json
+.local/state/usher/operator.log
+.local/state/usher/history.html
+
+# One-time: the agent guards became one ~/.local/bin/agent-guard, and the Pi guard
+# extensions became agent-guard.ts (2026-11-29)
+.local/bin/agent_guard.py
+.local/bin/agent-bypass-guard
+.local/bin/agent-rm-guard
+.local/bin/agent-stage-guard
+.local/bin/agent-branch-guard
+.local/bin/agent-worktree-guard
+.pi/agent/extensions/branch-guard.ts
+.pi/agent/extensions/git-bypass-guard.ts
+.pi/agent/extensions/rm-guard.ts
+.pi/agent/extensions/stage-guard.ts
+.pi/agent/extensions/worktree-guard.ts
+.pi/agent/extensions/no-chat-comments.ts
+.pi/agent/extensions/read-only-aws-profile-guard.ts
+.claude/hooks/no-chat-comments.sh
+
+# One-time: retired agent hooks, shims, and config (2026-11-29)
+.claude/hooks/rex-label-reminder.sh
+.local/bin/shims/claude
+.pi/agent/APPEND_SYSTEM.md
+.pi/agent/default-model.json
+
+# One-time: retired Engram and the com.local.env-vars job (2026-11-29). The Engram
+# data under ~/.local/share/engram stays.
+.engram
+.local/state/engram/cloud-enroll.problems
+.local/state/engram/cloud-enroll.notified
+.local/bin/engram-cloud-enroll
+.local/bin/shims/engram
+.local/share/engram/cloud.json
+.local/share/engram/cloud-server.env
+.local/share/engram/cloud-tls.crt
+.local/share/engram/cloud-tls.key
+Library/LaunchAgents/com.local.engram.plist
+Library/LaunchAgents/com.local.engram-cloud.plist
+Library/LaunchAgents/com.local.engram-cloud-tls.plist
+Library/LaunchAgents/com.local.engram-cloud-enroll.plist
+Library/LaunchAgents/com.local.engram-postgres.plist
+Library/LaunchAgents/com.local.env-vars.plist
+
+# One-time: per-harness statusline scripts consolidated into ~/.pi/agent/extensions/statusline.ts (2026-11-30)
+.claude/statusline.py
+.gemini/antigravity-cli/statusline.py
+.local/bin/agent-statusline
+
+# One-time: retired/relocated scripts, themes, and inert configs (2026-12-01)
+.local/bin/op-automation
+.local/bin/envwhere_chezmoi.py
+.local/bin/ghq-workspace-links
+.gemini/config/rex-session-start.py
+.pi/agent/themes/atom-one-dark.json
+.config/terraform/terraformrc
+
+# One-time: Kiri replaced Colima (2026-12-02). run_onchange_after_15-kiri-service
+# stops the Colima job; its VM and images under ~/.config/colima stay.
+Library/LaunchAgents/com.local.colima.plist
+.local/state/colima
+
+# One-time: rex-tab-title moved to a directory to share sync.ts with statusline.ts (2026-12-03)
+.pi/agent/extensions/rex-tab-title.ts
+# One-time: agents name Rex sessions the way Rex tells them to, so the title sync is gone (2026-12-06)
+.pi/agent/extensions/rex-tab-title
+
+# One-time: retired the op shim (2026-12-05)
+.local/bin/shims/op
+{{ else -}}
+
+# One-time (Windows): remote-open and remote-ssh-agent became usher and
+# usher-agent (2026-11-29)
+AppData/Local/remote-open
+AppData/Local/remote-ssh-agent
+
+# One-time (Windows): the usher Go daemon replaced the PowerShell daemon and
+# relay (2026-11-29). It keeps its own state in AppData/Local/usher, so only
+# the scripts' files there go.
+AppData/Local/usher/daemon.ps1
+AppData/Local/usher/daemon.lua
+AppData/Local/usher/open.ps1
+AppData/Local/usher/operator.json
+AppData/Local/usher/operator.log
+AppData/Local/usher/operator.pids
+AppData/Local/usher/history.html
+AppData/Local/usher-agent/agent.ps1
+AppData/Local/usher-agent/agent.log
+
+# One-time (Windows): retired usher (2026-11-30). run_once_before_12-usher-retire
+# stops its daemon first; git's SSH and signing config moved to
+# AppData/Local/git-ssh.
+AppData/Local/Programs/usher
+AppData/Local/usher
+AppData/Local/usher-agent
+AppData/Roaming/usher
+{{ end -}}
+
+# One-time: Pi is a stock install apart from codemode, the statusline extension, and the Kagi MCP
+# server (2026-12-07). AGENTS.md moved to ~/.agents. The package install trees went with the
+# declared package list; package state (sessions, models.json, auth) stays.
+.pi/agent/AGENTS.md
+.pi/agent/.i-have-adhd-always
+.pi/agent/extensions/agent-guard.ts
+.pi/agent/extensions/atuin.ts
+.pi/agent/extensions/digitalocean.ts
+.pi/agent/extensions/local-models
+.pi/agent/extensions/openrouter-cost.ts
+.pi/agent/extensions/plannotator-tui.ts
+.pi/agent/extensions/pr-links
+.pi/agent/extensions/pr-tracker.ts
+.pi/agent/extensions/program-status-blocked.ts
+.pi/agent/extensions/rex-fork-session.ts
+.pi/agent/extensions/rex-session-start.ts
+.pi/agent/extensions/sticky-prompt.ts
+.pi/agent/extensions/worktree-links
+.pi/agent/extensions/worktrunk.ts
+.pi/agent/git
+.pi/agent/supi
+.pi/agent/themes/solarized-dark.json
+.pi/agent/themes/solarized-light.json

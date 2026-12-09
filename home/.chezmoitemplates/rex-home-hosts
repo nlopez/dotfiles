@@ -1,0 +1,5 @@
+-- The home machines' Rex servers, each on its own Tailscale device named
+-- <machine>-rex, labeled with the machine's name.
+for _, name in ipairs { "{{ values .machines | sortAlpha | join "\", \"" }}" } do
+  rex.host { label = name, endpoints = { name .. "-rex.{{ .tailnet }}" } }
+end

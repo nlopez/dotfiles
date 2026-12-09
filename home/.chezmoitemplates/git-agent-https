@@ -1,0 +1,11 @@
+{{- /* Sends coding agents' GitHub git traffic over HTTPS, where gh's credential
+     helper answers with the token the gh shim picks: the agents.github machine
+     user's, or agents.silentshout42's in SilentShout42's repos. Their SSH keys
+     are registered as signing keys only, never authentication keys, so the
+     tokens' scopes (no workflows permission) bound every push: an SSH key would
+     push with the account's full access. Written for SSH remotes, including the
+     dotfiles' github-dotfiles host alias. */ -}}
+[url "https://github.com/"]
+  insteadOf = git@github.com:
+  insteadOf = ssh://git@github.com/
+  insteadOf = git@github-dotfiles:

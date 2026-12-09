@@ -1,0 +1,40 @@
+{{- $darwin     := .packages.darwin -}}
+{{- $brewConfig := $darwin.brew -}}
+{{- $opts       := $brewConfig.brew_options | default dict -}}
+{{- $unsignedCfg := index $brewConfig "casks_unsigned" | default dict -}}
+
+{{- /* Each list keeps the layers that apply to this machine (.chezmoitemplates/layers). */ -}}
+{{- $brews    := includeTemplate "layers" (dict "ctx" . "from" $brewConfig.brews) | fromJson -}}
+{{- $casks    := includeTemplate "layers" (dict "ctx" . "from" $brewConfig.casks) | fromJson -}}
+{{- $unsigned := includeTemplate "layers" (dict "ctx" . "from" $unsignedCfg) | fromJson -}}
+{{- $masApps  := includeTemplate "layers" (dict "ctx" . "from" ($darwin.mas | default dict)) | fromJson -}}
+
+{{- /* Taps come from fully qualified names (owner/repo/name). taps: only
+   supplies a clone URL for repos not at github.com/<owner>/homebrew-<repo>. */ -}}
+{{- $tapUrls := $brewConfig.taps | default dict -}}
+{{- $taps := keys $tapUrls -}}
+{{- range (concat $brews $casks $unsigned) -}}
+{{-   $parts := splitList "/" . -}}
+{{-   if eq (len $parts) 3 }}{{ $taps = append $taps (printf "%s/%s" (index $parts 0) (index $parts 1)) }}{{ end -}}
+{{- end }}
+
+# Taps — trusted: true so brew bundle handles tap trust declaratively
+{{ range ($taps | sortAlpha | uniq) -}}
+tap {{ . | quote }}{{ with index $tapUrls . }}, {{ . | quote }}{{ end }}, trusted: true
+{{ end }}
+
+{{ range ($brews | sortAlpha | uniq) }}
+{{- $formulaOpts := index $opts . -}}
+brew {{ . | quote }}
+{{- if $formulaOpts }}, args: [{{ range $i, $o := $formulaOpts }}{{ if $i }}, {{ end }}{{ $o | quote }}{{ end }}]{{ end }}
+{{- if contains "/" . }}, trusted: true{{ end }}
+{{ end }}
+{{ range ($casks | sortAlpha | uniq) -}}
+cask {{ . | quote }}{{ if contains "/" . }}, trusted: true{{ end }}
+{{ end -}}
+{{ range ($unsigned | sortAlpha | uniq) -}}
+cask {{ . | quote }}
+{{ end -}}
+{{ range $masApps -}}
+mas {{ .name | quote }}, id: {{ .id }}
+{{ end -}}

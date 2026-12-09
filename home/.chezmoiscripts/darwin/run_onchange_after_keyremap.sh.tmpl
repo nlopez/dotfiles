@@ -1,0 +1,19 @@
+{{- if not .headless -}}
+#!/bin/bash
+# Remap CapsLock → Control on the internal Apple keyboard.
+# Runs via hidutil (resets on reboot; the LaunchAgent re-applies it at login).
+# {{ include "Library/LaunchAgents/com.local.keyremap.plist" | sha256sum }}
+
+set -eufo pipefail
+
+{{ template "launchd-reload" }}
+
+DOMAIN="gui/$(id -u)"
+PLIST="$HOME/Library/LaunchAgents/com.local.keyremap.plist"
+
+launchd_reload "$DOMAIN" "com.local.keyremap" "$PLIST"
+
+# Also apply immediately so the remap takes effect without logging out.
+/usr/bin/hidutil property \
+  --set '{"UserKeyMapping":[{"HIDKeyboardModifierMappingSrc":0x700000039,"HIDKeyboardModifierMappingDst":0x7000000E0}]}'
+{{- end }}

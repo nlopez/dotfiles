@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+"""Shared SessionStart hook that injects Rex terminal session context.
+
+It prints what Rex's own Claude Code hook prints, Rex's instruction to name the
+session after the task included.
+"""
+
+import argparse
+import contextlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+
+
+def find_rex() -> str | None:
+    rex = shutil.which("rex")
+    if rex:
+        return rex
+    app_rex = os.path.expanduser(
+        "~/Library/Application Support/com.superlogical.rex/"
+        "RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex"
+    )
+    if os.path.isfile(app_rex) and os.access(app_rex, os.X_OK):
+        return app_rex
+    return None
+
+
+def emit(agent: str, text: str) -> None:
+    if agent == "antigravity":
+        payload = {"injectSteps": [{"systemMessage": {"systemMessage": text}}]} if text else {}
+        print(json.dumps(payload))
+    elif text:
+        print(text)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Inject Rex session context for an agent harness.")
+    parser.add_argument("--agent", choices=("claude", "antigravity", "pi"), required=True)
+    args = parser.parse_args()
+
+    with contextlib.suppress(Exception):
+        if not sys.stdin.isatty():
+            sys.stdin.read()
+
+    if not (os.environ.get("REX_SESSION") or os.environ.get("REX_BLOCK")):
+        emit(args.agent, "")
+        return
+
+    rex = find_rex()
+    if not rex:
+        emit(args.agent, "")
+        return
+
+    try:
+        result = subprocess.run(
+            [rex, "__internal", "session-start", "--agent", args.agent],
+            timeout=5,
+            capture_output=True,
+            text=True,
+        )
+    except (OSError, subprocess.SubprocessError):
+        emit(args.agent, "")
+        return
+
+    text = result.stdout.strip() if result.returncode == 0 else ""
+    emit(args.agent, text)
+
+
+if __name__ == "__main__":
+    main()

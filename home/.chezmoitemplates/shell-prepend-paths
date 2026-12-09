@@ -1,0 +1,36 @@
+{{- /* Prepends user/tool PATH directories in priority order (last wins).
+     Usage:
+       {{ includeTemplate "shell-prepend-paths" (dict "ctx" . "force" false) }}
+     - force=false (shell/env): idempotent, skips dirs already on PATH.
+     - force=true  (zprofile):  unconditionally prepends so dirs stay ahead of
+       macOS path_helper / brew shellenv. It assigns the `path` array because
+       `typeset -U path` (zshenv) dedupes array assignments, not PATH=... */ -}}
+{{- $c := .ctx -}}
+{{- $force := .force -}}
+{{- if $force -}}
+() {
+  setopt localoptions nonomatch
+{{- end }}
+  for _d in \
+    "$GOPATH/bin" \
+    "$CARGO_HOME/bin" \
+    "$PNPM_HOME/bin" \
+    "{{ includeTemplate "nix-profile" $c }}/bin" \
+    "${XDG_DATA_HOME}/mise/shims" \
+    "{{ joinPath $c.chezmoi.homeDir ".local/bin" }}" \
+    "{{ joinPath $c.chezmoi.homeDir ".local/bin/shims" }}" \
+  ; do
+    [ -d "$_d" ] || continue
+{{- if $force }}
+    path=("$_d" $path)
+{{- else }}
+    case ":$PATH:" in
+      *":$_d:"*) ;;
+      *) PATH="$_d:$PATH" ;;
+    esac
+{{- end }}
+  done
+  unset _d
+{{- if $force }}
+}
+{{- end }}

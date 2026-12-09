@@ -1,0 +1,17 @@
+# The fleet: every machine is exactly one kind, and a kind fixes its OS and
+# whether it has a display. .chezmoi.toml.tmpl picks the kind at `chezmoi
+# init`, asking only when the OS leaves more than one candidate. Templates read
+# the kind as .kind; .headless is derived from it.
+# `explicit` kinds are never candidates: a config names them (`kind` in
+# [data]), as whatever provisions the account writes it.
+kinds:
+  home-mac: {os: darwin, headless: false}
+  home-pc: {os: windows, headless: false}
+  home-server: {os: linux, headless: true}
+  # An OS account only coding agents use, holding no personal credentials: the
+  # agent user on NixOS outposts (homelab outpost/outposts). git and gh act as
+  # the agents.github machine user directly, with no wrapper env vars.
+  agent-linux: {os: linux, headless: true, explicit: true}
+  # The administrator account on NixOS outposts (nlopez there), whose agents
+  # run as agent-linux instead: it gets no agent identity, keys, or logins.
+  outpost-admin: {os: linux, headless: true, explicit: true}

@@ -1,0 +1,4 @@
+{{- /* What this machine answers to, as a JSON list: base, its OS, gui or
+   headless, and its kind. Keys of .chezmoidata/paths.yaml and
+   encrypted.yaml are selectors. */ -}}
+{{- list "base" .chezmoi.os (ternary "headless" "gui" .headless) .kind | toJson -}}

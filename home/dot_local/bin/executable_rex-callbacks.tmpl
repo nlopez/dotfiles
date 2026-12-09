@@ -1,0 +1,37 @@
+#!/bin/bash
+# Answers rex-browser's sign-in callback requests from every Rex host, so a
+# sign-in started on a host (an outpost) can redirect the browser on this Mac to
+# localhost:<port> and reach the program waiting on that host. Runs at login
+# (Library/LaunchAgents/com.local.rex-callbacks.plist).
+#
+# Keeps one `rex do --all callbacks.lua` running against each host in
+# `rex hosts`; ~/.config/rex/callbacks.lua does the forwarding. Every minute it
+# restarts any that exited, such as for a host that was offline, and starts one
+# for each host added since. The Mac connects to the hosts, never the other way
+# round, so it works for hosts that can't reach this Mac.
+
+set -u
+
+{{ template "rex-bin" }}
+[ -n "$REX" ] || { echo "rex-callbacks: rex not found" >&2; exit 1; }
+
+script="$HOME/.config/rex/callbacks.lua"
+state="${XDG_STATE_HOME:-$HOME/.local/state}/rex-callbacks"
+mkdir -p "$state"
+
+while :; do
+  # rex-browser on a host looks for this label, the Rex app's, among its clients.
+  me=$("$REX" client ls --json 2>/dev/null |
+    jq -r 'first(.clients[] | select(.info.kind == "app") | .info.label // empty)')
+  if [ -n "$me" ]; then
+    "$REX" hosts list --json 2>/dev/null | jq -r '.hosts[].host.label // empty' |
+      while read -r host; do
+        pidf="$state/$host.pid"
+        [ -f "$pidf" ] && kill -0 "$(cat "$pidf")" 2>/dev/null && continue
+        "$REX" -S "$host" "do" --all "$script" "client=$me" "server=$host" "rex=$REX" \
+          </dev/null >"$state/$host.log" 2>&1 &
+        echo $! >"$pidf"
+      done
+  fi
+  sleep 60
+done

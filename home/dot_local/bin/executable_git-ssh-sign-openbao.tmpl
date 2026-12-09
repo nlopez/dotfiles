@@ -1,0 +1,212 @@
+{{- if and .agents.github.enabled (has .kind (list "home-mac" "home-server" "agent-linux")) -}}
+#!{{ includeTemplate "nix-profile" . }}/bin/python3 -I
+"""Signs commits and tags with OpenBao's transit key nlopez-agent-git, whose
+private half never leaves OpenBao (homelab ACCESS.md). ~/.config/git/ssh-sign,
+git's gpg.ssh.program, sends it the signatures for that key.
+
+These dotfiles are its source for every home machine that runs coding agents,
+NixOS outposts' agent accounts included (homelab ACCESS.md), so those machines
+run no code that agents can merge.
+
+git runs `<program> -Y sign -n git -f <public key file> [-U] <file>` and reads
+<file>.sig. This builds that OpenSSH SSHSIG signature (PROTOCOL.sshsig) with
+the public key from -f and a signature from transit/sign/nlopez-agent-git, then
+checks it with `ssh-keygen -Y check-novalidate` before writing it, so a
+signingKey that isn't the transit key fails here instead of making a commit
+with a bad signature. Everything else (verify, find-principals, ...) goes to
+ssh-keygen unchanged.
+
+The token is BAO_TOKEN, or else bao-tailnet-token's. GIT_SIGN_OPENBAO_KEY
+overrides the transit key's name.
+"""
+import base64
+import hashlib
+import json
+import os
+import pathlib
+import struct
+import subprocess
+import sys
+import tempfile
+
+KEY = os.environ.get("GIT_SIGN_OPENBAO_KEY", "nlopez-agent-git")
+os.environ.setdefault("BAO_ADDR", "https://anubis.desertbluffs.com")
+KEYTYPE = b"ssh-ed25519"
+
+
+def die(msg, code=1):
+    print(f"git-ssh-sign-openbao: {msg}", file=sys.stderr)
+    sys.exit(code)
+
+
+def string(b):
+    return struct.pack(">I", len(b)) + b
+
+
+def operation(argv):
+    for i, a in enumerate(argv):
+        if a == "-Y" and i + 1 < len(argv):
+            return argv[i + 1]
+        if a.startswith("-Y") and len(a) > 2:
+            return a[2:]
+    return None
+
+
+def parse_sign(argv):
+    """The sign options git and ssh-keygen pass: -Y sign -n ns -f key [-U] [-q] [-O opt]."""
+    opts = {"namespace": None, "key": None, "hashalg": "sha512"}
+    files = []
+    it = iter(argv)
+    for a in it:
+        if a in ("-Y", "-n", "-f", "-O"):
+            value = next(it, None)
+            if value is None:
+                die(f"{a} needs a value", 2)
+            if a == "-n":
+                opts["namespace"] = value
+            elif a == "-f":
+                opts["key"] = value
+            elif a == "-O":
+                name, _, v = value.partition("=")
+                if name != "hashalg" or v not in ("sha256", "sha512"):
+                    die(f"unsupported option -O {value}", 2)
+                opts["hashalg"] = v
+        elif a in ("-U", "-q"):
+            pass
+        elif a.startswith("-") and a != "-":
+            die(f"unsupported option {a}", 2)
+        else:
+            files.append(a)
+    if not opts["namespace"] or not opts["key"]:
+        die("usage: git-ssh-sign-openbao -Y sign -n <namespace> -f <public key file> [file...]", 2)
+    return opts, files or ["-"]
+
+
+def public_key(path):
+    try:
+        fields = pathlib.Path(path).read_text().split()
+    except OSError as e:
+        die(f"can't read the signing key {path}: {e.strerror}")
+    if len(fields) < 2 or fields[0] != KEYTYPE.decode():
+        die(f"{path} isn't an ssh-ed25519 public key (user.signingKey must be the transit key's public half)")
+    try:
+        blob = base64.b64decode(fields[1], validate=True)
+    except ValueError:
+        die(f"{path} isn't an ssh-ed25519 public key")
+    if blob[:4 + len(KEYTYPE)] != string(KEYTYPE):
+        die(f"{path} isn't an ssh-ed25519 public key")
+    return blob
+
+
+def token_commands():
+    """bao-tailnet-token's copies, nearest first: the one beside this script
+    (~/.local/bin), then each on PATH. A PATH copy can fail where another
+    works: the homelab dev shell's runs the checkout's script, so it fails in
+    any other repository."""
+    sibling = pathlib.Path(__file__).resolve().parent / "bao-tailnet-token"
+    if sibling.is_file():
+        yield [sys.executable, "-I", str(sibling)]
+    seen = set()
+    for d in os.environ.get("PATH", "").split(os.pathsep):
+        path = pathlib.Path(d) / "bao-tailnet-token"
+        if d and path.is_file() and os.access(path, os.X_OK) and path.resolve() not in seen:
+            seen.add(path.resolve())
+            yield [str(path)]
+
+
+def bao_token():
+    if os.environ.get("BAO_TOKEN"):
+        return os.environ["BAO_TOKEN"]
+    failures = []
+    for cmd in token_commands():
+        try:
+            out = subprocess.run(cmd, capture_output=True, text=True)
+        except OSError as e:
+            failures.append(f"{cmd[-1]}: {e.strerror}")
+            continue
+        if out.returncode == 0 and out.stdout.strip():
+            return out.stdout.strip()
+        failures.append(f"{cmd[-1]}: {out.stderr.strip() or f'exit {out.returncode}'}")
+    if not failures:
+        die("no OpenBao token: BAO_TOKEN is unset and there's no bao-tailnet-token")
+    die("no OpenBao token: BAO_TOKEN is unset and every bao-tailnet-token failed:\n  " + "\n  ".join(failures))
+
+
+def transit_sign(data, token):
+    try:
+        out = subprocess.run(
+            ["bao", "write", "-format=json", f"transit/sign/{KEY}", f"input={base64.b64encode(data).decode()}"],
+            capture_output=True, text=True, env={**os.environ, "BAO_TOKEN": token},
+        )
+    except FileNotFoundError:
+        die("no bao: the dotfiles' Nix profile installs it (nix.yaml)")
+    if out.returncode != 0:
+        die(f"transit/sign/{KEY} failed: {out.stderr.strip()}")
+    try:
+        signature = json.loads(out.stdout)["data"]["signature"]
+        prefix, version, sig = signature.split(":", 2)
+        if prefix != "vault" or not version.startswith("v"):
+            raise ValueError
+        raw = base64.b64decode(sig, validate=True)
+    except (ValueError, KeyError, TypeError):
+        die(f"transit/sign/{KEY}: the reply has no signature")
+    if len(raw) != 64:
+        die(f"transit/sign/{KEY}: a {len(raw)}-byte signature isn't ed25519 (is the key ed25519?)")
+    return raw
+
+
+def sshsig(message, namespace, hashalg, pubkey, token):
+    ns, alg = namespace.encode(), hashalg.encode()
+    digest = hashlib.new(hashalg, message).digest()
+    signed = b"SSHSIG" + string(ns) + string(b"") + string(alg) + string(digest)
+    sig = string(KEYTYPE) + string(transit_sign(signed, token))
+    blob = (b"SSHSIG" + struct.pack(">I", 1) + string(pubkey) + string(ns) + string(b"")
+            + string(alg) + string(sig))
+    b64 = base64.b64encode(blob).decode()
+    lines = [b64[i:i + 70] for i in range(0, len(b64), 70)]
+    return "-----BEGIN SSH SIGNATURE-----\n" + "\n".join(lines) + "\n-----END SSH SIGNATURE-----\n"
+
+
+def check(armored, message, namespace, key_path):
+    """ssh-keygen verifies the signature against the public key it embeds."""
+    with tempfile.NamedTemporaryFile("w", suffix=".sig") as f:
+        f.write(armored)
+        f.flush()
+        out = subprocess.run(
+            ["ssh-keygen", "-Y", "check-novalidate", "-n", namespace, "-s", f.name],
+            input=message, capture_output=True,
+        )
+    if out.returncode != 0:
+        die(f"OpenBao's {KEY} signature doesn't verify with {key_path}; is user.signingKey "
+            f"{KEY}'s public key? ssh-keygen: {out.stderr.decode(errors='replace').strip()}")
+
+
+def main(argv):
+    if operation(argv) != "sign":
+        try:
+            os.execvp("ssh-keygen", ["ssh-keygen", *argv])
+        except FileNotFoundError:
+            die("no ssh-keygen")
+    opts, files = parse_sign(argv)
+    pubkey = public_key(opts["key"])
+    token = bao_token()
+    for name in files:
+        if name == "-":
+            message = sys.stdin.buffer.read()
+        else:
+            try:
+                message = pathlib.Path(name).read_bytes()
+            except OSError as e:
+                die(f"can't read {name}: {e.strerror}")
+        armored = sshsig(message, opts["namespace"], opts["hashalg"], pubkey, token)
+        check(armored, message, opts["namespace"], opts["key"])
+        if name == "-":
+            sys.stdout.write(armored)
+        else:
+            pathlib.Path(f"{name}.sig").write_text(armored)
+            print(f"Signing file {name}\nWrite signature to {name}.sig", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
+{{- end }}

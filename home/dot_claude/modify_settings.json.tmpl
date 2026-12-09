@@ -1,0 +1,141 @@
+#!/usr/bin/env python3
+# Managed by chezmoi — source: home/dot_claude/modify_settings.json.tmpl
+# ⚠️  DO NOT EDIT ~/.claude/settings.json for these keys; they are reset on
+#     every `chezmoi apply`. All other keys are left untouched.
+#
+# Receives the current settings.json on stdin, writes the replacement to stdout.
+#
+# Configures: attribution (empty strings disable the Co-Authored-By trailer
+#             on commits and the "Generated with Claude Code" line on PRs),
+#             model (default Sonnet 5.5; a /model choice is kept),
+#             autoUpdatesChannel (latest),
+#             theme (auto = match the terminal's light/dark background),
+#             statusLine (shared ~/.pi/agent/extensions/statusline.ts),
+#             hooks (atuin, agent-guard; Rex's own hooks from
+#             `rex skill setup` are kept),
+#             CLAUDE_CODE_PLUGIN_DIRS (the local pr-links and worktree-links mods),
+#             permissions (agents.permissions.claude and the agents.mcp tools
+#             in .chezmoidata/agents.yaml),
+#             autoMode (context and exceptions for the auto mode classifier).
+# Undeclared plugins and marketplaces are removed by
+# .chezmoiscripts/run_after_20-claude-plugins-prune.sh.tmpl.
+import os
+import re
+
+{{ template "json-settings-emit.py" }}
+{{ template "agent-permissions.py" }}
+
+current_raw = sys.stdin.read()
+current = load_settings(current_raw)
+
+current["attribution"] = {"commit": "", "pr": ""}
+
+# Default model at session start; a choice saved from /model is kept.
+current.setdefault("model", "claude-sonnet-5-5[1m]")
+
+# Follow the terminal's light/dark background, so diffs and the changes
+# sidebar use the light palette on a light terminal theme.
+current["theme"] = "auto"
+
+# Rex's own hooks are installed and kept current by `rex skill setup`
+# (.chezmoiscripts/run_after_56-rex-skill-setup.sh.tmpl), so their commands
+# follow the installed Rex version. Collect them before the hooks key is
+# replaced, and add them back after.
+REX_COMMAND = re.compile(r"(?:^|[\s'\"/])rex\s")
+rex_hooks = {}
+if isinstance(current.get("hooks"), dict):
+    for event, groups in current["hooks"].items():
+        kept = [
+            group for group in groups if isinstance(group, dict) and any(
+                isinstance(hook, dict) and REX_COMMAND.search(hook.get("command", ""))
+                for hook in group.get("hooks", [])
+            )
+        ] if isinstance(groups, list) else []
+        if kept:
+            rex_hooks[event] = kept
+
+# Hooks: atuin's (the `atuin hook install claude-code` equivalent), which
+# records Claude's Bash commands in atuin history, and the shared agent guard.
+# Replacing the whole key drops hooks left by anything else except Rex's.
+atuin_hook = [{
+    "matcher": "^Bash$",
+    "hooks": [{
+        "type": "command",
+        "command": os.path.expanduser("~/.local/bin/atuin") + " hook claude-code",
+    }],
+}]
+current["hooks"] = {
+    event: atuin_hook for event in ("PreToolUse", "PostToolUse", "PostToolUseFailure")
+}
+
+# PreToolUse: block shell commands that skip git hooks or signing, delete
+# permanently, stage blindly, switch branches, or use non-read-only cloud
+# profiles, and file edits in main checkouts or with chat-narrating comments
+# (rules in ~/.local/bin/agent-guard, shared with pi and agy).
+current["hooks"]["PreToolUse"] = atuin_hook + [{
+    "matcher": "Bash|Edit|Write|MultiEdit|NotebookEdit",
+    "hooks": [{
+        "type": "command",
+        "command": os.path.expanduser("~/.local/bin/agent-guard"),
+    }],
+}]
+
+# WorktreeCreate/WorktreeRemove: worktrees Claude Code makes (claude -w, isolated subagents, background
+# sessions) come from agent-worktree, in the same place and with the same cleanup as every other session's.
+for event, sub in (("WorktreeCreate", "hook-create"), ("WorktreeRemove", "hook-remove")):
+    current["hooks"][event] = [{
+        "hooks": [{
+            "type": "command",
+            "command": os.path.expanduser("~/.local/bin/agent-worktree") + " " + sub,
+        }],
+    }]
+
+for event, groups in rex_hooks.items():
+    current["hooks"][event] = current["hooks"].get(event, []) + groups
+
+# Status line: single TypeScript implementation shared with Pi and Antigravity.
+statusline_cmd = "{{ includeTemplate "nix-profile" . }}/bin/node " + os.path.expanduser("~/.pi/agent/extensions/statusline.ts")
+current["statusLine"] = {
+    "type": "command",
+    "command": statusline_cmd + " --no-prs",
+}
+current.setdefault("env", {})
+# The native install (.chezmoiscripts/run_after_03-claude-code.sh.tmpl) updates
+# itself in the background to each release as it ships.
+current["env"].pop("DISABLE_AUTOUPDATER", None)
+current["autoUpdatesChannel"] = "latest"
+
+# Local mods (function-hook plugins) deployed from dot_claude/mods/, loaded
+# from their folders; other folders already listed are kept.
+mods_dir = os.path.expanduser("~/.claude/mods")
+mod_dirs = [os.path.join(mods_dir, name) for name in ("pr-links", "worktree-links")]
+plugin_dirs = [d for d in current["env"].get("CLAUDE_CODE_PLUGIN_DIRS", "").split(os.pathsep) if d]
+current["env"]["CLAUDE_CODE_PLUGIN_DIRS"] = os.pathsep.join(
+    plugin_dirs + [d for d in mod_dirs if d not in plugin_dirs]
+)
+
+# Auto mode classifier. It reads autoMode only from user or managed settings,
+# never a project's. "$defaults" keeps the built-in rules in each list.
+current["autoMode"] = {
+    "environment": [
+        "$defaults",
+        "Source control: github.com/nlopez and its repositories (homelab, dotfiles) are the user's own",
+    ],
+    "allow": [
+        "$defaults",
+        "In nlopez/homelab, running scripts/pr-wait and scripts/pr-land on a pull request an agent "
+        "opened is allowed: the repo's AGENTS.md gives standing approval for that workflow. "
+        "pr-land marks the PR ready, requests the code owner's review, and merges only once ci-ok "
+        "passes and every approval the PR needs (a code owner's review, the destroy-approved "
+        "label) is in place.",
+    ],
+}
+
+sync_permissions(
+    current,
+    json.loads({{ .agents.permissions.claude | toJson | quote }}),
+    json.loads({{ .agents.mcp | toJson | quote }}),
+    "mcp__{server}__{tool}",
+)
+
+emit_settings(current, current_raw, ensure_ascii=False)

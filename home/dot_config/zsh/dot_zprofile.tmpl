@@ -1,0 +1,37 @@
+{{- /* ~/.config/zsh/zprofile — runs once per login shell, before zshrc.
+   XDG and base env vars live in ~/.config/shell/env (sourced via ~/.zshenv).
+   Login-only setup (1Password SSH/account, Homebrew, re-prepending PATH after
+   macOS path_helper) lives here.
+*/ -}}
+
+{{- if not .headless }}
+export OP_ACCOUNT=my.1password.com
+export SSH_AUTH_SOCK="{{ index .per_os.ssh_auth_sock .chezmoi.os | replace "~" .chezmoi.homeDir }}"
+{{- end }}
+
+{{- if eq .chezmoi.os "darwin" }}
+export HOMEBREW_BUNDLE_FILE="${XDG_CONFIG_HOME}/brew/Brewfile"
+{{- $brewPrefixes := list "/opt/homebrew" "/usr/local" -}}
+{{- $foundBrewPrefix := "" -}}
+{{- range $brewPrefix := $brewPrefixes -}}
+  {{- if and (not $foundBrewPrefix) (stat (printf "%s/bin/brew" $brewPrefix)) -}}
+    {{- $foundBrewPrefix = $brewPrefix -}}
+  {{- end -}}
+{{- end }}
+{{- if $foundBrewPrefix }}
+
+fpath+=("{{ $foundBrewPrefix }}/share/zsh/site-functions")
+eval "$({{ $foundBrewPrefix }}/bin/brew shellenv)"
+# brew shellenv exports FPATH. Exported, it is inherited by every child zsh
+# (and frozen into long-lived tmux servers), where it *replaces* that zsh's
+# built-in fpath — so a different/removed zsh can't find compinit, colors, ...
+typeset +x FPATH
+{{- end }}
+{{- end }}
+
+# Nix profile completions (fpath is zsh-specific; PATH is re-prepended below).
+fpath=("{{ includeTemplate "nix-profile" . }}/share/zsh/site-functions" $fpath)
+
+# Re-prepend shared PATH dirs after path_helper / brew shellenv.
+# typeset -U path (in .zshenv) deduplicates while keeping the front position.
+{{ includeTemplate "shell-prepend-paths" (dict "ctx" . "force" true) -}}

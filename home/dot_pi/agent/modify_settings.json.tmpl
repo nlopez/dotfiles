@@ -1,0 +1,60 @@
+#!/usr/bin/env python3
+# Managed by chezmoi — source: home/dot_pi/agent/modify_settings.json.tmpl
+# DO NOT EDIT ~/.pi/agent/settings.json directly. The keys below are
+# overwritten by chezmoi on every apply.
+#
+# Pi runs as a stock install apart from the codemode tool and the packages
+# below. This script sets the startup model, defaultTools, showHardwareCursor,
+# and packages and removes the keys earlier versions of this file managed
+# (theme and so on), leaving Pi's own state keys (changelog versions) untouched.
+{{ template "json-settings-emit.py" }}
+
+current_raw = sys.stdin.read()
+current = load_settings(current_raw)
+
+for key in (
+    "theme",
+    "enabledModels",
+    "showCacheMissNotices",
+    "npmCommand",
+    "enableSkillCommands",
+):
+    current.pop(key, None)
+
+# Startup model; /model writes these back, so chezmoi resets them on apply.
+current["defaultProvider"] = "anthropic"
+current["defaultModel"] = "claude-opus-5-5"
+current["defaultThinkingLevel"] = "medium"
+
+current["skills"] = []
+current["defaultTools"] = ["+codemode"]
+current["codemode"] = {"mode": "on"}
+# context-mode leaves results of these tools as they are instead of indexing them.
+current["contextMode"] = {"excludeTools": ["codemode"]}
+current["showHardwareCursor"] = True
+
+# Exactly these packages; Pi installs missing ones at startup. Renovate bumps
+# the pinned versions.
+current["packages"] = [
+    # Claude Pro/Max OAuth compatibility for /login anthropic.
+    "npm:@gotgenes/pi-anthropic-auth@3.7.0",
+    # Context window saver: sandboxed execution and FTS5 search (github.com/mksglu/context-mode).
+    "npm:context-mode@2.2.10",
+    # Extensions from github.com/nicknisi/pi-extensions.
+    "npm:@nicknisi/pi-answer@0.3.9",
+    "npm:@nicknisi/pi-ask-user-question@0.2.0",
+    "npm:@nicknisi/pi-btw@0.3.8",
+    "npm:@nicknisi/pi-heads-up@0.3.7",
+    "npm:@nicknisi/pi-handoff@0.2.1",
+    "npm:@nicknisi/pi-llm-council@0.6.0",
+    "npm:@nicknisi/pi-relay@0.7.1",
+    "npm:@nicknisi/pi-subagents@0.8.5",
+    "npm:@nicknisi/pi-orchestrate@0.2.4",
+    "npm:@nicknisi/pi-save-md@0.1.4",
+    "npm:@nicknisi/pi-pin-last-prompt@0.1.4",
+    "npm:@nicknisi/pi-recap@0.1.15",
+    "npm:@nicknisi/pi-turn-timer@0.2.2",
+    "npm:@nicknisi/pi-session-name@0.4.2",
+]
+
+emit_settings(current, current_raw)

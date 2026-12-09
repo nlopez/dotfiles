@@ -1,0 +1,146 @@
+#!/usr/bin/env -S osxphotos run
+"""Import image and video files into the system Photos library through PhotoKit.
+
+Photos.app never runs, so nothing shows up or bounces in the Dock: importing
+over AppleScript (osxphotos import) makes a background Photos request
+attention once per file. Like `osxphotos import --skip-dups`, a file that
+osxphotos' FingerprintQuery matches to a photo already in the library (by
+fingerprint, or by filename and size) is skipped and not added to the album.
+Exits 1 if any file fails to import.
+
+usage: photos-import [--walk] [--album NAME] PATH...
+"""
+
+import argparse
+import pathlib
+import sys
+import threading
+
+import Photos
+from Foundation import NSURL, NSPredicate
+from osxphotos.fingerprintquery import FingerprintQuery
+from osxphotos.image_file_utils import is_image_file, is_video_file
+from osxphotos.utils import get_system_library_path
+
+
+def authorize():
+    level = Photos.PHAccessLevelReadWrite
+    status = Photos.PHPhotoLibrary.authorizationStatusForAccessLevel_(level)
+    if status == Photos.PHAuthorizationStatusNotDetermined:
+        answered = threading.Event()
+        Photos.PHPhotoLibrary.requestAuthorizationForAccessLevel_handler_(
+            level, lambda _: answered.set()
+        )
+        answered.wait()
+        status = Photos.PHPhotoLibrary.authorizationStatusForAccessLevel_(level)
+    if status != Photos.PHAuthorizationStatusAuthorized:
+        sys.exit(
+            "photos-import: no full access to the Photos library; allow it in "
+            "System Settings > Privacy & Security > Photos"
+        )
+
+
+def collect(paths, walk):
+    """Image and video files among paths and, for directories, their files."""
+    files = []
+    for path in map(pathlib.Path, paths):
+        if path.is_dir():
+            children = path.rglob("*") if walk else path.iterdir()
+            files.extend(sorted(p for p in children if p.is_file()))
+        elif path.is_file():
+            files.append(path)
+        else:
+            sys.exit(f"photos-import: no such file or directory: {path}")
+    return [f.absolute() for f in files if is_image_file(f) or is_video_file(f)]
+
+
+def change(block):
+    ok, error = Photos.PHPhotoLibrary.sharedPhotoLibrary().performChangesAndWait_error_(
+        block, None
+    )
+    if not ok:
+        raise RuntimeError(error.localizedDescription() if error else "unknown error")
+
+
+def album_named(title):
+    """The first regular album with this title, created at the top level if none."""
+    options = Photos.PHFetchOptions.alloc().init()
+    options.setPredicate_(
+        NSPredicate.predicateWithFormat_argumentArray_("title == %@", [title])
+    )
+    found = Photos.PHAssetCollection.fetchAssetCollectionsWithType_subtype_options_(
+        Photos.PHAssetCollectionTypeAlbum,
+        Photos.PHAssetCollectionSubtypeAlbumRegular,
+        options,
+    )
+    if found.count():
+        return found.firstObject()
+    created = []
+
+    def create():
+        request = Photos.PHAssetCollectionChangeRequest.creationRequestForAssetCollectionWithTitle_(
+            title
+        )
+        created.append(request.placeholderForCreatedAssetCollection().localIdentifier())
+
+    change(create)
+    return Photos.PHAssetCollection.fetchAssetCollectionsWithLocalIdentifiers_options_(
+        created, None
+    ).firstObject()
+
+
+def import_file(path, album):
+    kind = (
+        Photos.PHAssetResourceTypeVideo
+        if is_video_file(path)
+        else Photos.PHAssetResourceTypePhoto
+    )
+
+    def create():
+        options = Photos.PHAssetResourceCreationOptions.alloc().init()
+        options.setOriginalFilename_(path.name)
+        request = Photos.PHAssetCreationRequest.creationRequestForAsset()
+        request.addResourceWithType_fileURL_options_(
+            kind, NSURL.fileURLWithPath_(str(path)), options
+        )
+        if album is not None:
+            Photos.PHAssetCollectionChangeRequest.changeRequestForAssetCollection_(
+                album
+            ).addAssets_([request.placeholderForCreatedAsset()])
+
+    change(create)
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="photos-import")
+    parser.add_argument("--walk", action="store_true", help="recurse into directories")
+    parser.add_argument("--album", help="add imported files to this album")
+    parser.add_argument("paths", nargs="+", metavar="PATH")
+    args = parser.parse_args()
+
+    files = collect(args.paths, args.walk)
+    if not files:
+        return
+    library = get_system_library_path()
+    if not library:
+        sys.exit("photos-import: no system Photos library")
+    authorize()
+    duplicates = FingerprintQuery(library)
+    album = album_named(args.album) if args.album else None
+
+    failed = 0
+    for path in files:
+        if matches := duplicates.possible_duplicates(path):
+            print(f"Skipped {path.name}: duplicate of {matches[0][2]} ({matches[0][0]})")
+            continue
+        try:
+            import_file(path, album)
+        except RuntimeError as error:
+            print(f"photos-import: {path}: {error}", file=sys.stderr)
+            failed += 1
+        else:
+            print(f"Imported {path.name}")
+    sys.exit(1 if failed else 0)
+
+
+main()

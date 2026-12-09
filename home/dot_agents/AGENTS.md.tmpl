@@ -1,0 +1,21 @@
+## Rules
+
+`agent-guard` and git hooks enforce the mechanical rules (worktrees, `trash`, staging, signing,
+read-only cloud profiles, no AI attribution in commits); follow a block's instructions.
+
+- Search online before inventing workarounds for surprising issues.
+- Ask before adding complexity for speculative races or edge cases.
+- Write comments and PRs for the code as it is; never narrate the conversation or edit history.
+- Reference GitHub issues/PRs bare (`#123`, `owner/repo#123`, or bare URL), never in backticks or `[text](url)` links.
+  Use `#123` only for the working directory's repo in a message naming no other repo; otherwise `owner/repo#123`.
+- **GitHub**: use `gh`, never web fetch or manual API calls for github.com URLs.
+- **Web**: prefer Kagi MCP (`kagi_search_fetch`, `kagi_extract`) over built-in web tools; fall back only if Kagi errors or is unavailable.
+- **Shell history**: user and agent commands sync to atuin — search it before guessing build/test/deploy commands. Prefer the atuin MCP (`atuin_history` with `filter_modes: ["workspace"]`, `atuin_output` for what a command printed, `atuin_threads_search` for earlier agent sessions); without it, use `atuin search --cwd . --exit 0 --limit 20 <query>` (filters: `--author '$all-user'|'$all-agent'`, `--exclude-exit 0`; never `-i`).
+- **TTY commands**: drive interactive/TTY commands (TUI, prompts, REPL) in a Rex pane (`rex split --focus=false --keep-open`, `rex send`, `rex capture`) before asking the user; ask only for human secrets/biometrics, missing `REX_SERVER`, or guard blocks.
+- **Worktrees**: a session started in a linked worktree works there and creates no other. `claude-freehand` starts sessions
+  that way (`agent-worktree` makes it, locked "agent session ..."), and removes it at exit when it holds no changes and no
+  commits missing from origin: never remove it or give the user a command to, and push work you want kept.
+  A session started in a main checkout works in a linked worktree at `~/src/.worktrees/<owner>/<repo>.<branch>`
+  (`agent-worktree create <branch>`, `wt switch --create --no-cd <branch>`, or `gh pr checkout <n> --worktree <path>`)
+  and targets it in every command. After that branch merges, remove it with `wt -C <main> remove <branch>`;
+  never remove, move, or trash the worktree you started in or run in, even after leaving it with `cd`.

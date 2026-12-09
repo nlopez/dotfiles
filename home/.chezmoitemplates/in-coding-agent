@@ -1,0 +1,9 @@
+{{- /* Shell function `in_coding_agent`: returns 0 when any marker variable in
+     .chezmoidata/agents.yaml is set to a non-empty value other than "0".
+     POSIX sh / bash / zsh compatible and safe under `set -eu`. */ -}}
+in_coding_agent() {
+{{- range .agents.env_vars }}
+{{ printf "  if [ -n \"${%s:-}\" ] && [ \"${%s}\" != 0 ]; then return 0; fi" . . }}
+{{- end }}
+  return 1
+}

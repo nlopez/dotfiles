@@ -1,0 +1,121 @@
+{{- if and .agents.github.enabled (has .kind (list "home-mac" "home-server" "agent-linux")) -}}
+#!{{ includeTemplate "nix-profile" . }}/bin/python3 -I
+"""Print an OpenBao token for this tailnet node, with the agent policy.
+
+These dotfiles are its source for every home machine that runs coding agents,
+NixOS outposts' agent accounts included (homelab ACCESS.md), so those machines
+run no code that agents can merge. git-ssh-sign-openbao, next to it, signs
+agents' commits with its token.
+
+    export BAO_TOKEN="$(bao-tailnet-token)"
+
+agent-broker vouches for the node's tailnet identity with a short-lived JWT
+(POST /v1/token/openbao), which OpenBao's auth/tailnet takes in exchange for a
+token (role agent-outpost, 15 minutes). The token is cached in
+$XDG_RUNTIME_DIR/agent-broker/ (or $TMPDIR's, 0600) and reused until 5 minutes before
+it expires. The JWT reaches bao on stdin, never in its arguments.
+
+AGENT_BROKER_URL overrides the broker, BAO_TAILNET_ROLE the role.
+"""
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+
+BROKER = os.environ.get("AGENT_BROKER_URL", "https://agent-broker.macaroni-pirate.ts.net").rstrip("/")
+ROLE = os.environ.get("BAO_TAILNET_ROLE", "agent-outpost")
+os.environ.setdefault("BAO_ADDR", "https://anubis.desertbluffs.com")
+# Reuse a cached token only while it has this long left to run.
+MARGIN = 300
+
+
+def die(msg):
+    print(f"bao-tailnet-token: {msg}", file=sys.stderr)
+    sys.exit(1)
+
+
+def cache_path():
+    runtime = os.environ.get("XDG_RUNTIME_DIR") or os.environ.get("TMPDIR")
+    if not runtime:
+        return None
+    return pathlib.Path(runtime) / "agent-broker" / "openbao-token.json"
+
+
+def read_cache(path):
+    try:
+        entry = json.loads(path.read_text())
+        if entry["expires"] - MARGIN > time.time():
+            return entry["token"]
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return None
+
+
+def write_cache(path, token, expires):
+    path.parent.mkdir(mode=0o700, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent)
+    with os.fdopen(fd, "w") as f:
+        json.dump({"token": token, "expires": expires}, f)
+    os.replace(tmp, path)
+
+
+def broker_jwt():
+    req = urllib.request.Request(f"{BROKER}/v1/token/openbao", data=b"", method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            body = json.loads(resp.read())
+    except urllib.error.HTTPError as e:
+        detail = e.read(4096).decode(errors="replace").strip()
+        try:
+            detail = json.loads(detail).get("error") or detail
+        except (ValueError, AttributeError):
+            detail = detail[:300]
+        die(f"agent-broker: HTTP {e.code}" + (f": {detail}" if detail else ""))
+    except (urllib.error.URLError, OSError) as e:
+        die(f"agent-broker: {getattr(e, 'reason', e)}")
+    except ValueError:
+        die("agent-broker: the reply isn't JSON")
+    if not isinstance(body, dict) or not body.get("token"):
+        die("agent-broker: the reply has no token")
+    return body["token"]
+
+
+def login(jwt):
+    env = {k: v for k, v in os.environ.items() if k != "BAO_TOKEN"}
+    try:
+        out = subprocess.run(
+            ["bao", "write", "-format=json", "auth/tailnet/login", f"role={ROLE}", "jwt=-"],
+            input=jwt, capture_output=True, text=True, env=env,
+        )
+    except FileNotFoundError:
+        die("no bao: the dotfiles' Nix profile installs it (nix.yaml)")
+    if out.returncode != 0:
+        die(f"OpenBao login (auth/tailnet, role {ROLE}) failed: {out.stderr.strip()}")
+    try:
+        auth = json.loads(out.stdout)["auth"]
+        return auth["client_token"], int(auth.get("lease_duration") or 0)
+    except (ValueError, KeyError, TypeError):
+        die("OpenBao login: the reply has no auth.client_token")
+
+
+def main():
+    if len(sys.argv) > 1:
+        print("usage: bao-tailnet-token", file=sys.stderr)
+        sys.exit(2)
+    path = cache_path()
+    token = path and read_cache(path)
+    if not token:
+        token, ttl = login(broker_jwt())
+        if path and ttl > MARGIN:
+            write_cache(path, token, time.time() + ttl)
+    print(token)
+
+
+if __name__ == "__main__":
+    main()
+{{- end }}

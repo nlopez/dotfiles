@@ -1,0 +1,10 @@
+{{- /* This machine's hardware ID: the first 16 hex digits of the SHA-256 of its
+   system (SMBIOS) UUID, uppercased. It survives OS reinstalls and renames.
+   Empty on Linux, where the UUID is readable only by root. */ -}}
+{{- $uuid := "" -}}
+{{- if eq .chezmoi.os "darwin" -}}
+{{-   $uuid = output "ioreg" "-rd1" "-c" "IOPlatformExpertDevice" | regexFind "\"IOPlatformUUID\" = \"[^\"]+\"" | regexFind "[0-9A-Fa-f-]{36}" -}}
+{{- else if eq .chezmoi.os "windows" -}}
+{{-   $uuid = output "powershell.exe" "-NoProfile" "-NonInteractive" "-Command" "(Get-CimInstance Win32_ComputerSystemProduct).UUID" | trim -}}
+{{- end -}}
+{{- if $uuid }}{{ $uuid | upper | sha256sum | trunc 16 }}{{ end -}}

@@ -1,0 +1,403 @@
+# Skip interactive-only config when running under a coding agent.
+{{ includeTemplate "in-coding-agent" . }}
+in_coding_agent && return
+
+###############################################################################
+# Completion + plugins (all from the Nix profile — no framework)
+###############################################################################
+_zdir="${ZDOTDIR:-${XDG_CONFIG_HOME:-$HOME/.config}/zsh}"
+_nix_profile="{{ includeTemplate "nix-profile" . }}"
+
+# fpath: our completions, then the profile's (zsh-completions, tool-provided
+# completions, and pure's prompt_pure_setup/async). Must precede compinit.
+typeset -U fpath
+fpath=("${XDG_DATA_HOME:-$HOME/.local/share}/zsh/completions" "$_nix_profile/share/zsh/site-functions" $fpath)
+
+zmodload -F zsh/stat b:zstat
+zmodload zsh/datetime
+
+# Source the init script a tool prints (`fzf --zsh`, ...) from a cache instead
+# of running the tool on every start. The cache is rebuilt when the tool's
+# binary (path after symlinks, and mtime) or the command changes.
+# _cached_init <name> <command> [args...]; _cached_init_filter_<name>, when
+# defined, rewrites the script before it is cached.
+_init_cache="${XDG_CACHE_HOME:-$HOME/.cache}/zsh/init"
+function _cached_init() {
+  local name=$1 f=$_init_cache/$1.zsh bin=${commands[$2]:A} key
+  shift
+  local -a st
+  zstat -A st +mtime -- $bin 2>/dev/null || return 1
+  key="$bin:$st[1]:$*"
+  if [[ ! -r $f || ! -r $f.key || "$(<$f.key)" != $key ]]; then
+    [[ -d $_init_cache ]] || mkdir -p $_init_cache
+    if (( $+functions[_cached_init_filter_$name] )); then
+      "$@" | _cached_init_filter_$name >| $f.tmp
+    else
+      "$@" >| $f.tmp
+    fi
+    (( ! pipestatus[1] )) || return 1
+    mv -f $f.tmp $f && zcompile $f && print -r -- $key >| $f.key
+  fi
+  source $f
+}
+
+source "$_zdir/defaults.zsh"   # options, completion styles, key bindings, aliases
+
+autoload -Uz compinit
+[[ -d "${XDG_CACHE_HOME:-$HOME/.cache}/zsh" ]] || mkdir -p "${XDG_CACHE_HOME:-$HOME/.cache}/zsh"
+# A full compinit audits fpath and counts its files on every start (~60 ms).
+# Skip that (-C) while the dump is under a day old and no fpath directory
+# changed since it was written; adding or removing a completion file, or
+# switching the Nix profile, updates a directory's mtime.
+() {
+  local dump="${XDG_CACHE_HOME:-$HOME/.cache}/zsh/zcompdump-$ZSH_VERSION" d
+  local -a st
+  if zstat -A st +mtime -- $dump 2>/dev/null && (( EPOCHSECONDS - st[1] < 86400 )); then
+    local -i dumped=$st[1]
+    for d in $fpath; do
+      zstat -A st +mtime -- $d 2>/dev/null && (( st[1] > dumped )) && { compinit -d $dump; return; }
+    done
+    compinit -C -d $dump
+  else
+    compinit -d $dump
+  fi
+  [[ $dump.zwc -nt $dump ]] || zcompile $dump
+}
+setopt completealiases
+
+# Generic coverage, in layers (most specific wins):
+#  1. Completions shipped by packages (fpath above).
+#  2. carapace: ~1000 built-in completers; its bridges borrow zsh/fish/bash
+#     completions for tools it lacks. Registers via compdef, so it follows compinit.
+#  3. Fallback for anything left: parse `--help` (zsh's _gnu_generic). Skipped for
+#     path-qualified commands (./script) so tab never executes arbitrary files.
+if (( $+commands[carapace] )); then
+  export CARAPACE_BRIDGES='zsh,fish,bash'
+  # compdef shifts its argument list once per name, which is quadratic: ~45 ms
+  # for carapace's ~2500 commands. Assign them to _comps directly, as compdef does.
+  function _cached_init_filter_carapace() {
+    local line
+    while IFS= read -r line; do
+      if [[ $line == 'compdef _carapace_completer '* ]]; then
+        print -r -- "() { local c; for c; _comps[\$c]=_carapace_completer } ${line#compdef _carapace_completer }"
+      else
+        print -r -- $line
+      fi
+    done
+  }
+  _cached_init carapace carapace _carapace zsh
+fi
+# _gnu_generic hands whatever it scraped to _arguments, which errors on help text
+# it can't escape (e.g. a trailing `\`); swallow that and fall back to files.
+_help_fallback() {
+  if [[ $words[1] == */* ]]; then _default; else _gnu_generic 2>/dev/null || _default; fi
+}
+compdef _help_fallback -default-
+
+# zsh-autosuggestions re-wraps all ~200 widgets before every prompt (~40 ms) so
+# it stays outside other plugins' wrappers; bind once instead, below.
+typeset -g ZSH_AUTOSUGGEST_MANUAL_REBIND=1
+source "$_nix_profile/share/zsh/plugins/zsh-autosuggestions/zsh-autosuggestions.zsh"
+_cached_init fzf fzf --zsh
+# Widget wrapping waits until the first prompt is up: zle runs this handler as
+# soon as it is idle waiting for input (/dev/null is always readable). It loads
+# fast-syntax-highlighting (~35 ms), which wraps every widget defined by then,
+# and then binds zsh-autosuggestions, whose wrappers must be outermost.
+if [[ -o zle ]]; then
+  add-zsh-hook -d precmd _zsh_autosuggest_start
+  typeset -g _fsh_plugin="$_nix_profile/share/zsh/plugins/fast-syntax-highlighting/fast-syntax-highlighting.plugin.zsh"
+  function _deferred_widgets() {
+    zle -F $_deferred_widgets_fd
+    exec {_deferred_widgets_fd}<&-
+    source $_fsh_plugin
+    _zsh_autosuggest_bind_widgets
+    unset _fsh_plugin _deferred_widgets_fd
+    _zsh_highlight && zle -R
+  }
+  zle -N _deferred_widgets
+  exec {_deferred_widgets_fd}</dev/null
+  zle -F -w $_deferred_widgets_fd _deferred_widgets
+fi
+
+# Personal widgets/overrides — after the plugins so they can rebind their keys.
+source "$_zdir/custom.zsh"
+
+# Prompt: pure. Prevent it from setting window/terminal titles.
+zstyle ':prompt:pure:title' show no
+# Pure's setup sets the prompt options itself; promptinit would only scan fpath for themes.
+autoload -Uz prompt_pure_setup && prompt_pure_setup
+# Always show user@host (pure shows it only over SSH), so pasted output names its machine.
+psvar[13]=1
+# Lead the preprompt with the nesting depth (`↳1`) inside a subshell, so `exit`
+# is visibly a step back out rather than closing the terminal.
+function prompt_pure_precustom() {
+  (( SHLVL > 1 )) && psvar[22]="↳$(( SHLVL - 1 ))"
+}
+# Draw time on the right, so terminal output read by an agent shows when each command ran.
+# _dotfiles_prompt (below) prefixes it when origin/main has commits this checkout lacks.
+RPROMPT='${_dotfiles_prompt}%F{242}%D{%H:%M:%S}%f'
+# pure fetches after every prompt in a repo; limit it to the current branch's upstream.
+zstyle ':prompt:pure:git:fetch' only_upstream yes
+# pure cancels its background fetch before `git pull`/`git fetch`, but not before
+# chezmoi's pull. Both rewrite FETCH_HEAD, and two merge heads there make
+# `git pull --rebase` fail with "Cannot rebase onto multiple branches".
+function _pure_flush_before_chezmoi_pull() {
+  [[ $2 =~ '(^|[;&|(])[[:space:]]*chezmoi[[:space:]](.*[[:space:]])?(update|pull|fetch)([[:space:]);&|]|$)' ]] &&
+    async_flush_jobs prompt_pure
+}
+add-zsh-hook preexec _pure_flush_before_chezmoi_pull
+
+unset _zdir _nix_profile
+
+###############################################################################
+# Interactive config
+###############################################################################
+
+# Reload: replace the current shell process with a fresh login shell so
+# .zprofile and .zshrc are re-read with no stale state.
+# The environment is cleared on purpose, so only these variables survive. The
+# REX_* IDs are passed through when set: dropping them breaks every Rex-aware
+# tool (agent hooks, the PR box) in the new shell and in anything launched from it.
+function reload {
+  exec env -i PATH=$PATH TERMINFO=$TERMINFO TERM=$TERM USER=$USER HOME=$HOME SHELL=$SHELL \
+    TMUX=$TMUX TMUX_PANE=$TMUX_PANE \
+    ${REX_SERVER:+REX_SERVER=$REX_SERVER} ${REX_SESSION:+REX_SESSION=$REX_SESSION} ${REX_BLOCK:+REX_BLOCK=$REX_BLOCK} \
+    zsh --login
+}
+
+# shellcheck source=~/.zshrc_local
+[[ -f ~/.zshrc_local ]] && source ~/.zshrc_local
+
+if (( $+commands[zabrze] )); then
+  _cached_init zabrze zabrze init --bind-keys
+  # zsh-autosuggestions skips every widget whose name starts with '_', which
+  # includes all __zabrze::* widgets — so ZSH_AUTOSUGGEST_CLEAR_WIDGETS can
+  # never wrap them directly. Create a non-underscore shim for Space that
+  # zsh-autosuggestions CAN see, add it to CLEAR_WIDGETS so the stale
+  # pre-expansion suggestion is dropped instead of bleeding into the new buffer.
+  zabrze-expand-and-self-insert() { zle __zabrze::expand-and-self-insert }
+  zle -N zabrze-expand-and-self-insert
+  bindkey " " zabrze-expand-and-self-insert
+  ZSH_AUTOSUGGEST_CLEAR_WIDGETS+=(zabrze-expand-and-self-insert)
+  # groot: after zabrze expands 'groot' → '"$(git rev-parse --show-toplevel)"',
+  # this hook immediately evaluates it and replaces it with the actual path so
+  # the buffer shows the resolved path, not the shell-expansion expression.
+  function _groot_inline_expand() {
+    local pattern='"$(git rev-parse --show-toplevel)"'
+    [[ "$BUFFER" == *"$pattern"* ]] || return
+    local root
+    root=$(git rev-parse --show-toplevel 2>/dev/null) || return
+    local quoted=${(q)root}
+    local before="${BUFFER%%"$pattern"*}"
+    BUFFER="${BUFFER//"$pattern"/$quoted}"
+    CURSOR=$(( ${#before} + ${#quoted} ))
+    # fast-syntax-highlighting may already have highlighted the old buffer;
+    # re-run it on the new one.
+    (( ${+functions[_zsh_highlight]} )) && _zsh_highlight
+  }
+  add-zle-hook-widget zle-line-pre-redraw _groot_inline_expand
+fi
+# mise tools (the few nixpkgs lacks) run through mise's shims dir on PATH
+# (shell-prepend-paths); `mise activate` would add a `mise hook-env` run
+# (~20 ms) before every prompt.
+
+# Keep our shims first on every prompt and directory change: a tool's shell
+# init can re-prepend its own dirs, which would put real binaries ahead of our
+# shims. Hooks registered after theirs run after them, so shims always win.
+# ~/.local/bin/shims goes first (each shim strips its own dir from PATH to find
+# the real binary), then ~/.local/bin.
+_local_bin_first() {
+  path=("$HOME/.local/bin" ${path:#"$HOME/.local/bin"})
+  # Inside a nix dev shell, its pinned tools beat the wrappers in ~/.local/bin.
+  if [[ -n $IN_NIX_SHELL ]]; then
+    path=(${(M)path:#/nix/store/*} ${path:#/nix/store/*})
+  fi
+  path=("$HOME/.local/bin/shims" ${path:#"$HOME/.local/bin/shims"})
+}
+precmd_functions+=(_local_bin_first)
+chpwd_functions+=(_local_bin_first)
+_local_bin_first
+_cached_init atuin atuin init zsh
+
+# Prevent pasted newlines from ever executing a command.
+# bracketed-paste-magic intercepts terminal paste events, converts embedded
+# newlines to spaces, and strips any trailing newline so the Enter key must
+# be pressed deliberately to run a command.
+autoload -Uz bracketed-paste-magic
+# '.self-*' forces the builtin self-insert widgets during a paste, bypassing
+# url-quote-magic so pasted URLs / special chars ($ ? & = space) are inserted
+# literally instead of being backslash-escaped. Newline handling above is
+# unaffected.
+zstyle ':bracketed-paste-magic' active-widgets '.self-*'
+zle -N bracketed-paste bracketed-paste-magic
+
+autoload -U edit-command-line
+zle -N edit-command-line
+bindkey '^xe' edit-command-line
+bindkey '^x^e' edit-command-line
+
+# Home/End: some terminals don't have these bound by default, leaving Home a
+# no-op and End inserting a literal '~'. Bind via terminfo so the actual
+# sequence for $TERM is used rather than hardcoding one terminal's codes.
+[[ -n "${terminfo[khome]}" ]] && bindkey "${terminfo[khome]}" beginning-of-line
+[[ -n "${terminfo[kend]}" ]] && bindkey "${terminfo[kend]}" end-of-line
+
+export MANPAGER="sh -c 'col -bx | bat -l man -p'"
+
+###############################################################################
+# Smart path in the pure prompt
+###############################################################################
+# _pure_path: smart path string, updated each precmd. In git repos keeps
+# everything from the repo root downward unabbreviated and abbreviates above it
+# (last 3 components shown). Outside git repos abbreviates at ≥4 dirs after ~.
+typeset -g _pure_path=""
+
+# Abbreviate path parts: keep last 3 full, shorten earlier ones to
+# leading-dots + first-non-dot char. Result in global _abbrev_result.
+function _abbrev_parts() {
+  local -a pp=("$@")
+  local res="~" i au s d r
+  au=$(( ${#pp} - 3 ))
+  for (( i = 1; i <= ${#pp}; i++ )); do
+    s="${pp[$i]}"
+    if (( i <= au )); then
+      d="" r="$s"
+      while [[ "$r" == .* ]]; do d="${d}."; r="${r:1}"; done
+      res="${res}/${d}${r:0:1}"
+    else
+      res="${res}/${s}"
+    fi
+  done
+  _abbrev_result="$res"
+}
+
+function _smart_path_precmd() {
+  local root=$PWD git_rel repo_root p
+  local -a parts
+
+  p="${PWD/#$HOME/~}"
+
+  # Repo root: the nearest ancestor holding .git (a directory, or a file in linked
+  # worktrees and submodules). Walking up in zsh avoids forking git every prompt.
+  while [[ -n $root && ! -e $root/.git ]]; do root=${root%/*}; done
+  if [[ -n $root ]]; then
+    git_rel="${${PWD#$root}#/}"
+    if [[ -n "$git_rel" ]]; then
+      repo_root="${p%/$git_rel}"
+    else
+      git_rel=""
+      repo_root="$p"
+    fi
+    # Abbreviate the pre-root portion; \~/ escapes ~ for EXTENDED_GLOB safety
+    if [[ "$repo_root" == "~/"* ]]; then
+      parts=("${(@s:/:)${repo_root#\~/}}")
+      if (( ${#parts} >= 4 )); then
+        _abbrev_parts "${parts[@]}"
+        repo_root="$_abbrev_result"
+      fi
+    fi
+    _pure_path="${repo_root}${git_rel:+/$git_rel}"
+  else
+    if [[ "$p" == "~/"* ]]; then
+      parts=("${(@s:/:)${p#\~/}}")
+      if (( ${#parts} >= 4 )); then
+        _abbrev_parts "${parts[@]}"
+        _pure_path="$_abbrev_result"
+      else
+        _pure_path="$p"
+      fi
+    else
+      _pure_path="$p"
+    fi
+  fi
+}
+add-zsh-hook precmd _smart_path_precmd
+_smart_path_precmd  # prime before first prompt
+
+# Swap pure's %~ for ${_pure_path} (expanded by PROMPT_SUBST at render time).
+_path_var='${_pure_path}'
+PROMPT="${PROMPT//\%\~/$_path_var}"
+unset _path_var
+
+###############################################################################
+# Dotfiles freshness in the right prompt
+###############################################################################
+# At most every 10 minutes (across all shells, via a stamp file), fetch origin in
+# the background. The fetch skips FETCH_HEAD so it cannot race the fetch inside
+# `chezmoi update` (`git pull`), which would leave two merge heads in FETCH_HEAD.
+# The behind count is recomputed only when the origin/main or HEAD reflog
+# changes, so a normal prompt costs two stat calls and no forks.
+typeset -g _dotfiles_prompt="" _dotfiles_key=""
+_dotfiles_git="{{ output "sh" "-c" `git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || printf '%s/.git' "$1"` "sh" .chezmoi.workingTree | trim }}"
+_dotfiles_stamp="${XDG_CACHE_HOME:-$HOME/.cache}/zsh/dotfiles-fetch"
+function _dotfiles_freshness_precmd() {
+  [[ -d $_dotfiles_git ]] || return
+  local -a st
+  if ! zstat -A st +mtime -- $_dotfiles_stamp 2>/dev/null || (( EPOCHSECONDS - st[1] > 600 )); then
+    : >| $_dotfiles_stamp
+    GIT_TERMINAL_PROMPT=0 git --git-dir=$_dotfiles_git fetch --quiet --no-write-fetch-head origin main &>/dev/null &!
+  fi
+  local -a rh lh
+  zstat -A rh +mtime -- $_dotfiles_git/logs/refs/remotes/origin/main 2>/dev/null
+  zstat -A lh +mtime -- $_dotfiles_git/logs/HEAD 2>/dev/null
+  [[ "$rh:$lh" == $_dotfiles_key ]] && return
+  _dotfiles_key="$rh:$lh"
+  # New shells reuse the count another shell computed for the same reflog times.
+  local n count_file=$_dotfiles_stamp.count
+  if [[ -r $count_file && "$(<$count_file)" == "$_dotfiles_key "* ]]; then
+    n=${"$(<$count_file)"##* }
+  else
+    n=$(git --git-dir=$_dotfiles_git rev-list --count HEAD..origin/main 2>/dev/null)
+    print -r -- "$_dotfiles_key $n" >| $count_file
+  fi
+  if (( n > 0 )); then
+    _dotfiles_prompt="%F{yellow}dotfiles ⇣$n%f "
+  else
+    _dotfiles_prompt=""
+  fi
+}
+add-zsh-hook precmd _dotfiles_freshness_precmd
+
+###############################################################################
+# Transient prompt
+###############################################################################
+# When a command is accepted, redraw its prompt as one line (`HH:MM:SS ❯ cmd`)
+# with no right prompt, so the full prompt (user@host, path, git) shows only on
+# the live line and scrollback copies cleanly. The time is when the command was
+# submitted. precmd puts the full prompt back before the next one is drawn.
+typeset -g _full_prompt=$PROMPT _full_rprompt=$RPROMPT
+typeset -g _transient_prompt='%F{242}%D{%H:%M:%S}%f %(?.%F{$prompt_pure_colors[prompt:success]}.%F{$prompt_pure_colors[prompt:error]})${prompt_pure_state[prompt]}%f '
+
+function _transient_prompt_line_finish() {
+  PROMPT=$_transient_prompt RPROMPT=
+  zle reset-prompt
+}
+function _transient_prompt_precmd() {
+  PROMPT=$_full_prompt RPROMPT=$_full_rprompt
+}
+add-zle-hook-widget zle-line-finish _transient_prompt_line_finish
+add-zsh-hook precmd _transient_prompt_precmd
+# Ctrl-C aborts the line before zle-line-finish can redraw it, so collapse the
+# prompt from the INT trap while the line editor is still active.
+function TRAPINT() {
+  zle && _transient_prompt_line_finish
+  return $(( 128 + $1 ))
+}
+# resticprofile: https://creativeprojects.github.io/resticprofile/
+alias resticprofile='resticprofile -n default -c ${XDG_CONFIG_HOME:-$HOME/.config}/resticprofile/profiles.toml'
+_cached_init direnv direnv hook zsh
+# direnv's hook runs `direnv export` (~6 ms) before every prompt. Skip it unless
+# an .envrc or .env is here or above, or a loaded environment needs unloading.
+if (( $+functions[_direnv_hook] )); then
+  functions[_direnv_hook_export]=$functions[_direnv_hook]
+  function _direnv_hook() {
+    if [[ -z $DIRENV_DIR ]]; then
+      local d=$PWD
+      while [[ -n $d && ! -e $d/.envrc && ! -e $d/.env ]]; do d=${d%/*}; done
+      [[ -n $d || -e /.envrc || -e /.env ]] || return 0
+    fi
+    _direnv_hook_export
+  }
+fi
+_cached_init zoxide zoxide init zsh
+(( $+commands[wt] )) && _cached_init wt wt config shell init zsh

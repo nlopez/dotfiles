@@ -1,0 +1,36 @@
+{{- /* includeIf rules that select the nlopez identity for a repo, shared by
+     ~/.config/git/config (path config_nlopez) and the coding-agent overlay
+     ~/.config/git/config_agent (path config_nlopez_agent), so agents take
+     over exactly the repos nlopez would. `part` is "gitdir" (the clone's
+     location) or "remote" (fallbacks for clones elsewhere, by remote URL).
+     Usage: {{ template "git-nlopez-includes" (dict "part" "gitdir" "path" "config_nlopez" "ctx" .) }} */ -}}
+{{- if eq .part "gitdir" }}
+{{- range ((includeTemplate "private-data" .ctx | fromYaml).git | default dict).nlopez_gitdirs }}
+[includeIf "gitdir/i:{{ . }}"]
+  path = {{ $.path }}
+{{ end }}
+[includeIf "gitdir/i:~/src/github.com/nlopez/**"]
+  path = {{ .path }}
+
+[includeIf "gitdir/i:~/Projects/github.com/nlopez/**"]
+  path = {{ .path }}
+
+[includeIf "gitdir/i:~/.local/share/chezmoi/.git"]
+  path = {{ .path }}
+
+[includeIf "gitdir/i:~/.local/share/chezmoi/.git/worktrees/**"]
+  path = {{ .path }}
+{{- else }}
+
+[includeIf "hasconfig:remote.*.url:https://github.com/[Dd]ata[Dd]og/**"]
+  path = {{ .path }}
+
+[includeIf "hasconfig:remote.*.url:git@github.com:[Dd]ata[Dd]og/**"]
+  path = {{ .path }}
+
+[includeIf "hasconfig:remote.*.url:https://github.com/[Nn][Ll]opez/**"]
+  path = {{ .path }}
+
+[includeIf "hasconfig:remote.*.url:git@github.com:[Nn][Ll]opez/**"]
+  path = {{ .path }}
+{{- end -}}

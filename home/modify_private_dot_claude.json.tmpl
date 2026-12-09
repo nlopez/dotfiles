@@ -1,0 +1,34 @@
+#!/usr/bin/env python3
+# Managed by chezmoi — source: home/modify_private_dot_claude.json.tmpl
+# Target: ~/.claude.json.
+#
+# Pre-accepts the workspace trust dialog (projects[<dir>].hasTrustDialogAccepted)
+# for every repo directly under the directories in .chezmoidata/trust.yaml.
+#
+# Unlike Pi, Claude Code does not inherit trust from directories above the repo:
+# it looks up the cwd's git root (bounded to the repo) and, for worktrees, the
+# canonical repo root. So parents can't be trusted; each repo is. That key is
+# <repo>/.bare for a bare-repo layout and <repo> for a normal clone, and
+# covers every worktree. Repos cloned later are picked up on the next apply.
+# All other keys are left untouched.
+import base64
+
+{{ template "json-settings-emit.py" }}
+{{ template "trusted-repos.py" }}
+
+TRUSTED_ROOTS = json.loads(base64.b64decode("{{ includeTemplate "trusted-dirs.tmpl" . | b64enc }}").decode())
+
+current_raw = sys.stdin.read()
+current = load_settings(current_raw)
+
+projects = current.setdefault("projects", {})
+for path in list(projects):
+    if is_stale_worktree(path):
+        del projects[path]
+
+for path in iter_trusted_repos(TRUSTED_ROOTS, include_bare=True):
+    entry = projects.setdefault(path, {})
+    if entry.get("hasTrustDialogAccepted") is not True:
+        entry["hasTrustDialogAccepted"] = True
+
+emit_settings(current, current_raw, ensure_ascii=False)
