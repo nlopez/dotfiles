@@ -396,6 +396,57 @@ def land_leaves_launcher_worktree(f: Fixture, expect):
 
 
 @scenario
+def apply_refuses_over_another_session(f: Fixture, expect):
+    wt2 = f.tmp / "wt2"
+    git("worktree", "add", "--quiet", "-b", "feat2", str(wt2), cwd=f.main)
+    expect(f.run("apply", str(f.wt)).returncode == 0, "first apply should succeed")
+    expect(f.run("apply", str(f.wt)).returncode == 0, "re-applying the same worktree should succeed")
+    f.reset_calls()
+    r = f.run("apply", str(wt2))
+    expect(r.returncode != 0 and str(f.wt) in r.stderr, f"should refuse over {f.wt}'s apply: {r.stderr}")
+    expect(" apply" not in f.calls(), f"a refused apply writes nothing: {f.calls()}")
+    r = f.run("apply", str(wt2), DOTFILES_APPLY_FORCE="1")
+    expect(r.returncode == 0, f"DOTFILES_APPLY_FORCE=1 should apply anyway: {r.stderr}")
+    r = f.run("apply", str(f.wt))
+    expect(r.returncode != 0 and str(wt2) in r.stderr, f"the forced apply is now the one ~ holds: {r.stderr}")
+    # A removed worktree's apply no longer counts.
+    git("worktree", "remove", "--force", str(wt2), cwd=f.main)
+    expect(f.run("apply", str(f.wt)).returncode == 0, "apply should succeed once the other worktree is gone")
+
+
+@scenario
+def land_and_abort_clear_the_apply(f: Fixture, expect):
+    wt2 = f.tmp / "wt2"
+    git("worktree", "add", "--quiet", "-b", "feat2", str(wt2), cwd=f.main)
+    commit(f.wt, "home/dot_b")
+    expect(f.run("apply", str(wt2)).returncode == 0, "apply wt2 should succeed")
+    r = f.run("land", str(f.wt))
+    expect(r.returncode == 0, f"land should succeed while another worktree is applied: {r.stderr}")
+    expect(str(wt2) in r.stdout and "re-apply" in r.stdout, f"land should name the apply it undid: {r.stdout}")
+    git("rebase", "--quiet", "origin/main", cwd=wt2)
+    expect(f.run("apply", str(wt2)).returncode == 0, "after land, wt2 applies again")
+    r = f.run("abort", str(wt2))
+    expect(r.returncode == 0 and "re-apply" not in r.stdout, f"abort of the applied worktree: {r.stdout} {r.stderr}")
+    wt3 = f.tmp / "wt3"
+    git("worktree", "add", "--quiet", "-b", "feat3", str(wt3), cwd=f.main)
+    expect(f.run("apply", str(wt3)).returncode == 0, "after abort, nothing blocks an apply")
+
+
+@scenario
+def sync_leaves_another_sessions_apply(f: Fixture, expect):
+    expect(f.run("apply", str(f.wt)).returncode == 0, "apply should succeed")
+    f.upstream_commit("home/dot_up")
+    f.reset_calls()
+    r = f.run("sync")
+    expect(r.returncode == 0 and "left ~ alone" in r.stdout, f"sync should leave ~ alone: {r.stdout} {r.stderr}")
+    expect(" update" not in f.calls() and " apply" not in f.calls(), f"sync must not write ~: {f.calls()}")
+    expect(
+        git("rev-parse", "main", cwd=f.main) == git("rev-parse", "origin/main", cwd=f.main),
+        "sync should still bring main up to origin/main",
+    )
+
+
+@scenario
 def abort_dirty_worktree(f: Fixture, expect):
     commit(f.wt, "home/dot_added")
     (f.wt / "home/dot_untracked").write_text("x\n")
@@ -481,6 +532,9 @@ SCENARIOS = (
     land_rebases_and_folds_fixups,
     land_secrets_from_inside_worktree,
     land_leaves_launcher_worktree,
+    apply_refuses_over_another_session,
+    land_and_abort_clear_the_apply,
+    sync_leaves_another_sessions_apply,
     abort_dirty_worktree,
     abort_keeps_claude_and_cwd_worktree,
     stops_when_source_path_fails,

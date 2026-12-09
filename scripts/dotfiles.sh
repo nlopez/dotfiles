@@ -18,6 +18,11 @@
 # wrote it stops any run before it writes ~. start creates the worktree at
 # $DOTFILES_WORKTREE_DIR/chezmoi.<branch> (default ~/src/.worktrees/nlopez).
 #
+# ~ holds one worktree's changes at a time. apply refuses while ~ holds another
+# existing worktree's apply (DOTFILES_APPLY_FORCE=1 overrides), and a full sync
+# then updates the main checkout but leaves ~ alone; land and abort write main
+# over ~ and say whose apply that undid.
+#
 # Changes that touch secrets (.age files, private data, the chezmoi config
 # template, 1Password reads) run plain chezmoi; others run chezmoi-fast.
 
@@ -109,7 +114,7 @@ pick_chezmoi() {
 
 # Brings the main checkout and ~ to origin/main.
 do_sync() {
-	local ahead behind
+	local ahead behind other
 	check_source
 	[[ "$(git -C "$MAIN" branch --show-current)" == main ]] || die "$MAIN must be on main"
 	[[ -z "$(git -C "$MAIN" status --porcelain)" ]] ||
@@ -122,6 +127,12 @@ do_sync() {
 	CHEZMOI=chezmoi-fast
 	if ((behind > 0)); then
 		CHEZMOI="$(pick_chezmoi "$MAIN" main..origin/main)"
+	fi
+	# Another session is iterating on ~: bring the main checkout up to date, leave ~ to it.
+	if other="$(applied_elsewhere "")"; then
+		git -C "$MAIN" merge --quiet --ff-only origin/main || die "git merge --ff-only origin/main failed in $MAIN"
+		echo "dotfiles: $MAIN matches origin/main; left ~ alone: it holds the changes of $other, applied from another session"
+		return
 	fi
 	check_conflicts ""
 	if ((behind > 0)); then
@@ -170,6 +181,30 @@ validate() {
 	"$CHEZMOI" -S "$WT" apply --dry-run --no-tty >/dev/null || die "$CHEZMOI apply --dry-run failed"
 }
 
+# ~ holds the last worktree applied to it until a land, abort or sync writes main over it.
+# The marker naming it lives in the git dir every worktree of $MAIN shares.
+applied_marker() {
+	echo "$(git -C "$MAIN" rev-parse --path-format=absolute --git-common-dir)/dotfiles-applied"
+}
+
+# The worktree other than $1 whose apply ~ still holds, if it still exists.
+applied_elsewhere() {
+	local other
+	other="$(head -n1 "$(applied_marker)" 2>/dev/null)" || return 1
+	[[ -n $other && $other != "${1:-}" && -f $other/.git ]] || return 1
+	echo "$other"
+}
+
+# After a land or abort wrote main over ~: forget the marker, and name the
+# worktree whose apply that undid.
+applied_cleared() {
+	local other=$1
+	rm -f "$(applied_marker)"
+	if [[ -n $other ]]; then
+		echo "dotfiles: ~ no longer holds $other's changes; its session can re-apply them (scripts/dotfiles.sh apply $other)"
+	fi
+}
+
 # A session launcher locks its session's worktree and removes it when the session exits:
 # claude-freehand with the reason "agent session ...", Claude Code (`claude -w`) with "claude session ...".
 lock_reason() {
@@ -195,9 +230,12 @@ cmd_sync() {
 }
 
 cmd_apply() {
-	local changed init=()
+	local changed init=() other
 	load_worktree "$@"
 	check_source
+	if other="$(applied_elsewhere "$WT")" && [[ -z ${DOTFILES_APPLY_FORCE:-} ]]; then
+		die "~ holds the changes of $other ($(git -C "$other" branch --show-current 2>/dev/null)), applied from another session; applying $WT would undo them. Wait for that branch to land or abort, or rebase $BRANCH onto it; DOTFILES_APPLY_FORCE=1 applies anyway."
+	fi
 	changed="$(
 		git -C "$WT" diff --name-only origin/main
 		git -C "$WT" ls-files --others --exclude-standard
@@ -212,6 +250,7 @@ cmd_apply() {
 		init=(--init)
 	fi
 	"$CHEZMOI" -S "$WT" apply ${init[@]+"${init[@]}"} --no-tty || die "$CHEZMOI -S $WT apply failed"
+	echo "$WT" >"$(applied_marker)"
 	if ((${#init[@]})); then
 		echo "dotfiles: chezmoi.toml was regenerated from $WT and now references $WT; land or abort restores it from main"
 	fi
@@ -230,7 +269,7 @@ cmd_check() {
 }
 
 cmd_land() {
-	local attempt
+	local attempt other=""
 	load_worktree "$@"
 	require_clean
 	check_source
@@ -247,8 +286,10 @@ cmd_land() {
 		CHEZMOI="$(pick_chezmoi "$WT" origin/main..HEAD)"
 		validate
 	done
+	other="$(applied_elsewhere "$WT")" || true
 	"$CHEZMOI" update --init --no-tty ||
 		die "pushed to main, but $CHEZMOI update failed; run \`$CHEZMOI status\` and resolve each conflict"
+	applied_cleared "$other"
 	"$CHEZMOI" status
 	# The push sent $WT's clean HEAD to origin/main, so branch -D loses nothing
 	# even when $MAIN's local main hasn't caught up with it.
@@ -269,7 +310,7 @@ cmd_land() {
 }
 
 cmd_abort() {
-	local added file
+	local added file other=""
 	load_worktree "$@"
 	check_source
 	added="$(
@@ -278,8 +319,10 @@ cmd_abort() {
 	)"
 	# An apply --init from $WT points chezmoi.toml at $WT: restore it and ~ from
 	# main while $WT still exists.
+	other="$(applied_elsewhere "$WT")" || true
 	chezmoi-fast update --init --no-tty ||
 		die "chezmoi-fast update failed; run \`chezmoi-fast status\` and resolve each conflict"
+	applied_cleared "$other"
 	if [[ -n $added ]]; then
 		echo "dotfiles: $BRANCH added these sources; chezmoi doesn't delete their targets from ~, so trash any an apply wrote:"
 		while IFS= read -r file; do

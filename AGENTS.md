@@ -11,7 +11,8 @@ This repo configures home machines. **No PRs** on nlopez/dotfiles: changes land 
    `origin/main` instead of creating another worktree.
 2. **Iterate**: run every command from the worktree. `scripts/dotfiles.sh apply <worktree>` applies
    its changes, committed or not, to `~`: it runs `pre-commit`, a Nix profile build when Nix packages
-   or kinds change, and a conflict check first. Don't run raw `chezmoi apply` from a worktree. Use
+   or kinds change, and a conflict check first. Don't run raw `chezmoi apply` from a worktree. `apply` refuses while
+   `~` holds another session's worktree; wait for it to land or abort instead of forcing it. Use
    `scripts/verify-dotfiles.sh` for sandbox renders and fleet checks.
 3. **Confirm and land**: commit on the worktree branch (`scripts/dotfiles.sh check <worktree>`
    validates it without pushing), then **wait for the user to confirm the changes work as
