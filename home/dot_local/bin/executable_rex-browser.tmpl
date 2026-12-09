@@ -18,7 +18,8 @@
 # shows up, a warning says why and how to finish the sign-in by hand; the link
 # still opens. When the Mac can't listen on the port (another program there
 # has it), its watcher relabels the session callback-failed:<reason>, and the
-# warning gives that reason.
+# warning gives that reason. A second sign-in on the same port while an earlier
+# forward still runs uses that forward, which ends five minutes after it began.
 #
 # The warning goes to stderr, and to the terminal too when stderr is somewhere
 # else: some CLIs' auth login commands start the browser with stderr
@@ -49,6 +50,15 @@ for url in "$@"; do
     fallback "the Rex app has no label" "$port"
     continue
   fi
+  # A forward from an earlier sign-in still holds the port on the Mac and
+  # reaches the same port here, so a new one couldn't listen.
+  live=$(rex api call session.list 2>/dev/null |
+    jq -r --arg l "callback:$host:$port" '.sessions[] | select(.label == $l) | .session_id' |
+    while read -r old; do
+      rex api call session.list_blocks "{\"session_id\":\"$old\"}" 2>/dev/null |
+        jq -e '.blocks | length > 0' >/dev/null && { echo "$old"; break; }
+    done)
+  [ -z "$live" ] || continue
   sid=$(rex api call session.create "$(jq -nc --arg l "callback:$host:$port" '{label: $l}')" |
     jq -r '.session_id // empty')
   if [ -z "$sid" ]; then
