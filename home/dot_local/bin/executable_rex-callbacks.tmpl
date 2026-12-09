@@ -24,7 +24,11 @@ while :; do
   me=$("$REX" client ls --json 2>/dev/null |
     jq -r 'first(.clients[] | select(.info.kind == "app") | .info.label // empty)')
   if [ -n "$me" ]; then
-    "$REX" hosts list --json 2>/dev/null | jq -r '.hosts[].host.label // empty' |
+    # One watcher per server: two labels for the same endpoints would each
+    # answer a callback, and the second's forward fails on the port the first
+    # took, relabeling the session callback-failed.
+    "$REX" hosts list --json 2>/dev/null |
+      jq -r '.hosts | map(.host) | unique_by(.endpoints) | .[].label // empty' |
       while read -r host; do
         pidf="$state/$host.pid"
         [ -f "$pidf" ] && kill -0 "$(cat "$pidf")" 2>/dev/null && continue
