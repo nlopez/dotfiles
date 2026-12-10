@@ -40,6 +40,7 @@ packages:
         - hammerspoon
         - smittytone/smittytone/utitool
         - claude
+        - google-gemini
         - finicky
         # Container engine (Docker Engine API). Not in nixpkgs; its flake is
         # Linux-only, and the libracoder/kiri/kiri formula fails to install
