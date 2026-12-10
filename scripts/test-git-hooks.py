@@ -47,7 +47,8 @@ def through_git(tmp: Path, message: str) -> int:
         "-c",
         "hook.attr.event=commit-msg",
         "-c",
-        f"hook.attr.command=sh {ATTRIBUTION}",
+        # git runs the command through sh, where backslashes in a Windows path read as escapes.
+        f"hook.attr.command=sh {ATTRIBUTION.as_posix()}",
     ]
     if not repo.exists():
         subprocess.run(["git", "init", "-q", str(repo)], check=True, env=env)

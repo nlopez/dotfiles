@@ -45,6 +45,11 @@ exit 0
 VERIFY_STUB = '#!/bin/sh\necho "verify-dotfiles $*" >> {log}\n'
 
 
+def sh(path) -> str:
+    """A path as bash prints it and as the stubs read it: forward slashes on Windows too."""
+    return Path(path).as_posix()
+
+
 def git(*args, cwd):
     return subprocess.run(
         ["git", *args], cwd=cwd, env=ISOLATED, check=True, capture_output=True, text=True
@@ -60,31 +65,36 @@ class Fixture:
         self.origin, self.main, self.wt = tmp / "origin.git", tmp / "main", tmp / "wt"
         self.log, self.status, self.wts = tmp / "calls.log", tmp / "status", tmp / "wts"
         git("init", "--quiet", "--bare", "-b", "main", str(self.origin), cwd=tmp)
-        git("clone", "--quiet", str(self.origin), str(self.main), cwd=tmp)
+        git("clone", "--quiet", str(self.origin), sh(self.main), cwd=tmp)
         scripts = self.main / "scripts"
         scripts.mkdir()
         shutil.copy(DOTFILES, scripts / "dotfiles.sh")
         verify = scripts / "verify-dotfiles.sh"
-        verify.write_text(VERIFY_STUB.format(log=self.log))
+        # The stubs are sh scripts: on Windows, backslashes in their paths would read as escapes.
+        verify.write_text(VERIFY_STUB.format(log=self.log.as_posix()))
         verify.chmod(0o755)
         (self.main / "home").mkdir()
         (self.main / "home/dot_zshrc").write_text("z\n")
         git("add", ".", cwd=self.main)
         git("commit", "--quiet", "-m", "a", cwd=self.main)
         git("push", "--quiet", "origin", "HEAD:main", cwd=self.main)
-        git("worktree", "add", "--quiet", "-b", "feat", str(self.wt), cwd=self.main)
+        git("worktree", "add", "--quiet", "-b", "feat", sh(self.wt), cwd=self.main)
         bin_dir = tmp / "bin"
         bin_dir.mkdir()
         for name in STUBS:
             stub = bin_dir / name
-            stub.write_text(STUB.format(name=name, log=self.log, status=self.status, main=self.main))
+            stub.write_text(
+                STUB.format(
+                    name=name, log=self.log.as_posix(), status=self.status.as_posix(), main=self.main.as_posix()
+                )
+            )
             stub.chmod(0o755)
         self.env = {
             **ISOLATED,
             "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
-            "CHEZMOI_SOURCE": str(source or self.main / "home"),
-            "DOTFILES_WORKTREE_DIR": str(self.wts),
-            "FIXTURE_WT": str(self.wt),
+            "CHEZMOI_SOURCE": sh(source or self.main / "home"),
+            "DOTFILES_WORKTREE_DIR": sh(self.wts),
+            "FIXTURE_WT": sh(self.wt),
         }
 
     def run(self, *args: str, cwd: Path | None = None, **env: str) -> subprocess.CompletedProcess:
@@ -159,7 +169,7 @@ def start_up_to_date(f: Fixture, expect):
     expect(r.returncode == 0, f"start should succeed: {r.stderr}")
     expect(wt.is_dir() and git("branch", "--show-current", cwd=wt) == "new", "should create the worktree on new")
     expect(git("rev-parse", "HEAD", cwd=wt) == git("rev-parse", "main", cwd=f.origin), "should base it on origin/main")
-    expect(str(wt) in r.stdout and "new" in r.stdout, f"should print the worktree and branch: {r.stdout}")
+    expect(sh(wt) in r.stdout and "new" in r.stdout, f"should print the worktree and branch: {r.stdout}")
     log = f.calls()
     expect("update" not in log and " apply" not in log, f"nothing to pull or apply: {log}")
     r = f.run("start", "new")
@@ -213,7 +223,7 @@ def start_refuses_main_ahead(f: Fixture, expect):
 @scenario
 def start_drift(f: Fixture, expect):
     f.upstream_commit("home/dot_new")
-    f.status.write_text("MM /h/.claude.json\nMM /h/.zshrc\n")
+    f.status.write_text("MM /h/.claude.json\nMM /h/.zshrc\n", newline="\n")
     r = f.run("start", "new")
     expect(
         r.returncode == 1 and "MM /h/.zshrc" in r.stderr and ".claude.json" not in r.stderr,
@@ -221,11 +231,11 @@ def start_drift(f: Fixture, expect):
     )
     expect("update" not in f.calls() and not f.wts.exists(), f"nothing pulled: {f.calls()}")
     # A modify_ target alone doesn't stop it; ~ differing from an up-to-date main gets applied.
-    f.status.write_text("MM /h/.claude.json\n M /h/.gitconfig\n")
+    f.status.write_text("MM /h/.claude.json\n M /h/.gitconfig\n", newline="\n")
     r = f.run("start", "new")
     expect(r.returncode == 0 and (f.wts / "chezmoi.new").is_dir(), f"start should succeed: {r.stderr}")
     f.reset_calls()
-    f.status.write_text(" M /h/.gitconfig\n")
+    f.status.write_text(" M /h/.gitconfig\n", newline="\n")
     git("fetch", "--quiet", cwd=f.main)
     r = f.run("sync")
     expect(r.returncode == 0, f"sync should succeed: {r.stderr}")
@@ -253,10 +263,10 @@ def apply_uncommitted(f: Fixture, expect):
     (f.wt / "home/dot_new").write_text("new\n")
     git("add", "home/dot_zshrc", cwd=f.wt)
     (f.wt / "home/dot_zshrc").write_text("edited again\n")
-    r = f.run("apply", str(f.wt))
+    r = f.run("apply", sh(f.wt))
     expect(r.returncode == 0, f"apply should succeed with staged, unstaged, and untracked edits: {r.stderr}")
     log = f.calls()
-    want = f"chezmoi-fast -S {f.wt} apply --no-tty"
+    want = f"chezmoi-fast -S {sh(f.wt)} apply --no-tty"
     expect(want in log, f"should apply with chezmoi-fast: {log}")
     expect(index(log, "pre-commit run --all-files") < index(log, want), f"pre-commit runs first: {log}")
     expect(" update" not in log and "verify-dotfiles" not in log, f"no update, no nix build: {log}")
@@ -272,30 +282,35 @@ def apply_uncommitted(f: Fixture, expect):
 @scenario
 def apply_secrets_use_plain_chezmoi(f: Fixture, expect):
     (f.wt / "home/dot_netrc.tmpl").write_text('{{ onepasswordRead "op://v/i/f" }}\n')
-    r = f.run("apply", str(f.wt))
-    expect(r.returncode == 0 and f"chezmoi -S {f.wt} apply --no-tty" in f.calls(), f"untracked 1Password: {f.calls()}")
+    r = f.run("apply", sh(f.wt))
+    expect(
+        r.returncode == 0 and f"chezmoi -S {sh(f.wt)} apply --no-tty" in f.calls(), f"untracked 1Password: {f.calls()}"
+    )
     (f.wt / "home/dot_netrc.tmpl").unlink()
     f.reset_calls()
     (f.wt / "home/dot_zshrc").write_text('{{ onepasswordRead "op://v/i/f" }}\n')
-    r = f.run("apply", str(f.wt))
-    expect(r.returncode == 0 and f"chezmoi -S {f.wt} apply --no-tty" in f.calls(), f"tracked 1Password: {f.calls()}")
+    r = f.run("apply", sh(f.wt))
+    expect(
+        r.returncode == 0 and f"chezmoi -S {sh(f.wt)} apply --no-tty" in f.calls(), f"tracked 1Password: {f.calls()}"
+    )
     git("checkout", "--", "home/dot_zshrc", cwd=f.wt)
     f.reset_calls()
     (f.wt / "home/key.age").write_text("x\n")
-    r = f.run("apply", str(f.wt))
-    expect(r.returncode == 0 and f"chezmoi -S {f.wt} apply --no-tty" in f.calls(), f"untracked .age: {f.calls()}")
+    r = f.run("apply", sh(f.wt))
+    expect(r.returncode == 0 and f"chezmoi -S {sh(f.wt)} apply --no-tty" in f.calls(), f"untracked .age: {f.calls()}")
 
 
 @scenario
 def apply_init_for_config_template(f: Fixture, expect):
-    r = f.run("apply", str(f.wt))
+    r = f.run("apply", sh(f.wt))
     expect(r.returncode == 0 and "--init" not in f.calls(), f"no --init without a config change: {f.calls()}")
     f.reset_calls()
     (f.wt / "home/.chezmoi.toml.tmpl").write_text("[data]\n")
-    r = f.run("apply", str(f.wt))
+    r = f.run("apply", sh(f.wt))
     expect(r.returncode == 0, f"apply should succeed: {r.stderr}")
     expect(
-        f"chezmoi -S {f.wt} apply --init --no-tty" in f.calls(), f"config change: --init, plain chezmoi: {f.calls()}"
+        f"chezmoi -S {sh(f.wt)} apply --init --no-tty" in f.calls(),
+        f"config change: --init, plain chezmoi: {f.calls()}",
     )
     expect("chezmoi.toml" in r.stdout and "land or abort" in r.stdout, f"should note chezmoi.toml: {r.stdout}")
 
@@ -304,26 +319,26 @@ def apply_init_for_config_template(f: Fixture, expect):
 def apply_nix_builds(f: Fixture, expect):
     (f.wt / "home/.chezmoidata").mkdir()
     (f.wt / "home/.chezmoidata/nix.yaml").write_text("x: 1\n")
-    r = f.run("apply", str(f.wt))
+    r = f.run("apply", sh(f.wt))
     expect(r.returncode == 0 and "verify-dotfiles nix-build" in f.calls(), f"nix changes build: {f.calls()}")
 
 
 @scenario
 def apply_refusals(f: Fixture, expect):
-    r = f.run("apply", str(f.main))
+    r = f.run("apply", sh(f.main))
     expect(r.returncode == 1 and "not a linked worktree" in r.stderr, f"main checkout should stop: {r.stderr}")
-    f.status.write_text("MM /h/.claude.json\nMM /h/.zshrc\n")
-    r = f.run("apply", str(f.wt))
+    f.status.write_text("MM /h/.claude.json\nMM /h/.zshrc\n", newline="\n")
+    r = f.run("apply", sh(f.wt))
     expect(
         r.returncode == 1 and "MM /h/.zshrc" in r.stderr and ".claude.json" not in r.stderr,
         f"only the changed plain target should stop: {r.stderr}",
     )
     expect(" apply" not in f.calls(), f"nothing applied: {f.calls()}")
-    f.status.write_text("MM /h/.claude.json\n")
-    r = f.run("apply", str(f.wt))
+    f.status.write_text("MM /h/.claude.json\n", newline="\n")
+    r = f.run("apply", sh(f.wt))
     expect(r.returncode == 0, f"a changed modify_ target should not stop apply: {r.stderr}")
     f.reset_calls()
-    r = f.run("apply", str(f.wt), PRE_COMMIT_FAILS="1")
+    r = f.run("apply", sh(f.wt), PRE_COMMIT_FAILS="1")
     expect(r.returncode == 1 and "pre-commit failed" in r.stderr, f"failed pre-commit should stop: {r.stderr}")
     expect(" apply" not in f.calls(), f"nothing applied: {f.calls()}")
 
@@ -334,14 +349,14 @@ def apply_refusals(f: Fixture, expect):
 @scenario
 def check_validates_only(f: Fixture, expect):
     commit(f.wt, "home/dot_b")
-    r = f.run("check", str(f.wt))
+    r = f.run("check", sh(f.wt))
     expect(r.returncode == 0 and "not pushed" in r.stdout, f"check should pass: {r.stderr}")
     expect(f.origin_head() == "a", "check must not push")
     log = f.calls()
-    expect(f"chezmoi-fast -S {f.wt} apply --dry-run" in log, f"should dry-run: {log}")
+    expect(f"chezmoi-fast -S {sh(f.wt)} apply --dry-run" in log, f"should dry-run: {log}")
     expect("update" not in log and "apply --no-tty" not in log, f"check must not apply: {log}")
     (f.wt / "dirty").write_text("x")
-    r = f.run("check", str(f.wt))
+    r = f.run("check", sh(f.wt))
     expect(r.returncode == 1 and "commit or drop" in r.stderr, f"a dirty tree should stop: {r.stderr}")
 
 
@@ -352,11 +367,11 @@ def land_rebases_and_folds_fixups(f: Fixture, expect):
     (f.wt / "home/dot_b").write_text("y\n")
     git("commit", "--quiet", "--all", "--fixup", "HEAD~1", cwd=f.wt)
     (f.wt / "dirty").write_text("x")
-    r = f.run("land", str(f.wt))
+    r = f.run("land", sh(f.wt))
     expect(r.returncode == 1 and "commit or drop" in r.stderr, f"a dirty tree should stop: {r.stderr}")
     (f.wt / "dirty").unlink()
     f.upstream_commit("home/dot_c")
-    r = f.run("land", str(f.wt))
+    r = f.run("land", sh(f.wt))
     expect(r.returncode == 0, f"land should succeed: {r.stderr}")
     subjects = git("log", "--format=%s", "main", cwd=f.origin).splitlines()
     expect(subjects == ["home/dot_d", "home/dot_b", "home/dot_c", "a"], f"rebased, fixup folded: {subjects}")
@@ -369,11 +384,11 @@ def land_rebases_and_folds_fixups(f: Fixture, expect):
 @scenario
 def land_secrets_from_inside_worktree(f: Fixture, expect):
     commit(f.wt, "home/secret.age")
-    r = f.run("land", str(f.wt), cwd=f.wt)
+    r = f.run("land", sh(f.wt), cwd=f.wt)
     expect(r.returncode == 0, f"land should succeed: {r.stderr}")
     expect("chezmoi update --init --no-tty" in f.calls(), f"secret changes use plain chezmoi: {f.calls()}")
     expect(
-        f.wt.exists() and f"git -C {f.main} worktree remove {f.wt}" in r.stdout,
+        f.wt.exists() and f"git -C {sh(f.main)} worktree remove {sh(f.wt)}" in r.stdout,
         f"cwd inside the worktree: print, don't remove: {r.stdout}",
     )
 
@@ -382,50 +397,50 @@ def land_secrets_from_inside_worktree(f: Fixture, expect):
 def land_leaves_launcher_worktree(f: Fixture, expect):
     commit(f.wt, "home/dot_b")
     for reason in ("claude session wt (pid 1 start 2)", "agent session feat (pid 1)"):
-        git("worktree", "lock", "--reason", reason, str(f.wt), cwd=f.main)
+        git("worktree", "lock", "--reason", reason, sh(f.wt), cwd=f.main)
         for cwd in (f.tmp, f.wt):
-            r = f.run("land", str(f.wt), cwd=cwd)
+            r = f.run("land", sh(f.wt), cwd=cwd)
             expect(r.returncode == 0, f"land from {cwd} should succeed: {r.stderr}")
             expect(
                 f.wt.exists() and "launcher cleans up" in r.stdout and "worktree remove" not in r.stdout,
                 f"a session launcher's worktree is the launcher's to clean up ({reason}, cwd {cwd}): {r.stdout}",
             )
             commit(f.wt, f"home/dot_{len(reason)}_{cwd.name}")
-        git("worktree", "unlock", str(f.wt), cwd=f.main)
+        git("worktree", "unlock", sh(f.wt), cwd=f.main)
     expect(f.has_branch("feat"), "should keep the branch")
 
 
 @scenario
 def apply_refuses_over_another_session(f: Fixture, expect):
     wt2 = f.tmp / "wt2"
-    git("worktree", "add", "--quiet", "-b", "feat2", str(wt2), cwd=f.main)
-    expect(f.run("apply", str(f.wt)).returncode == 0, "first apply should succeed")
-    expect(f.run("apply", str(f.wt)).returncode == 0, "re-applying the same worktree should succeed")
+    git("worktree", "add", "--quiet", "-b", "feat2", sh(wt2), cwd=f.main)
+    expect(f.run("apply", sh(f.wt)).returncode == 0, "first apply should succeed")
+    expect(f.run("apply", sh(f.wt)).returncode == 0, "re-applying the same worktree should succeed")
     f.reset_calls()
-    r = f.run("apply", str(wt2))
-    expect(r.returncode != 0 and str(f.wt) in r.stderr, f"should refuse over {f.wt}'s apply: {r.stderr}")
+    r = f.run("apply", sh(wt2))
+    expect(r.returncode != 0 and sh(f.wt) in r.stderr, f"should refuse over {sh(f.wt)}'s apply: {r.stderr}")
     expect(" apply" not in f.calls(), f"a refused apply writes nothing: {f.calls()}")
-    r = f.run("apply", str(wt2), DOTFILES_APPLY_FORCE="1")
+    r = f.run("apply", sh(wt2), DOTFILES_APPLY_FORCE="1")
     expect(r.returncode == 0, f"DOTFILES_APPLY_FORCE=1 should apply anyway: {r.stderr}")
-    r = f.run("apply", str(f.wt))
-    expect(r.returncode != 0 and str(wt2) in r.stderr, f"the forced apply is now the one ~ holds: {r.stderr}")
+    r = f.run("apply", sh(f.wt))
+    expect(r.returncode != 0 and sh(wt2) in r.stderr, f"the forced apply is now the one ~ holds: {r.stderr}")
     # A removed worktree's apply no longer counts.
-    git("worktree", "remove", "--force", str(wt2), cwd=f.main)
-    expect(f.run("apply", str(f.wt)).returncode == 0, "apply should succeed once the other worktree is gone")
+    git("worktree", "remove", "--force", sh(wt2), cwd=f.main)
+    expect(f.run("apply", sh(f.wt)).returncode == 0, "apply should succeed once the other worktree is gone")
 
 
 @scenario
 def land_and_abort_clear_the_apply(f: Fixture, expect):
     wt2 = f.tmp / "wt2"
-    git("worktree", "add", "--quiet", "-b", "feat2", str(wt2), cwd=f.main)
+    git("worktree", "add", "--quiet", "-b", "feat2", sh(wt2), cwd=f.main)
     commit(f.wt, "home/dot_b")
-    expect(f.run("apply", str(wt2)).returncode == 0, "apply wt2 should succeed")
-    r = f.run("land", str(f.wt))
+    expect(f.run("apply", sh(wt2)).returncode == 0, "apply wt2 should succeed")
+    r = f.run("land", sh(f.wt))
     expect(r.returncode == 0, f"land should succeed while another worktree is applied: {r.stderr}")
-    expect(str(wt2) in r.stdout and "re-apply" in r.stdout, f"land should name the apply it undid: {r.stdout}")
+    expect(sh(wt2) in r.stdout and "re-apply" in r.stdout, f"land should name the apply it undid: {r.stdout}")
     git("rebase", "--quiet", "origin/main", cwd=wt2)
-    expect(f.run("apply", str(wt2)).returncode == 0, "after land, wt2 applies again")
-    r = f.run("abort", str(wt2))
+    expect(f.run("apply", sh(wt2)).returncode == 0, "after land, wt2 applies again")
+    r = f.run("abort", sh(wt2))
     expect(r.returncode == 0 and "re-apply" not in r.stdout, f"abort of the applied worktree: {r.stdout} {r.stderr}")
     wt3 = f.tmp / "wt3"
     git("worktree", "add", "--quiet", "-b", "feat3", str(wt3), cwd=f.main)
@@ -434,7 +449,7 @@ def land_and_abort_clear_the_apply(f: Fixture, expect):
 
 @scenario
 def sync_leaves_another_sessions_apply(f: Fixture, expect):
-    expect(f.run("apply", str(f.wt)).returncode == 0, "apply should succeed")
+    expect(f.run("apply", sh(f.wt)).returncode == 0, "apply should succeed")
     f.upstream_commit("home/dot_up")
     f.reset_calls()
     r = f.run("sync")
@@ -451,7 +466,7 @@ def abort_dirty_worktree(f: Fixture, expect):
     commit(f.wt, "home/dot_added")
     (f.wt / "home/dot_untracked").write_text("x\n")
     (f.wt / "home/dot_zshrc").write_text("edited\n")
-    r = f.run("abort", str(f.wt))
+    r = f.run("abort", sh(f.wt))
     expect(r.returncode == 0, f"abort should succeed on a dirty tree: {r.stderr}")
     log = f.calls()
     expect("chezmoi-fast update --init --no-tty" in log, f"should restore ~ from main: {log}")
@@ -464,15 +479,15 @@ def abort_dirty_worktree(f: Fixture, expect):
 
 @scenario
 def abort_keeps_claude_and_cwd_worktree(f: Fixture, expect):
-    r = f.run("abort", str(f.wt), cwd=f.wt)
+    r = f.run("abort", sh(f.wt), cwd=f.wt)
     expect(r.returncode == 0, f"abort should succeed: {r.stderr}")
     expect(
-        f.wt.exists() and f"worktree remove --force {f.wt} && git -C {f.main} branch -D feat" in r.stdout,
+        f.wt.exists() and f"worktree remove --force {sh(f.wt)} && git -C {sh(f.main)} branch -D feat" in r.stdout,
         f"cwd inside the worktree: print, don't remove: {r.stdout}",
     )
     expect("added these sources" not in r.stdout, f"nothing new to list: {r.stdout}")
-    git("worktree", "lock", "--reason", "claude session wt (pid 1 start 2)", str(f.wt), cwd=f.main)
-    r = f.run("abort", str(f.wt))
+    git("worktree", "lock", "--reason", "claude session wt (pid 1 start 2)", sh(f.wt), cwd=f.main)
+    r = f.run("abort", sh(f.wt))
     expect(
         r.returncode == 0 and f.wt.exists() and "launcher cleans up" in r.stdout,
         f"a claude -w worktree is Claude Code's to clean up: {r.stdout} {r.stderr}",
@@ -486,7 +501,7 @@ def abort_keeps_claude_and_cwd_worktree(f: Fixture, expect):
 @scenario
 def stops_when_source_path_fails(f: Fixture, expect):
     commit(f.wt, "home/dot_b")
-    for args in (("start", "new"), ("sync",), ("apply", str(f.wt)), ("land", str(f.wt)), ("abort", str(f.wt))):
+    for args in (("start", "new"), ("sync",), ("apply", sh(f.wt)), ("land", sh(f.wt)), ("abort", sh(f.wt))):
         r = f.run(*args, CHEZMOI_SOURCE_FAILS="1")
         expect(r.returncode == 1 and "source-path failed" in r.stderr, f"{args[0]} should stop: {r.stderr}")
     expect(f.origin_head() == "a" and f.wt.exists() and not f.wts.exists(), "nothing pushed, removed, or created")
@@ -501,7 +516,7 @@ def stops_for_another_source(f: Fixture, expect):
     plain.mkdir()
     commit(f.wt, "home/dot_b")
     for source, want in ((other, "belongs to"), (plain, "not in a git checkout")):
-        for args in (("start", "new"), ("apply", str(f.wt)), ("check", str(f.wt)), ("land", str(f.wt))):
+        for args in (("start", "new"), ("apply", sh(f.wt)), ("check", sh(f.wt)), ("land", sh(f.wt))):
             r = f.run(*args, CHEZMOI_SOURCE=str(source))
             expect(r.returncode == 1 and want in r.stderr, f"{args[0]} with source {source.name}: {r.stderr}")
     expect(f.origin_head() == "a" and not f.wts.exists(), "nothing pushed or created")

@@ -37,6 +37,8 @@ def load_module():
 wf = load_module()
 
 
+# wait-files watches with kqueue or inotify, and is deployed to macOS and Linux only.
+@unittest.skipIf(os.name == "nt", "wait-files runs on macOS and Linux")
 class EndToEnd(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()

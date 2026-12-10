@@ -25,6 +25,14 @@ export CHEZMOI_SKIP_SECRETS=1
 # shellcheck disable=SC2046 # one name per word
 unset $(git rev-parse --local-env-vars)
 
+finish() { # prints the summary; fails when a check did
+  echo
+  if [ "${failures}" -gt 0 ]; then
+    echo "${failures} failed"
+    return 1
+  fi
+  echo "all passed"
+}
 pass() { echo "ok   $1"; }
 fail() {
   echo "FAIL $1"
@@ -46,6 +54,20 @@ mode() {
   stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1" 2>/dev/null ||
     python3 -c 'import os, sys; print(oct(os.stat(sys.argv[1]).st_mode & 0o777)[2:])' "$1" 2>&1
 }
+
+# ~ and the dotfiles' Nix profile as chezmoi renders them: .chezmoi.homeDir is
+# C:/Users/... on Windows, where Git Bash's $HOME is /c/Users/..., and joinPath
+# joins with backslashes there.
+case ${OSTYPE} in
+msys | cygwin)
+  home="$(cygpath -m "${HOME}")"
+  profile="$(cygpath -w "${HOME}")\\.local\\state\\nix\\profiles\\dotfiles"
+  ;;
+*)
+  home="${HOME}"
+  profile="${HOME}/.local/state/nix/profiles/dotfiles"
+  ;;
+esac
 
 render() { # render <kind> <source file>
   chezmoi -S "${src}" execute-template --no-tty --override-data "{\"kind\":\"$1\"}" <"$2"
@@ -125,13 +147,23 @@ for kind in "${agent_kinds[@]}"; do
   contains "${kind}'s ssh-sign matches ~/.config/git's transit key" 'transit="$HOME/.config/git/nlopez-agent-transit.pub"' "${sign}"
   contains "${kind}'s ssh-sign sends it to ~/.local/bin/git-ssh-sign-openbao" 'signer="$HOME/.local/bin/git-ssh-sign-openbao"' "${sign}"
   contains "${kind}'s machine-user git config signs with ~/.config/git's transit key" \
-    "signingkey = ${HOME}/.config/git/nlopez-agent-transit.pub" \
+    "signingkey = ${home}/.config/git/nlopez-agent-transit.pub" \
     "$(rendered "${kind}" dot_config/git/config_nlopez_agent.tmpl 2>&1)"
 done
 contains "agent-linux's gh shim falls back to the kernel keyring's classic token" "outpost-secret get github-token" \
   "$(rendered agent-linux dot_local/bin/shims/executable_gh.tmpl 2>&1)"
-contains "the clients run the dotfiles profile's python3" "#!${HOME}/.local/state/nix/profiles/dotfiles/bin/python3 -I" \
+contains "the clients run the dotfiles profile's python3" "#!${profile}/bin/python3 -I" \
   "$(rendered home-mac dot_local/bin/executable_gh-broker-token.tmpl 2>&1 | head -1)"
+
+# The clients run on macOS and Linux only, and the rest checks their behavior
+# with POSIX file modes and tools that Windows lacks; Windows checks the renders.
+case ${OSTYPE} in
+msys | cygwin)
+  echo "skip the clients' behavior on Windows: they run on macOS and Linux"
+  finish
+  exit
+  ;;
+esac
 
 # The rendered clients, in one directory as in ~/.local/bin, run by the
 # python3 on PATH in place of the profile's.
@@ -195,7 +227,7 @@ done
 broker_url="http://127.0.0.1:$(cat "${ab}/state/port")"
 broker_reset() {
   rm -f "${ab}/state/log" "${ab}/state/fail" "${ab}/state/expires_in" "${ab}/state/count"
-  rm -rf "${ab}/run"
+  rm -rf "${ab:?}/run"
   mkdir -p "${ab}/run"
 }
 broker_log() { cat "${ab}/state/log" 2>/dev/null; }
@@ -516,9 +548,4 @@ else
   echo "skip git-ssh-sign-openbao against a real OpenBao: no bao on PATH"
 fi
 
-echo
-if [ "${failures}" -gt 0 ]; then
-  echo "${failures} failed"
-  exit 1
-fi
-echo "all passed"
+finish

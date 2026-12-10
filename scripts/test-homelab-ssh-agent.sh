@@ -6,6 +6,15 @@
 # shellcheck disable=SC2001,SC2016 # sed prefixes lines; literal $ in sed and jq
 set -uo pipefail
 
+# homelab-ssh-agent and ~/.ssh/config are deployed to macOS and Linux only
+# (Windows gets AppData alone), and the rendered config is the host's.
+case ${OSTYPE} in
+msys | cygwin)
+  echo "skip on Windows: homelab-ssh-agent and ~/.ssh/config are for macOS and Linux"
+  exit 0
+  ;;
+esac
+
 repo="${BASH_SOURCE[0]%/*}/.."
 repo="$(cd "${repo}" && pwd)"
 src="${repo}/$(cat "${repo}/.chezmoiroot")"

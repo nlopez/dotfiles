@@ -582,13 +582,14 @@ def chezmoi_repo_cases():
         (wt / ".git").write_text(f"gitdir: {main}/.git/worktrees/wt\n")
         (wt / ".chezmoiroot").write_text("home\n")
         (other / ".git").mkdir(parents=True)
-        env = {**os.environ, "HOME": str(home)}
+        # Windows expanduser reads USERPROFILE, not HOME.
+        env = {**os.environ, "HOME": str(home), "USERPROFILE": str(home)}
 
         # (tool, cwd, input, blocked)
         cases = [
             # The main checkout is the live source; scripts/dotfiles.sh updates it.
             ("Bash", main, {"command": "git pull"}, True),
-            ("Bash", other, {"command": f"git -C {main} pull --ff-only"}, True),
+            ("Bash", other, {"command": f"git -C {sh(main)} pull --ff-only"}, True),
             ("Bash", main, {"command": "git fetch origin && git status"}, False),
             ("Bash", main, {"command": "git pull --help"}, False),
             ("Bash", wt, {"command": "git pull"}, False),

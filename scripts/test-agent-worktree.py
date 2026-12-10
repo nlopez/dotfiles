@@ -39,6 +39,11 @@ def worktrees(repo):
 
 
 def main() -> int:
+    # agent-worktree is deployed to macOS and Linux only, and needs worktrunk's wt;
+    # on Windows `wt` is Windows Terminal.
+    if os.name == "nt":
+        print("agent-worktree-tests: skipped on Windows (agent-worktree runs on macOS and Linux)")
+        return 0
     failures = []
 
     def expect(ok, what):

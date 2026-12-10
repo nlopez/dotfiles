@@ -20,8 +20,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
+# Importing chezmoi_lib writes no bytecode: __pycache__ would leave the worktree dirty.
+sys.dont_write_bytecode = True
 
-from chezmoi_lib import REPO, UNIX_OSES, build_data, chezmoi_root, load_kinds, print_verbose, render_template
+from chezmoi_lib import REPO, UNIX_OSES, build_data, chezmoi_root, load_kinds, print_verbose, render_template  # noqa: E402
 
 # Templates run scripts/package-plan.py and scripts/macos-plan.py at render
 # time; this makes them report a pending change instead of probing the host,
@@ -235,8 +237,16 @@ def plan(targets: list[Template | tuple[Path, str]]) -> list[Check]:
     return checks
 
 
+# Windows shellcheck writes in the ANSI code page and aborts on a source line it
+# can't encode (the default tty format echoes each flagged line); gcc format
+# prints only the location and message.
+FORMAT_ARGS = ["--format=gcc"] if os.name == "nt" else []
+
+
 def shellcheck(check: Check) -> subprocess.CompletedProcess[str]:
-    result = subprocess.run(["shellcheck", *check.extra_args, str(check.path)], capture_output=True, text=True)
+    result = subprocess.run(
+        ["shellcheck", *FORMAT_ARGS, *check.extra_args, str(check.path)], capture_output=True, text=True
+    )
     if check.temp and result.returncode == 0:
         os.unlink(check.path)
     return result

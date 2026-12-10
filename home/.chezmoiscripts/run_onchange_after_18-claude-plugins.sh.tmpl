@@ -19,16 +19,16 @@ plugins="$(claude plugin list 2>/dev/null || true)"
 {{- range .claude.plugins }}
 {{- $marketplace := splitList "@" .name | last }}
 
-if ! printf '%s\n' "$marketplaces" | grep -qE {{ printf "^\\s*❯ %s\\s*$" $marketplace | squote }}; then
+if ! grep -qE {{ printf "^\\s*❯ %s\\s*$" $marketplace | squote }} <<<"$marketplaces"; then
   claude plugin marketplace add {{ .repo | squote }}
 fi
-if ! printf '%s\n' "$plugins" | grep -qF {{ .name | squote }}; then
+if ! grep -qF {{ .name | squote }} <<<"$plugins"; then
   claude plugin install {{ .name | squote }} --scope user
 fi
 {{- end }}
 {{- if $private }}
 {{ range ($p.claude.plugins | default list) }}
-if ! printf '%s\n' "$plugins" | grep -qF {{ . | squote }}; then
+if ! grep -qF {{ . | squote }} <<<"$plugins"; then
   claude plugin install {{ . | squote }} --scope user
 fi
 {{- end }}

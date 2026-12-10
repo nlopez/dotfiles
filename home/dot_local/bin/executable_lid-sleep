@@ -28,7 +28,7 @@ show() {
 
 status() {
   local source=battery disabled
-  pmset -g ps | grep -q "'AC Power'" && source=AC
+  grep -q "'AC Power'" < <(pmset -g ps) && source=AC
   disabled=$(pmset -g | awk '/SleepDisabled/ {print $2}')
   echo "sleep on lid close:  AC $(show SleepOnAC 0), battery $(show SleepOnBattery 1)"
   echo "power source:        $source"

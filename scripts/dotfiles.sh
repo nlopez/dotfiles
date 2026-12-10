@@ -43,6 +43,12 @@ SECRET_NAMES='\.age$|private-data|\.chezmoi\.toml\.tmpl$'
 SECRET_TEXT='onepasswordRead|op://'
 NIX_PATHS='^home/(\.chezmoidata/(nix|kinds)\.yaml|dot_config/nix/)'
 
+# Windows deploys no ~/.local/bin, so it has no chezmoi-fast; this does what
+# home/dot_local/bin/executable_chezmoi-fast does.
+if ! command -v chezmoi-fast >/dev/null; then
+	chezmoi-fast() { CHEZMOI_SKIP_SECRETS=1 chezmoi "$@"; }
+fi
+
 main_of() {
 	dirname "$(git -C "$1" rev-parse --path-format=absolute --git-common-dir)"
 }
@@ -96,8 +102,8 @@ pick_chezmoi() {
 		untracked=true
 		shift
 	fi
-	if git -C "$repo" diff --name-only "$@" | grep -qE "$SECRET_NAMES" ||
-		git -C "$repo" diff "$@" | grep -qE "^[+-].*($SECRET_TEXT)"; then
+	if grep -qE "$SECRET_NAMES" < <(git -C "$repo" diff --name-only "$@") ||
+		grep -qE "^[+-].*($SECRET_TEXT)" < <(git -C "$repo" diff "$@"); then
 		echo chezmoi
 		return
 	fi
@@ -173,7 +179,7 @@ rebase() {
 
 validate() {
 	(cd "$WT" && pre-commit run --all-files) || die "pre-commit failed in $WT"
-	if git -C "$WT" diff --name-only origin/main..HEAD | grep -qE "$NIX_PATHS"; then
+	if grep -qE "$NIX_PATHS" < <(git -C "$WT" diff --name-only origin/main..HEAD); then
 		"$WT/scripts/verify-dotfiles.sh" nix-build || die "the Nix profile does not build"
 	fi
 	"$CHEZMOI" -S "$WT" diff --no-pager || die "$CHEZMOI diff failed"
@@ -203,6 +209,15 @@ applied_cleared() {
 	if [[ -n $other ]]; then
 		echo "dotfiles: ~ no longer holds $other's changes; its session can re-apply them (scripts/dotfiles.sh apply $other)"
 	fi
+}
+
+# The shell's directory as git prints paths, to compare with $WT: Git Bash's $PWD
+# is /c/..., git's is C:/....
+here() {
+	case $OSTYPE in
+	msys | cygwin) pwd -W ;;
+	*) printf '%s\n' "$PWD" ;;
+	esac
 }
 
 # A session launcher locks its session's worktree and removes it when the session exits:
@@ -293,7 +308,7 @@ cmd_land() {
 	"$CHEZMOI" status
 	# The push sent $WT's clean HEAD to origin/main, so branch -D loses nothing
 	# even when $MAIN's local main hasn't caught up with it.
-	case "$(lock_reason)|$PWD/" in
+	case "$(lock_reason)|$(here)/" in
 	"agent session "* | "claude session "*)
 		echo "dotfiles: landed. The session's launcher cleans up $WT when the session exits."
 		;;
@@ -329,7 +344,7 @@ cmd_abort() {
 			echo "  $file"
 		done <<<"$added"
 	fi
-	case "$(lock_reason)|$PWD/" in
+	case "$(lock_reason)|$(here)/" in
 	"agent session "* | "claude session "*)
 		echo "dotfiles: aborted. The session's launcher cleans up $WT when the session exits."
 		;;
