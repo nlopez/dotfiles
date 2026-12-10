@@ -10,6 +10,8 @@
 #             title (terminal title from conversation_title, so Rex tabs show
 #             the conversation name instead of Antigravity + cwd),
 #             useTerminalCursor (True, matching Pi's showHardwareCursor),
+#             toolPermission ("always-proceed": run tools without approval
+#             prompts; agent-guard hooks still block unsafe calls),
 #             trustedWorkspaces (repos/worktrees under .chezmoidata/trust.yaml),
 #             permissions (agents.permissions.antigravity and the agents.mcp
 #             tools in .chezmoidata/agents.yaml, plus read-only Nix mounts on
@@ -39,6 +41,9 @@ current["title"] = {
 }
 
 current["useTerminalCursor"] = True
+
+# The default, "request-review", prompts before every tool call.
+current["toolPermission"] = "always-proceed"
 
 TRUSTED_DIRS = json.loads(base64.b64decode("{{ includeTemplate "trusted-dirs.tmpl" . | b64enc }}").decode())
 desired_trust = list(TRUSTED_DIRS) + list(iter_trusted_repos(TRUSTED_DIRS))
