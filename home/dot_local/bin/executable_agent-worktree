@@ -44,7 +44,7 @@ create() {
 }
 
 finish() {
-	local wt="${1:?usage: agent-worktree finish <path>}" branch base
+	local wt="${1:?usage: agent-worktree finish <path>}" branch base main
 	[[ -d $wt ]] || return 0
 	cd "$wt"
 	branch="$(git branch --show-current)"
@@ -55,8 +55,10 @@ finish() {
 	elif [[ -n $branch ]] && ! git merge-base --is-ancestor HEAD "$base" 2>/dev/null; then
 		echo "agent-worktree: kept $wt: $branch has commits not on $base" >&2
 	else
+		# Run from the main worktree: from inside "$wt", wt would warn that it cannot cd out.
+		main="$(git worktree list --porcelain | sed -n '1s/^worktree //p')"
 		cd /
-		wt -C "$wt" remove --foreground ${branch:+"$branch"} >&2 && echo "agent-worktree: removed $wt" >&2
+		wt -C "$main" remove --foreground "${branch:-$wt}" >&2 && echo "agent-worktree: removed $wt" >&2
 	fi
 }
 
