@@ -6,6 +6,8 @@
 
 [tools]
 "pypi:unique-namer" = "1.6.2"
+# Freehand agent harness (microsoft/FreeHand): one bash tool, model-managed context.
+"pypi:freehand-ai" = "0.1.5"
 # nixpkgs' cf ships share/zsh/site-functions/_cf, which collides with the
 # zsh-completions package in the Nix profile.
 "npm:cf" = "1.0.0-rc.7"
