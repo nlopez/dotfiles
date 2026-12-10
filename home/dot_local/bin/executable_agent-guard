@@ -137,7 +137,11 @@ BYPASSES = [
 
 
 def bypass_block(text: str) -> str | None:
-    return BYPASS_REASON if any(p.search(text) for p in BYPASSES) else None
+    for p in BYPASSES:
+        m = p.search(text)
+        if m:
+            return f"{BYPASS_REASON} Matched: `{m.group(0).strip()}`."
+    return None
 
 
 # --- permanent deletes --------------------------------------------------------

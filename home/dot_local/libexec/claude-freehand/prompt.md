@@ -4,4 +4,4 @@ Tools: Bash, Kagi for the web (kagi_search_fetch searches, kagi_extract reads a 
 
 The framework compacts the conversation automatically when it grows large; you cannot edit it directly, so keep tool output short (filter, head, grep) rather than printing more than you need.
 
-After each tool call the framework appends one line with the turn number, the current context size, tokens and cost so far, and elapsed time. A reply without a tool call ends your turn, so say what was produced and where.
+After each tool call the framework appends one line with the turn number, tokens and cost so far, and elapsed time. A reply without a tool call ends your turn, so say what was produced and where.

@@ -1,7 +1,9 @@
 /**
  * PostToolUse hook for claude-freehand: append Freehand's one-line status footer after every tool call.
  *
- *   [harness] turn <t> | context <c> tokens | total in <i> (cached <k>) out <o> | $<d> | <m> min elapsed
+ *   [harness] turn <t> | total in <i> (cached <k>) out <o> | $<d> | <m> min elapsed
+ *
+ * The context size goes only to the delegate status file: the session compacts on its own.
  *
  * It reads the session transcript Claude Code names in the hook input and sums usage over the distinct assistant
  * messages (one message is written as several JSONL lines, one per content block, with the same id and usage).
@@ -110,7 +112,7 @@ function readStats(transcriptPath: string, now: number): Stats {
 function footer(s: Stats): string {
   const dollars = s.priced ? ` | $${s.cost.toFixed(2)}` : "";
   return (
-    `[harness] turn ${s.turns} | context ${s.context} tokens | total in ${s.input} (cached ${s.cached}) ` +
+    `[harness] turn ${s.turns} | total in ${s.input} (cached ${s.cached}) ` +
     `out ${s.output}${dollars} | ${s.minutes.toFixed(1)} min elapsed`
   );
 }
