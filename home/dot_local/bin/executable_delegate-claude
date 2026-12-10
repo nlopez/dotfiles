@@ -10,7 +10,8 @@
 #   delegate-claude --interactive <name> [--effort <level>] [--model <model>] <worktree> <prompt-file>
 #       Interactive session named <name> in this terminal.
 #
-# Defaults: --model claude-opus-5-5, --effort high (low, medium, high, xhigh or max).
+# Defaults: --model claude-opus-5-5, --effort medium (low, medium, high, xhigh or max).
+# Medium is Claude Opus 5.5's API default; not yet measured on delegated tasks.
 # <worktree> must be a linked worktree (.git is a file), never a main checkout.
 #
 # Headless and --interactive runs keep a status file at
@@ -28,7 +29,7 @@ die() {
 }
 
 model="claude-opus-5-5"
-effort="high"
+effort="medium"
 rex_name=""
 interactive_name=""
 rex=0

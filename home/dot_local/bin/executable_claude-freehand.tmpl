@@ -10,7 +10,7 @@
 # what ~/.claude/settings.json holds for Rex and the status line, read when the session starts: the hooks `rex skill
 # setup` keeps there, run as they are, and the statusLine.
 # Left out: the rest of the user settings (every other plugin, output style, permissions) and every other MCP server. Defaults,
-# each replaced by your own flag: the model and the effort /effort saves in ~/.claude/settings.json (else high), --permission-mode auto. Added
+# each replaced by your own flag: the model and the effort /effort saves in ~/.claude/settings.json (else medium), --permission-mode auto. Added
 # as Freehand's first message adds them, by context.ts at the start of the session and after /clear or compaction:
 # AGENTS.md files and one line per skill, a repository's only in a folder you trust. Claude Code's own AGENTS.md
 # loader is turned off, so that it does not add them a second time.
@@ -89,8 +89,8 @@ settings="$(jq -cn \
     WorktreeCreate: [{hooks: [{type: "command", command: $wt_create}]}],
     WorktreeRemove: [{hooks: [{type: "command", command: $wt_remove}]}]
   }} + if $status_line then {statusLine: $status_line} else {} end
-  # The effort /effort saves, per model or for all, as Freehand keeps a saved reasoning_effort; high when none is saved.
-  + {effortLevel: "high"} + $user_effort
+  # The effort /effort saves, per model or for all, as Freehand keeps a saved reasoning_effort; medium, the Claude Opus 5.5 API default, when none is saved.
+  + {effortLevel: "medium"} + $user_effort
   # The hook groups that run rex, picked out as dot_claude/modify_settings.json.tmpl keeps them.
   | reduce ($user_hooks | to_entries[] | select(.value | type == "array")
       | .value |= map(select(any(.hooks[]?; .command? // "" | test("(^|[\\s\"\\x27/])rex\\s"))))
