@@ -102,8 +102,7 @@ if [ "$model" = 0 ]; then
 fi
 [ "$mode" = 1 ] || defaults+=(--permission-mode auto)
 
-# Nonessential traffic includes the native install's self-updates, which normal sessions still run.
-export CLAUDE_CODE_DISABLE_BUNDLED_SKILLS=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
+export CLAUDE_CODE_DISABLE_BUNDLED_SKILLS=1
 
 worktree=""
 if [ "$print" = 0 ] && [ "$stay" = 0 ] && [ "${CLAUDE_FREEHAND_WORKTREE:-1}" != 0 ] &&
