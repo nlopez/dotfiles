@@ -58,6 +58,7 @@ scoop:
   - gimp
   - github
   - googlechrome
+  - helium
   - hwinfo
   - irfanview
   - krita
@@ -97,10 +98,8 @@ scoop:
   - steam
   # Nonportable (installers that change the system)
   - bluestacks-np
-  - equalizer-apo-np
   - icaros-np
   - link-shell-extension-np
-  - peace-np
   - winfsp-np
   # PyPI tools scoop doesn't package; installed with `uv tool install` after
   # the apps above (uv comes from scoop).
