@@ -10,7 +10,7 @@ set -euo pipefail
 R=/Applications/RustDesk.app/Contents/MacOS/RustDesk
 USER_CONFIG="$HOME/Library/Preferences/com.carriez.RustDesk/RustDesk2.toml"
 
-{{ template "sudo-notice" "set RustDesk options (direct IP access, permanent password, tailnet whitelist)" }}
+{{ template "sudo-notice" "set RustDesk options (tailnet-only direct IP access, permanent password)" }}
 
 # macOS sudo keeps HOME, so a plain `sudo RustDesk` leaves a root-owned config
 # in the user's preferences that the user's server can no longer read. -H keeps
@@ -26,4 +26,13 @@ sudo -H "$R" --option verification-method use-permanent-password
 # drops direct connections from anywhere else. Relayed (ID) connections arrive
 # from the relay's address, so they are refused too.
 sudo -H "$R" --option whitelist 100.64.0.0/10,fd7a:115c:a1e0::/48
+# No path but direct IP over the tailnet: point the ID (rendezvous) and relay
+# servers at loopback so the Mac never registers with RustDesk's public
+# servers, which also stops hole-punched and relayed sessions in either
+# direction. Connect to peers by tailnet name or address instead of ID.
+sudo -H "$R" --option custom-rendezvous-server 127.0.0.1
+sudo -H "$R" --option relay-server 127.0.0.1
+# Don't answer LAN discovery broadcasts (UDP 21119) with this Mac's ID,
+# hostname, and user name.
+sudo -H "$R" --option enable-lan-discovery N
 {{- end }}
