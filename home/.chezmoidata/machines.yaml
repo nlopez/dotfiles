@@ -7,16 +7,16 @@
 #   chezmoi execute-template '{{ includeTemplate "hardware-id" . }}'
 # Keys are quoted so YAML never reads a hash as a number.
 machines:
-  "f417b65dfaced77f": akane
-  "43cad13e3e002a3e": akane-jr
-  "b9c0bd23843c0f3a": raphael
+  "f417b65dfaced77f": vertin
+  "43cad13e3e002a3e": sonetto
+  "b9c0bd23843c0f3a": cornerstone
 tailnet: macaroni-pirate.ts.net
 machine_meta:
-  akane:
+  vertin:
     ssh_user: localuser
-  akane-jr:
+  sonetto:
     ssh_user: localuser
-  raphael:
+  cornerstone:
     wol:
       mac: c8:7f:54:09:59:f0
       relay: odroid-lga2

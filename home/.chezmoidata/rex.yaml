@@ -1,5 +1,5 @@
 # Rex app settings for every Mac and every home Windows machine, taken from
-# akane. Rex has no config file for app settings yet (rex.set covers only
+# vertin. Rex has no config file for app settings yet (rex.set covers only
 # resume rules), so
 # run_after_*-rex-settings applies each one through the local app's
 # client.setting.<name> action whenever this list changes. macOS and Windows
