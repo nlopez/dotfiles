@@ -68,6 +68,7 @@ scoop:
   - mpv
   - nvcleanstall
   - nvidia-profile-inspector
+  - nssm
   - obsidian
   - ollama-full
   - paint.net
