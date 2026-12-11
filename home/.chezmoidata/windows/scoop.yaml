@@ -30,6 +30,11 @@ scoop:
   - jq
   - k9s
   - kubectl
+  # llama-server etc. (CUDA build); the -dll package supplies the CUDA runtime.
+  # `llama-server --jinja` uses a GGUF's own chat template, so tool calling
+  # works for models whose template Ollama can't convert.
+  - llama.cpp-cu13
+  - llama.cpp-cu13-dll
   - oxipng
   - python
   - ripgrep
