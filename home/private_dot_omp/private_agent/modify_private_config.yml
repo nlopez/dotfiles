@@ -1,8 +1,8 @@
 {{- /* chezmoi:modify-template */ -}}
 {{- /* Managed keys of ~/.omp/agent/config.yml (omp, oh-my-pi). Each apply
        resets the keys below; every other key omp stores (settings changed
-       in /settings, roles other than default) is kept. Home Macs and
-       outposts' agent accounts keep their model provider logins in the omp
+       in /settings, roles other than default) is kept. Home Macs, home PCs
+       and outposts' agent accounts keep their model provider logins in the omp
        auth-broker in the homelab cluster, which they reach through
        agent-broker by their tailnet identity (homelab omp-auth-broker/), so
        one login serves them all; agent-broker replaces the placeholder
@@ -28,7 +28,7 @@
 {{- if and (eq .chezmoi.os "windows") (has (includeTemplate "machine-name" .) .llama_server.machines) -}}
 {{-   $current = setValueAtPath "modelRoles.smol" (printf "llama.cpp/%s" .llama_server.alias) $current -}}
 {{- end -}}
-{{- if has .kind (list "home-mac" "agent-linux") -}}
+{{- if has .kind (list "home-mac" "home-pc" "agent-linux") -}}
 {{-   $current = setValueAtPath "auth.broker.url" (printf "https://agent-broker.%s/v1/omp" .tailnet) $current -}}
 {{-   $current = setValueAtPath "auth.broker.token" "agent-broker" $current -}}
 {{- end -}}
