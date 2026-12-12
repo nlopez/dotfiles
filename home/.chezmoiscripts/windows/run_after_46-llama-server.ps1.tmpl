@@ -2,10 +2,11 @@
 {{- $cfg := .llama_server -}}
 {{- if has $name $cfg.machines -}}
 # Runs llama-server as the llama-server service (nssm), per
-# .chezmoidata/windows/llama-server.yaml. Runs after 10-scoop (llama.cpp-cu13,
-# its -dll package and nssm) and again whenever that file changes. A first run
-# downloads the model files (about 57 GB), resumably; then one UAC prompt
-# installs or updates the service and restarts it.
+# .chezmoidata/windows/llama-server.yaml. Runs on every apply, after 10-scoop
+# (llama.cpp-cu13, its -dll package and nssm). A first run downloads the model
+# files (about 57 GB), resumably. Then, only when the service is missing or its
+# settings (nssm's registry values, readable without admin) differ from the
+# wanted ones, one UAC prompt installs or updates the service and restarts it.
 #
 # The service runs as LocalSystem, the account that can read scoop's apps under
 # the user profile. It listens on 127.0.0.1 only. Stop it before
@@ -50,18 +51,41 @@ $params = @(
   '--port', '{{ $cfg.port }}'{{ range $cfg.args }}, {{ . | squote }}{{ end }}
 ) -join ' '
 
-# The elevated half. PATH gives the service the CUDA runtime DLLs; the CUDA
-# driver itself is in System32.
+# PATH gives the service the CUDA runtime DLLs; the CUDA driver itself is in
+# System32.
 $svc = 'llama-server'
+$envExtra = "PATH=$dll;$env:SystemRoot\System32;$env:SystemRoot"
+
+# Nothing to do when the service exists with these settings.
+$have = Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\$svc\Parameters" -ErrorAction SilentlyContinue
+if ($have -and $have.Application -eq $exe -and $have.AppDirectory -eq $dir -and
+    $have.AppParameters -eq $params -and ($have.AppEnvironmentExtra -join ';') -eq $envExtra) {
+  exit 0
+}
+
+# The elevated half. Windows PowerShell 5.1 drops the double quotes inside an
+# argument to a native exe, so they go to nssm escaped as \". A service stuck
+# stopping for 30 seconds is killed.
+$quoted = ($params -replace "'", "''") -replace '"', '\"'
 $elevated = @"
 `$ErrorActionPreference = 'Continue'
 & '$nssm' stop $svc 2>`$null | Out-Null
+for (`$i = 0; `$i -lt 30; `$i++) {
+  `$s = Get-Service $svc -ErrorAction SilentlyContinue
+  if (-not `$s -or `$s.Status -eq 'Stopped') { break }
+  Start-Sleep 1
+}
+if (`$s -and `$s.Status -ne 'Stopped') {
+  `$id = (Get-CimInstance Win32_Service -Filter "Name='$svc'").ProcessId
+  if (`$id) { Stop-Process -Id `$id -Force }
+  Start-Sleep 2
+}
 & '$nssm' status $svc 2>`$null | Out-Null
 if (`$LASTEXITCODE -ne 0) { & '$nssm' install $svc '$exe' }
 & '$nssm' set $svc Application '$exe'
-& '$nssm' set $svc AppParameters '$($params -replace "'", "''")'
+& '$nssm' set $svc AppParameters '$quoted'
 & '$nssm' set $svc AppDirectory '$dir'
-& '$nssm' set $svc AppEnvironmentExtra 'PATH=$dll;$env:SystemRoot\System32;$env:SystemRoot'
+& '$nssm' set $svc AppEnvironmentExtra '$envExtra'
 & '$nssm' set $svc DisplayName 'llama-server ({{ $cfg.alias }})'
 & '$nssm' set $svc Description 'llama.cpp server on 127.0.0.1:{{ $cfg.port }}; managed by chezmoi (.chezmoidata/windows/llama-server.yaml)'
 & '$nssm' set $svc Start SERVICE_DELAYED_AUTO_START
