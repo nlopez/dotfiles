@@ -1,6 +1,6 @@
 # Values that differ by OS or CPU, read as
 #   {{ index .per_os.<key> .chezmoi.os }}   or   {{ index .per_arch.<key> .chezmoi.arch }}
-# Windows takes only AppData (.chezmoiignore), so it has no entries here.
+# Windows takes only an allowlist (.chezmoiignore), so it has no entries here.
 per_os:
   # 1Password SSH agent socket; templates expand the leading ~.
   ssh_auth_sock:
