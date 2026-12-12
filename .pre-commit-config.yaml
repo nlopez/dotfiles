@@ -89,7 +89,7 @@ repos:
     name: broker-clients-tests
     language: system
     entry: scripts/test-broker-clients.sh
-    files: ^(home/(dot_local/bin/(executable_(bao-tailnet-token|gh-broker-token|git-credential-agent-broker|git-ssh-sign-openbao)\.tmpl|shims/executable_gh\.tmpl)|dot_config/git/(nlopez-agent-transit\.pub|executable_ssh-sign|config_nlopez_agent)\.tmpl|\.chezmoidata/(agents|kinds)\.yaml|\.chezmoitemplates/nix-profile)|scripts/test-broker-clients\.sh)$
+    files: ^(home/(dot_local/bin/(executable_(bao-tailnet-token|gh-broker-token|git-credential-agent-broker|git-ssh-sign-openbao)\.tmpl|shims/executable_gh\.tmpl)|dot_config/git/(nlopez-agent-transit\.pub|executable_ssh-sign|config_nlopez_agent)\.tmpl|\.chezmoidata/(agents|kinds)\.yaml|\.chezmoitemplates/(nix-profile|agent-broker\.py))|scripts/test-broker-clients\.sh)$
     pass_filenames: false
   - id: homelab-ssh-agent-tests
     name: homelab-ssh-agent-tests
