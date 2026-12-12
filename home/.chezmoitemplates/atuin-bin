@@ -1,0 +1,9 @@
+{{- /* Absolute path of the atuin binary: the external in ~/.local/bin on macOS
+   and Linux (.chezmoiexternal.toml.tmpl), scoop's on Windows
+   (.chezmoidata/windows/scoop.yaml). Harnesses started outside a shell lack
+   its PATH. */ -}}
+{{- if eq .chezmoi.os "windows" -}}
+{{-   joinPath .chezmoi.homeDir "scoop/apps/atuin/current/atuin.exe" -}}
+{{- else -}}
+{{-   joinPath .chezmoi.homeDir ".local/bin" "atuin" -}}
+{{- end -}}
