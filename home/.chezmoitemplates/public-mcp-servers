@@ -15,7 +15,7 @@
      or API key is stored).
      opentofu: hosted HTTP server providing OpenTofu Registry docs.
      atuin: `atuin mcp` (stdio) serves shell history, captured output and
-     agent threads from the local atuin. */ -}}
+     agent threads from the local atuin. Windows has no atuin. */ -}}
 {{- $nix := includeTemplate "nix-profile" . -}}
 {{- $s := dict -}}
 {{- $_ := set $s "playwright" (dict "command" (print $nix "/bin/npx") "args" (list "-y" (.mcp.playwright | trimPrefix "npm:"))) -}}
@@ -23,8 +23,10 @@
 {{- if not .headless -}}
 {{-   $_ := set $s "1password" (dict "command" "1password-mcp" "args" (list)) -}}
 {{- end -}}
-{{- $atuin := joinPath .chezmoi.homeDir ".local/bin" "atuin" -}}
-{{- $_ := set $s "atuin" (dict "command" $atuin "args" (list "mcp")) -}}
+{{- if ne .chezmoi.os "windows" -}}
+{{-   $atuin := joinPath .chezmoi.homeDir ".local/bin" "atuin" -}}
+{{-   $_ := set $s "atuin" (dict "command" $atuin "args" (list "mcp")) -}}
+{{- end -}}
 {{- $_ := set $s "linear" (dict "type" "http" "url" "https://mcp.linear.app/mcp") -}}
 {{- $_ := set $s "opentofu" (dict "type" "http" "url" "https://mcp.opentofu.org/mcp") -}}
 {{- $s | toJson -}}

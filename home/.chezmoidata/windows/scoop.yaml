@@ -30,8 +30,8 @@ scoop:
   - jq
   - k9s
   - kubectl
-  # omp (oh-my-pi, a pi fork); run_onchange_after_45-omp-models points it at
-  # the local llama.cpp and Ollama servers.
+  # omp (oh-my-pi, a pi fork); private_dot_omp configures it as on macOS and
+  # Linux.
   - oh-my-pi
   # llama-server etc. (CUDA build); the -dll package supplies the CUDA runtime.
   # `llama-server --jinja` uses a GGUF's own chat template, so tool calling

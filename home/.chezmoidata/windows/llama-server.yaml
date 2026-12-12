@@ -1,7 +1,7 @@
 # llama-server as a Windows service (nssm) on the machines listed here, for
-# omp and pi. run_onchange_after_46-llama-server downloads the files below
+# omp and pi. run_after_46-llama-server downloads the files below
 # into %LOCALAPPDATA%\llama-server\models\<name> and (re)installs the service.
-# run_onchange_after_45-omp-models names `alias` as omp's default model.
+# ~/.omp/agent/config.yml (private_dot_omp) names `alias` as omp's smol model.
 llama_server:
   machines:
   - cornerstone

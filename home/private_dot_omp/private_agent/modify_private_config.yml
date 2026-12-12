@@ -8,6 +8,12 @@
        one login serves them all; agent-broker replaces the placeholder
        token with the broker's. Other machines keep theirs in
        ~/.omp/agent/agent.db, so a new one needs only /login.
+       The llama-server machines (.chezmoidata/windows/llama-server.yaml) run
+       the smol role on their local model. omp finds llama-server on
+       127.0.0.1 itself, with no models.yml. It is
+       llama.cpp, not Ollama: Ollama can't convert the Qwen4 GGUF's chat
+       template, so it reports no tool support, while `llama-server --jinja`
+       uses the template as is.
        setupVersion keeps the higher of ours and omp's so the first-run
        setup never reappears and a newer omp's setup isn't rolled back. */ -}}
 {{- $current := dict -}}
@@ -19,6 +25,9 @@
 {{- $current = setValueAtPath "theme.light" "light" $current -}}
 {{- $current = setValueAtPath "update.auto" true $current -}}
 {{- $current = setValueAtPath "setupVersion" (max 3 (int (get $current "setupVersion" | default 0))) $current -}}
+{{- if and (eq .chezmoi.os "windows") (has (includeTemplate "machine-name" .) .llama_server.machines) -}}
+{{-   $current = setValueAtPath "modelRoles.smol" (printf "llama.cpp/%s" .llama_server.alias) $current -}}
+{{- end -}}
 {{- if has .kind (list "home-mac" "agent-linux") -}}
 {{-   $current = setValueAtPath "auth.broker.url" (printf "https://agent-broker.%s/v1/omp" .tailnet) $current -}}
 {{-   $current = setValueAtPath "auth.broker.token" "agent-broker" $current -}}

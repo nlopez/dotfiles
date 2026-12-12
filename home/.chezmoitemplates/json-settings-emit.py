@@ -1,6 +1,11 @@
 import json
 import sys
 
+# Read and write the file's bytes as UTF-8, untranslated: on Windows, text mode
+# would decode with the ANSI code page and write \n as \r\n.
+sys.stdin.reconfigure(encoding="utf-8", newline="")
+sys.stdout.reconfigure(encoding="utf-8", newline="")
+
 
 def load_settings(current_raw):
     # A file we can't parse is written back unchanged: replacing it with only
