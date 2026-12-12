@@ -1,0 +1,22 @@
+{{- /* chezmoi:modify-template */ -}}
+{{- /* Managed keys of ~/.omp/agent/config.yml (omp, oh-my-pi). Each apply
+       resets the keys below; every other key omp stores (settings changed
+       in /settings, roles other than default) is kept. Credentials live in
+       ~/.omp/agent/agent.db, so a new machine needs only /login.
+       setupVersion keeps the higher of ours and omp's so the first-run
+       setup never reappears and a newer omp's setup isn't rolled back. */ -}}
+{{- $current := dict -}}
+{{- if trim .chezmoi.stdin -}}{{ $current = fromYaml .chezmoi.stdin }}{{- end -}}
+{{- $before := toJson $current -}}
+{{- $current = setValueAtPath "modelRoles.default" "anthropic/claude-opus-5-5" $current -}}
+{{- $current = setValueAtPath "symbolPreset" "unicode" $current -}}
+{{- $current = setValueAtPath "composer.shape" "band" $current -}}
+{{- $current = setValueAtPath "theme.light" "light" $current -}}
+{{- $current = setValueAtPath "update.auto" true $current -}}
+{{- $current = setValueAtPath "setupVersion" (max 3 (int (get $current "setupVersion" | default 0))) $current -}}
+{{- /* Unchanged settings keep omp's own bytes, so its formatting never shows as a diff. */ -}}
+{{- if eq $before (toJson $current) -}}
+{{ .chezmoi.stdin }}
+{{- else -}}
+{{ toYaml $current }}
+{{- end -}}

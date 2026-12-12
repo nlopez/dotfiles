@@ -108,3 +108,5 @@ repos:
     language: system
     entry: yamlfmt -conf .yamlfmt.yaml
     types: [yaml]
+    # modify_ files are chezmoi templates or scripts that emit YAML, not YAML.
+    exclude: /modify_[^/]*$
