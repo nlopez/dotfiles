@@ -21,6 +21,17 @@
 # warning gives that reason. A second sign-in on the same port while an earlier
 # forward still runs uses that forward, which ends five minutes after it began.
 #
+# An iPhone or iPad can't run that watcher, and iOS suspends Rex while Safari
+# is in front. The iOS app does forward a localhost link it opens, though, on
+# the same port, and keeps that forward running in the background. So for an
+# iOS app this opens http://localhost:<port>/rex-browser/<token> in place of the
+# sign-in page, and a shim on [::1]:<port> here answers it: the program waiting
+# for the sign-in listens on 127.0.0.1, and the forward dials localhost, which
+# tries ::1 first. The shim redirects that first request to the sign-in page and
+# passes every other request, the redirect back included, to 127.0.0.1:<port>.
+# It exits after the redirect back, or after five minutes, and closes the
+# forward.
+#
 # The warning goes to stderr, and to the terminal too when stderr is somewhere
 # else: some CLIs' auth login commands start the browser with stderr
 # discarded.
@@ -33,14 +44,116 @@ fallback() {
     "If the program offers to paste a code, use that. Otherwise copy the" \
     "localhost:$2 address the browser lands on and run: curl '<address>'"
 }
+# The app showing this pane: the owner of $REX_BLOCK, else the first app. An
+# iOS app gives up the pane while it's in the background and takes it back when
+# it returns, so wait up to ten seconds for an owner.
+owner_app() {
+  owner=
+  if [ -n "${REX_BLOCK:-}" ]; then
+    sid=$(rex whoami --json 2>/dev/null | jq -r '.session_id // empty')
+    tries=0
+    while [ -n "$sid" ] && [ -z "$owner" ] && [ "$tries" -lt 20 ]; do
+      owner=$(rex api call session.list_blocks \
+        "$(jq -nc --arg s "$sid" '{session_id: $s}')" 2>/dev/null |
+        jq -r --arg b "$REX_BLOCK" 'first(.blocks[] | select(.block_id == $b) | .owner // empty)')
+      [ -n "$owner" ] || sleep 0.5
+      tries=$((tries + 1))
+    done
+  fi
+  rex client ls ${REX_BLOCK:+-s "$REX_BLOCK"} --json | jq -c --arg o "$owner" '
+    first((.clients[] | select(.info.kind == "app" and .client_id == $o)),
+      (.clients[] | select(.info.kind == "app")))'
+}
+# The shim for an iOS app (see above): python3 -c "$shim" PORT TOKEN URL binds
+# [::1]:PORT, then serves in the background and exits 0, or exits 1 with why.
+# shellcheck disable=SC2016
+shim='
+import http.client, http.server, os, socket, subprocess, sys, threading, json
+port, token, target = int(sys.argv[1]), sys.argv[2], sys.argv[3]
+hop = {"connection", "keep-alive", "transfer-encoding", "upgrade", "proxy-connection"}
+class Server(http.server.ThreadingHTTPServer):
+    address_family = socket.AF_INET6
+    def server_bind(self):
+        self.socket.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+        super().server_bind()
+class Handler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def proxy(self):
+        if self.path == "/rex-browser/" + token:
+            self.send_response(302)
+            self.send_header("Location", target)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        headers = {k: v for k, v in self.headers.items() if k.lower() not in hop}
+        try:
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
+            c.request(self.command, self.path, body or None, headers)
+            r = c.getresponse()
+            data = r.read()
+        except OSError as e:
+            self.send_error(502, "Nothing listens on 127.0.0.1:%d: %s" % (port, e))
+            return
+        self.send_response(r.status, r.reason)
+        for k, v in r.getheaders():
+            if k.lower() not in hop and k.lower() != "content-length":
+                self.send_header(k, v)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(data)
+        if "state=" in self.path:
+            threading.Timer(2, server.shutdown).start()
+    do_GET = do_POST = do_HEAD = proxy
+try:
+    server = Server(("::1", port), Handler)
+except OSError as e:
+    sys.exit("cannot listen on [::1]:%d: %s" % (port, e.strerror or e))
+if os.fork():
+    os._exit(0)
+os.setsid()
+null = os.open(os.devnull, os.O_RDWR)
+for fd in (0, 1, 2):
+    os.dup2(null, fd)
+threading.Timer(300, server.shutdown).start()
+server.serve_forever()
+# Close the forward the iOS app opened for this port.
+l = "127.0.0.1:%d" % port
+try:
+    fw = json.loads(subprocess.run(["rex", "forward", "ls", "--json"], capture_output=True, text=True, timeout=10).stdout)
+    ids = [f["block_id"] for f in fw.get("forwards", []) if f.get("listen") == l and f.get("connect") == "localhost:%d" % port]
+    if ids:
+        subprocess.run(["rex", "forward", "close", *ids], capture_output=True, timeout=10)
+except Exception:
+    pass
+os._exit(0)
+'
 for url in "$@"; do
   port=$(printf '%s\n' "$url" | sed -e 's/%3[Aa]/:/g' -e 's/%2[Ff]/\//g' |
     sed -nE 's#.*[?&]redirect_uri=https?://(localhost|127\.0\.0\.1):([0-9]+).*#\2#p')
   [ -n "$port" ] || continue
-  app=$(rex client ls ${REX_BLOCK:+-s "$REX_BLOCK"} --json |
-    jq -c 'first(.clients[] | select(.info.kind == "app"))')
+  app=$(owner_app)
   if [ -z "$app" ]; then
     fallback "no Rex app client found" "$port"
+    continue
+  fi
+  if [ "$(printf '%s' "$app" | jq -r .info.platform)" = ios ]; then
+    token=$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')
+    if why=$(python3 -c "$shim" "$port" "$token" "$url" 2>&1); then
+      # Open the shim's link in place of this URL.
+      for a in "$@"; do
+        shift
+        if [ "$a" = "$url" ]; then
+          set -- "$@" "http://localhost:$port/rex-browser/$token"
+        else
+          set -- "$@" "$a"
+        fi
+      done
+    else
+      fallback "$why" "$port"
+    fi
     continue
   fi
   # An app on this machine reaches the port already.
