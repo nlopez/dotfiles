@@ -32,8 +32,7 @@
 # One-time: pbcopy moved from ~/.local/bin/shims to ~/.local/bin (2026-11-29)
 .local/bin/shims/pbcopy
 
-# One-time: retired usher (2026-11-30). run_once_before_56-usher-retire stops
-# its daemon first.
+# One-time: retired usher (2026-11-30).
 .local/bin/usher
 .local/bin/pbcopy
 .config/usher
@@ -162,9 +161,8 @@ AppData/Local/usher/history.html
 AppData/Local/usher-agent/agent.ps1
 AppData/Local/usher-agent/agent.log
 
-# One-time (Windows): retired usher (2026-11-30). run_once_before_12-usher-retire
-# stops its daemon first; git's SSH and signing config moved to
-# AppData/Local/git-ssh.
+# One-time (Windows): retired usher (2026-11-30); git's SSH and signing config
+# moved to AppData/Local/git-ssh.
 AppData/Local/Programs/usher
 AppData/Local/usher
 AppData/Local/usher-agent

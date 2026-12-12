@@ -9,7 +9,9 @@ APP=/Applications/Rex.app
 URL=https://blob.superlogical.com/download/rex-app/preview/latest.dmg
 TEAM=AG92C3PT77
 
-[ -d "$APP" ] || [ -d "$HOME/Applications/Rex.app" ] && exit 0
+if [ -d "$APP" ] || [ -d "$HOME/Applications/Rex.app" ]; then
+  exit 0
+fi
 
 tmp="$(mktemp -d)"
 mnt="$tmp/mnt"
