@@ -1,0 +1,5 @@
+{{- /* The statusLine command shared by Claude Code and Antigravity: run the one
+     statusline.ts (in ~/.pi/agent/extensions, loaded in-process by Pi) with the
+     Nix-profile node, without PR columns. Rendered as a Python string
+     expression for the modify_ settings scripts. */ -}}
+"{{ includeTemplate "nix-profile" . }}/bin/node " + os.path.expanduser("~/.pi/agent/extensions/statusline.ts") + " --no-prs"

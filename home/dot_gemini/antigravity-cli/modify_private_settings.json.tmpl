@@ -30,7 +30,7 @@ current = load_settings(current_raw)
 # replacing agy's built-in status bar.
 current["statusLine"] = {
     "type": "command",
-    "command": "{{ includeTemplate "nix-profile" . }}/bin/node " + os.path.expanduser("~/.pi/agent/extensions/statusline.ts") + " --no-prs",
+    "command": {{ includeTemplate "statusline-cmd" . | trim }},
 }
 
 # Terminal window title: mirror the active conversation title via OSC 0/2

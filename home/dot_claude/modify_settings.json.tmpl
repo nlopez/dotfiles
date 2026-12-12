@@ -71,7 +71,7 @@ current["hooks"] = {
 # PreToolUse: block shell commands that skip git hooks or signing, delete
 # permanently, stage blindly, switch branches, or use non-read-only cloud
 # profiles, and file edits in main checkouts or with chat-narrating comments
-# (rules in ~/.local/bin/agent-guard, shared with pi and agy).
+# (rules in ~/.local/bin/agent-guard, shared with agy).
 current["hooks"]["PreToolUse"] = atuin_hook + [{
     "matcher": "Bash|Edit|Write|MultiEdit|NotebookEdit",
     "hooks": [{
@@ -94,10 +94,9 @@ for event, groups in rex_hooks.items():
     current["hooks"][event] = current["hooks"].get(event, []) + groups
 
 # Status line: single TypeScript implementation shared with Pi and Antigravity.
-statusline_cmd = "{{ includeTemplate "nix-profile" . }}/bin/node " + os.path.expanduser("~/.pi/agent/extensions/statusline.ts")
 current["statusLine"] = {
     "type": "command",
-    "command": statusline_cmd + " --no-prs",
+    "command": {{ includeTemplate "statusline-cmd" . | trim }},
 }
 current.setdefault("env", {})
 # The native install (.chezmoiscripts/run_after_03-claude-code.sh.tmpl) updates
