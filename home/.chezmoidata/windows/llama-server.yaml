@@ -19,10 +19,11 @@ llama_server:
     mmproj: mmproj-Qwen4-35B-A3B-BF16.gguf
   args:
   - --jinja
-  # 256k context. Only the 10 full-attention layers keep a KV cache (2 KV heads
-  # x 256); q8_0 halves it, to about 2.5 GB at this length.
+  # 128k context. Only the 10 full-attention layers keep a KV cache (2 KV heads
+  # x 256), and q8_0 halves it. Measured on the 4090: the server takes ~17.0 GB
+  # at 128k (~5.5 GB free) and ~19.1 GB at 256k (~3.4 GB free).
   - -c
-  - "262144"
+  - "131072"
   - -ctk
   - q8_0
   - -ctv
