@@ -1,2 +1,0 @@
-{{- /* Outputs "true" when OpenShell is supported on this host, else empty. */ -}}
-{{- if or (and (eq .chezmoi.os "darwin") (eq .chezmoi.arch "arm64")) }}true{{ end -}}

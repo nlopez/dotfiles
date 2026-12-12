@@ -141,6 +141,14 @@ Library/LaunchAgents/com.local.colima.plist
 
 # One-time: retired the op shim (2026-12-05)
 .local/bin/shims/op
+
+# One-time: retired OpenShell and its AWS SSO read-only sandbox (2026-12-12)
+.config/openshell
+.local/bin/openshell
+.local/bin/openshell-aws-ro
+.local/lib/openshell
+.local/state/openshell
+Library/LaunchAgents/com.local.openshell-gateway.plist
 {{ else -}}
 
 # One-time (Windows): remote-open and remote-ssh-agent became usher and
