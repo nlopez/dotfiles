@@ -1,0 +1,40 @@
+#!/usr/bin/env python3
+# Managed by chezmoi — source: home/private_dot_omp/private_agent/modify_mcp.json.tmpl
+# omp's user-level MCP servers: Kagi and atuin from
+# .chezmoitemplates/public-mcp-servers. This script writes their entries into
+# ~/.omp/agent/mcp.json, preserving keys omp adds to them (e.g. enabled,
+# timeout), and keeps every other server and top-level key (/mcp add,
+# disabledServers, $schema).
+#
+# Kagi signs in with OAuth through /mcp reauth kagi afterwards.
+import base64
+
+{{ template "json-settings-emit.py" }}
+
+{{- $public := includeTemplate "public-mcp-servers" . | fromJson }}
+{{- $servers := dict }}
+{{- range $name := list "kagi" "atuin" }}
+{{-   $spec := get $public $name }}
+{{-   if hasKey $spec "command" }}{{ $_ := set $spec "type" "stdio" }}{{ end }}
+{{-   $_ := set $servers $name $spec }}
+{{- end }}
+
+MANAGED = json.loads(base64.b64decode("{{ $servers | toJson | b64enc }}").decode())
+DROP_KEYS = ("command", "args", "env", "cwd", "type", "url", "headers", "oauth", "auth")
+
+
+current_raw = sys.stdin.read()
+current = load_settings(current_raw)
+mcp_servers = current.get("mcpServers")
+if not isinstance(mcp_servers, dict):
+    mcp_servers = {}
+
+for name, spec in MANAGED.items():
+    existing = mcp_servers.get(name)
+    kept = {}
+    if isinstance(existing, dict):
+        kept = {k: v for k, v in existing.items() if k not in DROP_KEYS}
+    mcp_servers[name] = {**kept, **spec}
+current["mcpServers"] = mcp_servers
+
+emit_settings(current, current_raw, ensure_ascii=False)
