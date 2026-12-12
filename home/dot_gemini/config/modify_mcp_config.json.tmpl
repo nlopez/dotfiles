@@ -8,7 +8,8 @@
 #
 # Configures: public MCP servers (.chezmoitemplates/public-mcp-servers) and
 #             private MCP servers (.chezmoitemplates/private-mcp-servers),
-#             matching Claude Code.
+#             matching Claude Code. HTTP servers sign in with OAuth through
+#             /mcp > Authenticate.
 import base64
 
 {{ template "json-settings-emit.py" }}

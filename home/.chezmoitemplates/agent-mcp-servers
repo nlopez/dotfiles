@@ -1,8 +1,8 @@
 {{- /* JSON object of the MCP servers every coding agent harness gets alike
      (agents.mcp in .chezmoidata/agents.yaml), in public-mcp-servers' form, from
      the public servers or, for proton-mail, the private ones.
-     Pi and claude-freehand get exactly these; Claude Code and Antigravity get
-     every public server, these included. */ -}}
+     Pi, claude-freehand and omp get exactly these; Claude Code and Antigravity
+     get every public server, these included. */ -}}
 {{- $public := merge (includeTemplate "public-mcp-servers" . | fromJson) (includeTemplate "private-mcp-servers" . | fromJson) -}}
 {{- $s := dict -}}
 {{- range $name, $_ := .agents.mcp -}}

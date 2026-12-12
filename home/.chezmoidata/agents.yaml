@@ -57,7 +57,7 @@ agents:
     signing_key: ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAACAQDrBBuOIROP6xB4BNRZQDc+TC83rjmyKwneRzcl9iy9lBpGRqpdOb86qKRi/PLwKusI3dQYOdXCpujZ9X85HRIfdziU5taShbFA8rtQj689jpvaW/drPlkDDFDsAS+T5DMoBJ03ojs/y/P+ammlgKPCgtZUxFMAuKFLT5tVTlR70OIJEQ/BGtMHFJYfAt9ZOZ4V6ghA8PDmprNFo3h1BrfBcUHrvOkb4/VC5yy08xxnq+9JgfjKjKTHoZBBSMxdowVv94Cz9N/ZVKGt6fgm7rix2lHEgycPYNauUEl96wDJf0wVXBvqJHt/cBHkr8H/gW5GqPrlvOoRJkKBeq8tPjg2NPauvFRjXruP8wDVFLbAIVYdxVjzvsHd+FSi1PyWEP6ZMtDnJqo9KlMlgpa8BPXhckJOetk9qiZPzPSgDZqFtNemeGI9zodr1hflv6OWCIjzstjIUwiZXJ2AFv1tlHcrcSIyAU02lDvFSjF+aBrO+lNxKxhqk8it+9MuwZwj9UXiKR7a3DDjDETXHgwzbDrzMYXE+idbBlNicCgmo+jiZAAqVExS6t2gxK2bGusJFeyRIuDDRiEGDWXwVyQkCKfDNhX3WeuxnV08N7plHJbjBNXPYPnD53YObib8Z4P1hl1ezWDRu0Fu7X7KkGpF5shBBkqQG9S943Hq4t7BEakyHQ==
     signing_key_ref: op://eirjdyavzyx7tegpglsc2udq3a/5ud2ahnlnekbn2y454idg7ezyu/private key?ssh-format=openssh
   # MCP servers (defined in .chezmoitemplates/public-mcp-servers) that every
-  # harness gets alike: Claude Code, claude-freehand, Pi and Antigravity
+  # harness gets alike: Claude Code, claude-freehand, Pi, omp and Antigravity
   # (.chezmoitemplates/agent-mcp-servers). Each lists its read-only tools,
   # which .chezmoitemplates/agent-permissions.py allows without asking in
   # every harness that has permission rules (mcp__<server>__<tool> in Claude
@@ -75,9 +75,29 @@ agents:
     - atuin_threads_search
     - atuin_threads_list
     - atuin_threads_read
+    # Linear issues, projects and docs; writes (create_*, update_*) still ask.
+    linear:
+    - list_comments
+    - list_cycles
+    - get_document
+    - list_documents
+    - get_issue
+    - list_issues
+    - list_my_issues
+    - list_issue_statuses
+    - get_issue_status
+    - list_issue_labels
+    - list_projects
+    - get_project
+    - list_teams
+    - get_team
+    - list_users
+    - get_user
+    - search_documentation
     # Read-only Proton Mail through the homelab's Bridge (private-data
     # mcp_servers; token from the keychain via proton-mail-mcp-headers). Only
-    # where private data decrypts; Pi and Antigravity skip it (no headersHelper).
+    # where private data decrypts; Pi, omp and Antigravity skip it (no
+    # headersHelper).
     proton-mail:
     - list_mailboxes
     - search

@@ -1,20 +1,21 @@
 #!/usr/bin/env python3
 # Managed by chezmoi — source: home/private_dot_omp/private_agent/modify_mcp.json.tmpl
-# omp's user-level MCP servers: Kagi and atuin from
-# .chezmoitemplates/public-mcp-servers. This script writes their entries into
+# omp's user-level MCP servers: the ones every harness gets
+# (.chezmoitemplates/agent-mcp-servers, from agents.mcp in
+# .chezmoidata/agents.yaml). This script writes their entries into
 # ~/.omp/agent/mcp.json, preserving keys omp adds to them (e.g. enabled,
 # timeout), and keeps every other server and top-level key (/mcp add,
 # disabledServers, $schema).
 #
-# Kagi signs in with OAuth through /mcp reauth kagi afterwards.
+# HTTP servers (Kagi, Linear) sign in with OAuth through /mcp reauth <name>
+# afterwards.
 import base64
 
 {{ template "json-settings-emit.py" }}
 
-{{- $public := includeTemplate "public-mcp-servers" . | fromJson }}
 {{- $servers := dict }}
-{{- range $name := list "kagi" "atuin" }}
-{{-   $spec := get $public $name }}
+{{- range $name, $spec := includeTemplate "agent-mcp-servers" . | fromJson }}
+{{-   if hasKey $spec "headersHelper" }}{{ continue }}{{ end }}
 {{-   if hasKey $spec "command" }}{{ $_ := set $spec "type" "stdio" }}{{ end }}
 {{-   $_ := set $servers $name $spec }}
 {{- end }}

@@ -3,15 +3,16 @@
      and "args"; HTTP entries carry "type" and "url". Claude Code's
      claude-mcp-servers adds "type": "stdio" to the stdio entries, and
      Antigravity's dot_gemini/config/modify_mcp_config.json.tmpl translates
-     "url" to "serverUrl". omp's private_dot_omp/private_agent/modify_mcp.json.tmpl
-     takes kagi and atuin, adding "type": "stdio" to atuin. Private servers
-     come from private-mcp-servers.
+     "url" to "serverUrl". Private servers come from private-mcp-servers.
 
      kagi: hosted HTTP server; each machine signs in with OAuth through its
      client's /mcp, so it holds no API key. On a headless host, rex-browser
      relays the sign-in callback from the Mac's browser.
      1password: needs the desktop app with Settings > Developer > Integrate
      with MCP clients enabled.
+     linear: Linear's hosted HTTP server; each machine signs in with OAuth
+     through its client's /mcp (dynamic client registration, so no client ID
+     or API key is stored).
      opentofu: hosted HTTP server providing OpenTofu Registry docs.
      atuin: `atuin mcp` (stdio) serves shell history, captured output and
      agent threads from the local atuin. */ -}}
@@ -24,5 +25,6 @@
 {{- end -}}
 {{- $atuin := joinPath .chezmoi.homeDir ".local/bin" "atuin" -}}
 {{- $_ := set $s "atuin" (dict "command" $atuin "args" (list "mcp")) -}}
+{{- $_ := set $s "linear" (dict "type" "http" "url" "https://mcp.linear.app/mcp") -}}
 {{- $_ := set $s "opentofu" (dict "type" "http" "url" "https://mcp.opentofu.org/mcp") -}}
 {{- $s | toJson -}}
