@@ -108,13 +108,15 @@ macos:
       Show24Hour: true
     com.apple.Accessibility:
       ReduceMotionEnabled: 1
-    # Screenshots save to ~/Screenshots (location is set from the home dir in
-    # run_after_configure-defaults.sh.tmpl; run_after_23-screenshots-folder.sh
-    # creates the folder). macOS either saves or copies, so Hammerspoon
-    # (~/.hammerspoon/init.lua) copies each saved screenshot to the clipboard;
-    # without the floating thumbnail the file, and so the copy, lands at once.
-    # target-screenshot overrides target for screenshots; the Screenshot app's
-    # Options > Save to writes it. ctrl+cmd+shift+3/4 copies only.
+    # Screenshots and screen recordings save to ~/Screenshots (location,
+    # location-screenshot and location-screenrecording are set from the home
+    # dir in run_after_configure-defaults.sh.tmpl;
+    # run_after_23-screenshots-folder.sh creates the folder). macOS either saves
+    # or copies, so Hammerspoon (~/.hammerspoon/init.lua) copies each saved
+    # screenshot to the clipboard; without the floating thumbnail the file, and
+    # so the copy, lands at once. The -screenshot and -screenrecording keys
+    # override target and location; the Screenshot app's Options > Save to
+    # writes them. ctrl+cmd+shift+3/4 copies only.
     com.apple.screencapture:
       target: file
       target-screenshot: file
