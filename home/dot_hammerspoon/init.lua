@@ -98,3 +98,30 @@ pubip.wake:start()
 pubip.timer = hs.timer.doEvery(15 * 60, pubip.refresh)
 
 pubip.refresh()
+
+-- Copy each screenshot saved to ~/Screenshots (com.apple.screencapture in
+-- .chezmoidata/darwin/defaults.yaml) to the clipboard, so a screenshot is both
+-- saved and copied. The Screenshot app writes a hidden temporary file and then
+-- renames it; screen recordings (.mov) are skipped.
+local screenshots = {}
+
+local IMAGE_EXTS = { png = true, jpg = true, jpeg = true, heic = true, tiff = true }
+
+screenshots.watcher = hs.pathwatcher.new(os.getenv("HOME") .. "/Screenshots/", function(paths, flags)
+  for i, path in ipairs(paths) do
+    local f = flags[i]
+    if (f.itemCreated or f.itemRenamed) and f.itemIsFile
+      and path ~= screenshots.last
+      and not path:match("/%.[^/]*$")
+      and IMAGE_EXTS[(path:match("%.(%w+)$") or ""):lower()]
+      and hs.fs.attributes(path, "mode") == "file"
+    then
+      local image = hs.image.imageFromPath(path)
+      if image then
+        screenshots.last = path
+        hs.pasteboard.writeObjects(image)
+      end
+    end
+  end
+end)
+screenshots.watcher:start()
