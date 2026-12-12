@@ -1,0 +1,85 @@
+{{- $name := includeTemplate "machine-name" . -}}
+{{- $cfg := .llama_server -}}
+{{- if has $name $cfg.machines -}}
+# Runs llama-server as the llama-server service (nssm), per
+# .chezmoidata/windows/llama-server.yaml. Runs after 10-scoop (llama.cpp-cu13,
+# its -dll package and nssm) and again whenever that file changes. A first run
+# downloads the model files (about 57 GB), resumably; then one UAC prompt
+# installs or updates the service and restarts it.
+#
+# The service runs as LocalSystem, the account that can read scoop's apps under
+# the user profile. It listens on 127.0.0.1 only. Stop it before
+# `scoop update llama.cpp-cu13`, which can't replace a running exe.
+$ErrorActionPreference = 'Stop'
+
+$exe = "$HOME\scoop\apps\llama.cpp-cu13\current\llama-server.exe"
+$dll = "$HOME\scoop\apps\llama.cpp-cu13-dll\current"
+$nssm = "$HOME\scoop\apps\nssm\current\nssm.exe"
+foreach ($p in $exe, $dll, $nssm) {
+  if (-not (Test-Path $p)) { "llama-server: $p is missing; skipping"; exit 0 }
+}
+
+$dir = "$env:LOCALAPPDATA\llama-server\models\{{ $cfg.model.name }}"
+$logs = "$env:LOCALAPPDATA\llama-server\logs"
+New-Item -ItemType Directory -Force $dir, $logs | Out-Null
+
+# Download what's missing: to .part with resume, renamed once complete.
+$base = 'https://huggingface.co/{{ $cfg.model.repo }}/resolve/{{ $cfg.model.revision }}'
+$files = @{
+  model = '{{ $cfg.model.file }}'
+  ple = '{{ $cfg.model.ple }}'
+  mmproj = '{{ $cfg.model.mmproj }}'
+}
+$paths = @{}
+foreach ($key in $files.Keys) {
+  $out = Join-Path $dir (Split-Path $files[$key] -Leaf)
+  $paths[$key] = $out
+  if (Test-Path $out) { continue }
+  "llama-server: downloading $($files[$key])"
+  curl.exe -fL --retry 5 -C - -sS -o "$out.part" "$base/$($files[$key])"
+  if ($LASTEXITCODE -ne 0) { throw "llama-server: download of $($files[$key]) failed ($LASTEXITCODE)" }
+  Move-Item "$out.part" $out
+}
+
+$params = @(
+  '-m', "`"$($paths.model)`"",
+  '--ple', "`"$($paths.ple)`"",
+  '--mmproj', "`"$($paths.mmproj)`"",
+  '--alias', '{{ $cfg.alias }}',
+  '--host', '127.0.0.1',
+  '--port', '{{ $cfg.port }}'{{ range $cfg.args }}, {{ . | squote }}{{ end }}
+) -join ' '
+
+# The elevated half. PATH gives the service the CUDA runtime DLLs; the CUDA
+# driver itself is in System32.
+$svc = 'llama-server'
+$elevated = @"
+`$ErrorActionPreference = 'Continue'
+& '$nssm' stop $svc 2>`$null | Out-Null
+& '$nssm' status $svc 2>`$null | Out-Null
+if (`$LASTEXITCODE -ne 0) { & '$nssm' install $svc '$exe' }
+& '$nssm' set $svc Application '$exe'
+& '$nssm' set $svc AppParameters '$($params -replace "'", "''")'
+& '$nssm' set $svc AppDirectory '$dir'
+& '$nssm' set $svc AppEnvironmentExtra 'PATH=$dll;$env:SystemRoot\System32;$env:SystemRoot'
+& '$nssm' set $svc DisplayName 'llama-server ({{ $cfg.alias }})'
+& '$nssm' set $svc Description 'llama.cpp server on 127.0.0.1:{{ $cfg.port }}; managed by chezmoi (.chezmoidata/windows/llama-server.yaml)'
+& '$nssm' set $svc Start SERVICE_DELAYED_AUTO_START
+& '$nssm' set $svc AppStdout '$logs\llama-server.log'
+& '$nssm' set $svc AppStderr '$logs\llama-server.log'
+& '$nssm' set $svc AppRotateFiles 1
+& '$nssm' set $svc AppRotateOnline 1
+& '$nssm' set $svc AppRotateBytes 10485760
+& '$nssm' set $svc AppExit Default Restart
+& '$nssm' set $svc AppRestartDelay 10000
+& '$nssm' start $svc
+exit `$LASTEXITCODE
+"@
+$tmp = Join-Path $env:TEMP 'llama-server-service.ps1'
+Set-Content -Path $tmp -Value $elevated -Encoding utf8
+"llama-server: installing the service (UAC prompt)"
+$p = Start-Process powershell.exe -Verb RunAs -Wait -PassThru -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $tmp
+Remove-Item $tmp
+if ($p.ExitCode -ne 0) { throw "llama-server: service setup failed ($($p.ExitCode))" }
+"llama-server: service running on 127.0.0.1:{{ $cfg.port }} as {{ $cfg.alias }}"
+{{- end }}

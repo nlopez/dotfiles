@@ -1,0 +1,31 @@
+# llama-server as a Windows service (nssm) on the machines listed here, for
+# omp and pi. run_onchange_after_46-llama-server downloads the files below
+# into %LOCALAPPDATA%\llama-server\models\<name> and (re)installs the service.
+# run_onchange_after_45-omp-models names `alias` as omp's default model.
+llama_server:
+  machines:
+  - cornerstone
+  port: 8080
+  alias: qwen4-35b-a3b
+  model:
+    name: Qwen4-35B-A3B-GSQ-RCO
+    repo: ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF
+    revision: 5ad37d0645bfce69cab202c1077fad1243e25bed
+    # Each build is file 1 of 2; file 2 is the n-gram table shared by every
+    # build, loaded with --ple. The model card recommends BF16 (41 GB) over
+    # Q8_0. llama.cpp reads it from disk, so it takes no VRAM.
+    file: Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf
+    ple: ngram/Qwen4-35B-A3B-ngram-BF16.gguf
+    mmproj: mmproj-Qwen4-35B-A3B-BF16.gguf
+  args:
+  - --jinja
+  - -c
+  - "32768"
+  - -ngl
+  - "99"
+  # The model card's benchmarks all ran at xhigh (default high).
+  - --reasoning-effort
+  - xhigh
+  # Unload the model after 15 idle minutes, freeing the VRAM for games.
+  - --sleep-idle-seconds
+  - "900"
