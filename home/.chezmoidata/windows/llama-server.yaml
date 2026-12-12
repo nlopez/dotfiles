@@ -19,8 +19,14 @@ llama_server:
     mmproj: mmproj-Qwen4-35B-A3B-BF16.gguf
   args:
   - --jinja
+  # 256k context. Only the 10 full-attention layers keep a KV cache (2 KV heads
+  # x 256); q8_0 halves it, to about 2.5 GB at this length.
   - -c
-  - "32768"
+  - "262144"
+  - -ctk
+  - q8_0
+  - -ctv
+  - q8_0
   - -ngl
   - "99"
   # The model card's benchmarks all ran at xhigh (default high).
