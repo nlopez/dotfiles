@@ -108,8 +108,9 @@ macos:
       Show24Hour: true
     com.apple.Accessibility:
       ReduceMotionEnabled: 1
-    # Screenshots save to ~/Desktop (location is set from the home dir in
-    # run_after_configure-defaults.sh.tmpl); ctrl+cmd+shift+3/4 copies instead.
+    # Screenshots save to ~/Screenshots (location is set from the home dir in
+    # run_after_configure-defaults.sh.tmpl; run_after_23-screenshots-folder.sh
+    # creates the folder); ctrl+cmd+shift+3/4 copies instead.
     com.apple.screencapture:
       target: file
     # "Displays have separate Spaces" on

@@ -4,7 +4,7 @@
 {{- $script := joinPath .chezmoi.workingTree "scripts/macos-plan.py" }}
 {{- $defaults := deepCopy .macos.defaults }}
 {{- $_ := set (index $defaults "com.knollsoft.Rectangle") "launchOnLogin" (not .headless) }}
-{{- $_ := set (index $defaults "com.apple.screencapture") "location" (joinPath .chezmoi.homeDir "Desktop") }}
+{{- $_ := set (index $defaults "com.apple.screencapture") "location" (joinPath .chezmoi.homeDir "Screenshots") }}
 {{- $_ := set $defaults "org.mozilla.firefox" (merge (dict "EnterprisePoliciesEnabled" true) (deepCopy .firefox.policies)) }}
 {{- $declared := $defaults | toJson }}
 {{- $plan := output "python3" $script "defaults" "plan" $declared | trim }}
