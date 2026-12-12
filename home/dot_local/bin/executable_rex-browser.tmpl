@@ -44,32 +44,34 @@ fallback() {
     "If the program offers to paste a code, use that. Otherwise copy the" \
     "localhost:$2 address the browser lands on and run: curl '<address>'"
 }
+{{ template "rex-bin" }}
+[ -n "$REX" ] || { warn "rex not found"; exit 1; }
 # The app showing this pane: the owner of $REX_BLOCK, else the first app. An
 # iOS app gives up the pane while it's in the background and takes it back when
 # it returns, so wait up to ten seconds for an owner.
 owner_app() {
   owner=
   if [ -n "${REX_BLOCK:-}" ]; then
-    sid=$(rex whoami --json 2>/dev/null | jq -r '.session_id // empty')
+    sid=$("$REX" whoami --json 2>/dev/null | jq -r '.session_id // empty')
     tries=0
     while [ -n "$sid" ] && [ -z "$owner" ] && [ "$tries" -lt 20 ]; do
-      owner=$(rex api call session.list_blocks \
+      owner=$("$REX" api call session.list_blocks \
         "$(jq -nc --arg s "$sid" '{session_id: $s}')" 2>/dev/null |
         jq -r --arg b "$REX_BLOCK" 'first(.blocks[] | select(.block_id == $b) | .owner // empty)')
       [ -n "$owner" ] || sleep 0.5
       tries=$((tries + 1))
     done
   fi
-  rex client ls ${REX_BLOCK:+-s "$REX_BLOCK"} --json | jq -c --arg o "$owner" '
+  "$REX" client ls ${REX_BLOCK:+-s "$REX_BLOCK"} --json | jq -c --arg o "$owner" '
     first((.clients[] | select(.info.kind == "app" and .client_id == $o)),
       (.clients[] | select(.info.kind == "app")))'
 }
-# The shim for an iOS app (see above): python3 -c "$shim" PORT TOKEN URL binds
+# The shim for an iOS app (see above): python3 -c "$shim" PORT TOKEN URL REX binds
 # [::1]:PORT, then serves in the background and exits 0, or exits 1 with why.
 # shellcheck disable=SC2016
 shim='
 import http.client, http.server, os, socket, subprocess, sys, threading, json
-port, token, target = int(sys.argv[1]), sys.argv[2], sys.argv[3]
+port, token, target, rex_bin = int(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4]
 hop = {"connection", "keep-alive", "transfer-encoding", "upgrade", "proxy-connection"}
 class Server(http.server.ThreadingHTTPServer):
     address_family = socket.AF_INET6
@@ -122,10 +124,10 @@ server.serve_forever()
 # Close the forward the iOS app opened for this port.
 l = "127.0.0.1:%d" % port
 try:
-    fw = json.loads(subprocess.run(["rex", "forward", "ls", "--json"], capture_output=True, text=True, timeout=10).stdout)
+    fw = json.loads(subprocess.run([rex_bin, "forward", "ls", "--json"], capture_output=True, text=True, timeout=10).stdout)
     ids = [f["block_id"] for f in fw.get("forwards", []) if f.get("listen") == l and f.get("connect") == "localhost:%d" % port]
     if ids:
-        subprocess.run(["rex", "forward", "close", *ids], capture_output=True, timeout=10)
+        subprocess.run([rex_bin, "forward", "close", *ids], capture_output=True, timeout=10)
 except Exception:
     pass
 os._exit(0)
@@ -141,7 +143,7 @@ for url in "$@"; do
   fi
   if [ "$(printf '%s' "$app" | jq -r .info.platform)" = ios ]; then
     token=$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')
-    if why=$(python3 -c "$shim" "$port" "$token" "$url" 2>&1); then
+    if why=$(python3 -c "$shim" "$port" "$token" "$url" "$REX" 2>&1); then
       # Open the shim's link in place of this URL.
       for a in "$@"; do
         shift
@@ -157,7 +159,7 @@ for url in "$@"; do
     continue
   fi
   # An app on this machine reaches the port already.
-  [ "$(printf '%s' "$app" | jq -r .principal.transport)" != unix ] || continue
+  [ "$(printf '%s' "$app" | jq -r '.principal.transport')" != unix ] || continue
   host=$(printf '%s' "$app" | jq -r '.info.label // empty')
   if [ -z "$host" ]; then
     fallback "the Rex app has no label" "$port"
@@ -165,27 +167,27 @@ for url in "$@"; do
   fi
   # A forward from an earlier sign-in still holds the port on the Mac and
   # reaches the same port here, so a new one couldn't listen.
-  live=$(rex api call session.list 2>/dev/null |
+  live=$("$REX" api call session.list 2>/dev/null |
     jq -r --arg l "callback:$host:$port" '.sessions[] | select(.label == $l) | .session_id' |
     while read -r old; do
-      rex api call session.list_blocks "{\"session_id\":\"$old\"}" 2>/dev/null |
+      "$REX" api call session.list_blocks "{\"session_id\":\"$old\"}" 2>/dev/null |
         jq -e '.blocks | length > 0' >/dev/null && { echo "$old"; break; }
     done)
   [ -z "$live" ] || continue
-  sid=$(rex api call session.create "$(jq -nc --arg l "callback:$host:$port" '{label: $l}')" |
+  sid=$("$REX" api call session.create "$(jq -nc --arg l "callback:$host:$port" '{label: $l}')" |
     jq -r '.session_id // empty')
   if [ -z "$sid" ]; then
     fallback "can't create a callback session" "$port"
     continue
   fi
-  (sleep 300; rex api call session.destroy "{\"session_id\":\"$sid\"}") \
+  (sleep 300; "$REX" api call session.destroy "{\"session_id\":\"$sid\"}") \
     </dev/null >/dev/null 2>&1 &
   # The forward's block shows up once the Mac listens, or the Mac relabels the
   # session when it can't; give it three seconds.
   tries=0
-  until rex api call session.list_blocks "{\"session_id\":\"$sid\"}" 2>/dev/null |
+  until "$REX" api call session.list_blocks "{\"session_id\":\"$sid\"}" 2>/dev/null |
     jq -e '.blocks | length > 0' >/dev/null; do
-    failed=$(rex api call session.list 2>/dev/null | jq -r --arg s "$sid" \
+    failed=$("$REX" api call session.list 2>/dev/null | jq -r --arg s "$sid" \
       'first(.sessions[] | select(.session_id == $s) | .label |
         select(startswith("callback-failed:")) | ltrimstr("callback-failed:"))')
     if [ -n "$failed" ]; then
@@ -200,5 +202,5 @@ for url in "$@"; do
     sleep 0.3
   done
 done
-exec rex open "$@"
+exec "$REX" open "$@"
 {{- end }}
