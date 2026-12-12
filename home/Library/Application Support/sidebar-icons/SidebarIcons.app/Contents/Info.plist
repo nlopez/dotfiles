@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Never launched. Finder draws a Favorites row whose
+  com.apple.LSSharedFileList.OverrideIcon.OSType property holds a four-character
+  code with the icon of the type tagged with that code, so this bundle exports
+  one type per custom sidebar icon. run_onchange_after_27-screenshots-sidebar-icon.sh
+  registers it with Launch Services and sets the code on the Favorites row.
+-->
+<plist version="1.0">
+<dict>
+  <key>CFBundleExecutable</key>
+  <string>SidebarIcons</string>
+  <key>CFBundleIdentifier</key>
+  <string>com.local.sidebar-icons</string>
+  <key>CFBundleName</key>
+  <string>SidebarIcons</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleVersion</key>
+  <string>1</string>
+  <key>LSBackgroundOnly</key>
+  <true/>
+  <key>LSUIElement</key>
+  <true/>
+  <key>UTExportedTypeDeclarations</key>
+  <array>
+    <dict>
+      <key>UTTypeIdentifier</key>
+      <string>com.local.sidebar-icons.screenshots</string>
+      <key>UTTypeDescription</key>
+      <string>Screenshots sidebar icon</string>
+      <key>UTTypeConformsTo</key>
+      <array>
+        <string>public.folder</string>
+      </array>
+      <key>UTTypeTagSpecification</key>
+      <dict>
+        <key>com.apple.ostype</key>
+        <array>
+          <string>lcSS</string>
+        </array>
+      </dict>
+      <key>UTTypeIcons</key>
+      <dict>
+        <key>UTTypeSymbolName</key>
+        <string>camera.viewfinder</string>
+      </dict>
+    </dict>
+  </array>
+</dict>
+</plist>

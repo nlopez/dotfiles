@@ -1,0 +1,2 @@
+#!/bin/sh
+# Launch Services registers an app bundle only with an executable; never run.

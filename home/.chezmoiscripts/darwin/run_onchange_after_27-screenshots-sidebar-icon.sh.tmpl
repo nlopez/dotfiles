@@ -1,0 +1,63 @@
+#!/bin/bash
+
+# Puts ~/Screenshots in Finder's sidebar Favorites with the camera.viewfinder
+# symbol instead of the generic folder glyph. Finder draws a row whose
+# com.apple.LSSharedFileList.OverrideIcon.OSType property holds a four-character
+# code with the icon of the type tagged with it; SidebarIcons.app exports that
+# type. A missing row is added at the end of Favorites. Runs again only when
+# this script or the bundle changes, so a row removed from the sidebar stays
+# removed.
+# Info.plist: {{ include "Library/Application Support/sidebar-icons/SidebarIcons.app/Contents/Info.plist" | sha256sum }}
+
+set -eufo pipefail
+
+LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+"$LSREGISTER" -f -R -trusted "$HOME/Library/Application Support/sidebar-icons/SidebarIcons.app"
+
+# The LSSharedFileList API is deprecated, hence -suppress-warnings.
+changed="$(/usr/bin/swift -suppress-warnings - "$HOME/Screenshots" lcSS <<'SWIFT'
+import CoreServices
+import Foundation
+
+let target = URL(fileURLWithPath: CommandLine.arguments[1])
+let osType = CommandLine.arguments[2]
+let key = "com.apple.LSSharedFileList.OverrideIcon.OSType" as CFString
+
+let list = LSSharedFileListCreate(nil, kLSSharedFileListFavoriteItems.takeUnretainedValue(), nil)!.takeRetainedValue()
+var seed: UInt32 = 0
+let rows = LSSharedFileListCopySnapshot(list, &seed)!.takeRetainedValue() as! [LSSharedFileListItem]
+let flags = UInt32(kLSSharedFileListNoUserInteraction | kLSSharedFileListDoNotMountVolumes)
+let index = rows.firstIndex {
+  (LSSharedFileListItemCopyResolvedURL($0, flags, nil)?.takeRetainedValue() as URL?)?.standardizedFileURL == target.standardizedFileURL
+}
+
+func fail(_ message: String) -> Never {
+  FileHandle.standardError.write(Data("\(message)\n".utf8))
+  exit(1)
+}
+
+if let index {
+  if LSSharedFileListItemCopyProperty(rows[index], key)?.takeRetainedValue() as? String == osType {
+    exit(0)
+  }
+  let status = LSSharedFileListItemSetProperty(rows[index], key, osType as CFString)
+  if status != noErr {
+    fail("could not set the sidebar icon of \(target.path): OSStatus \(status)")
+  }
+} else {
+  // kLSSharedFileListItemLast holds a bogus pointer the modern framework
+  // dereferences, so anchor on the last row instead.
+  guard let last = rows.last else { fail("Finder's sidebar Favorites list is empty") }
+  let name = target.lastPathComponent as CFString
+  if LSSharedFileListInsertItemURL(list, last, name, nil, target as CFURL, [key: osType] as CFDictionary, nil) == nil {
+    fail("could not add \(target.path) to the Finder sidebar")
+  }
+}
+print("changed")
+SWIFT
+)"
+
+# Finder picks up the new icon type only when it restarts.
+if [[ "$changed" == changed ]]; then
+  killall Finder
+fi
