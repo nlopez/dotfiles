@@ -1,6 +1,8 @@
 # macOS user defaults, applied by .chezmoiscripts/darwin/run_after_configure-defaults.sh.tmpl.
 # `chezmoi diff` lists every key whose live value differs from the one here.
 #
+# Domains under `currentHost` are per-host (`defaults -currentHost`, ~/Library/Preferences/ByHost).
+#
 # Value types follow YAML: true/false → bool, 15 → int, "Nlsv" → string, a map → dict.
 # Write floats as {float: <n>}; chezmoi data passes 0.0 through as an integer.
 macos:
@@ -75,6 +77,17 @@ macos:
       StageManagerHideWidgets: true
       # Stage Manager off
       GloballyEnabled: false
+    # Trackpad: macOS's three-finger horizontal swipe is off (0) so that
+    # Hammerspoon (~/.hammerspoon/init.lua) can make it back/forward in every
+    # app. Built-in and Bluetooth trackpads keep separate settings; System
+    # Settings writes both plus the per-host key under `currentHost` below.
+    com.apple.AppleMultitouchTrackpad:
+      TrackpadThreeFingerHorizSwipeGesture: 0
+    com.apple.driver.AppleBluetoothMultitouch.trackpad:
+      TrackpadThreeFingerHorizSwipeGesture: 0
+    currentHost:
+      NSGlobalDomain:
+        com.apple.trackpad.threeFingerHorizSwipeGesture: 0
     com.apple.dock:
       # Trackpad window management gestures
       showDesktopGestureEnabled: false

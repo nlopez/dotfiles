@@ -125,3 +125,65 @@ screenshots.watcher = hs.pathwatcher.new(os.getenv("HOME") .. "/Screenshots/", f
   end
 end)
 screenshots.watcher:start()
+
+-- Three-finger horizontal swipe: back/forward in every app, not only apps
+-- with native swipe navigation. macOS's own three-finger swipe is off
+-- (TrackpadThreeFingerHorizSwipeGesture in .chezmoidata/darwin/defaults.yaml),
+-- so the swipe sends the frontmost app's back/forward shortcut. Fingers moving
+-- left go back, right go forward.
+local swipe = {}
+
+-- How far the fingers' center must travel, as a fraction of the trackpad's
+-- width, mostly sideways.
+local SWIPE_DISTANCE = 0.1
+
+local NAV_DEFAULT = { back = { { "cmd" }, "[" }, forward = { { "cmd" }, "]" } }
+-- Apps whose back/forward isn't Cmd-[ / Cmd-]. false skips the app: terminals
+-- use Cmd-[ / Cmd-] to switch splits.
+local NAV_KEYS = {
+  ["com.microsoft.VSCode"] = { back = { { "ctrl" }, "-" }, forward = { { "ctrl", "shift" }, "-" } },
+  ["md.obsidian"] = { back = { { "cmd", "alt" }, "left" }, forward = { { "cmd", "alt" }, "right" } },
+  ["com.mitchellh.ghostty"] = false,
+  ["com.superlogical.rex"] = false,
+  ["com.apple.Terminal"] = false,
+}
+
+local function navigate(direction)
+  local app = hs.application.frontmostApplication()
+  local keys = NAV_KEYS[app and app:bundleID()]
+  if keys == false then return end
+  local mods, key = table.unpack((keys or NAV_DEFAULT)[direction])
+  hs.eventtap.keyStroke(mods, key, 10000)
+end
+
+-- swipe.start: where the fingers' center was when the third finger landed;
+-- reset whenever the count of fingers isn't three, so a swipe fires once.
+swipe.tap = hs.eventtap.new({ hs.eventtap.event.types.gesture }, function(event)
+  local touches = event:getTouches()
+  if not touches then return false end
+  local n, x, y = 0, 0, 0
+  for _, t in ipairs(touches) do
+    if t.touching and not t.resting and t.normalizedPosition then
+      n = n + 1
+      x = x + t.normalizedPosition.x
+      y = y + t.normalizedPosition.y
+    end
+  end
+  if n ~= 3 then
+    swipe.start = nil
+    return false
+  end
+  x, y = x / n, y / n
+  local start = swipe.start
+  if not start then
+    swipe.start = { x = x, y = y }
+  elseif not start.fired then
+    local dx, dy = x - start.x, y - start.y
+    if math.abs(dx) >= SWIPE_DISTANCE and math.abs(dx) > 2 * math.abs(dy) then
+      start.fired = true
+      navigate(dx < 0 and "back" or "forward")
+    end
+  end
+  return false
+end)
+swipe.tap:start()

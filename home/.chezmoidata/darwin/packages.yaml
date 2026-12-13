@@ -36,7 +36,8 @@ packages:
         - 1password
         - visual-studio-code
         - rectangle
-        # Menu bar public IP and ASN (~/.hammerspoon/init.lua).
+        # Menu bar public IP and ASN, three-finger swipe back/forward
+        # (~/.hammerspoon/init.lua).
         - hammerspoon
         - smittytone/smittytone/utitool
         - claude

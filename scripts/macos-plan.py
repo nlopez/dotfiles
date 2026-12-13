@@ -11,7 +11,8 @@ matches, and the script renders empty.
   macos-plan.py handlers plan  <declared-json>  (needs duti on PATH)
   macos-plan.py handlers apply                  (declared JSON on stdin)
 
-`apply` changes only the entries that differ.
+`apply` changes only the entries that differ. Domains under the declared
+`currentHost` key are per-host (`defaults -currentHost`).
 """
 
 from __future__ import annotations
@@ -33,7 +34,15 @@ RESTART = {
     "com.apple.WindowManager": ["Dock"],
     "com.apple.menuextra.clock": ["SystemUIServer"],
     "com.apple.screencapture": ["SystemUIServer"],
+    "com.apple.AppleMultitouchTrackpad": ["Dock"],
+    "com.apple.driver.AppleBluetoothMultitouch.trackpad": ["Dock"],
 }
+
+# Trackpad domains reach the trackpad driver at login, or when activateSettings reloads them.
+ACTIVATE_SETTINGS = "/System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings"
+TRACKPAD_DOMAINS = {"com.apple.AppleMultitouchTrackpad", "com.apple.driver.AppleBluetoothMultitouch.trackpad"}
+
+CURRENT_HOST = "currentHost"
 
 
 def run(args: list[str]) -> subprocess.CompletedProcess[str]:
@@ -70,16 +79,27 @@ def show(value: Any) -> str:
     return json.dumps(value, separators=(",", ":")) if isinstance(value, dict | list) else str(value)
 
 
-def defaults_drift(declared: dict[str, dict[str, Any]]) -> list[tuple[str, str, Any, Any]]:
-    drift = []
+def declared_domains(declared: dict[str, dict[str, Any]]) -> list[tuple[list[str], str, dict[str, Any]]]:
+    """(`defaults` host flags, domain, keys) for each declared domain."""
+    domains = []
     for domain, keys in declared.items():
-        proc = subprocess.run(["defaults", "export", domain, "-"], capture_output=True, check=False)
+        if domain == CURRENT_HOST:
+            domains.extend((["-currentHost"], d, k) for d, k in keys.items())
+        else:
+            domains.append(([], domain, keys))
+    return domains
+
+
+def defaults_drift(declared: dict[str, dict[str, Any]]) -> list[tuple[list[str], str, str, Any, Any]]:
+    drift = []
+    for host, domain, keys in declared_domains(declared):
+        proc = subprocess.run(["defaults", *host, "export", domain, "-"], capture_output=True, check=False)
         live = plistlib.loads(proc.stdout) if proc.returncode == 0 else {}
         for key, want in keys.items():
             want = typed(want)
             have = live.get(key)
             if not same(have, want):
-                drift.append((domain, key, have, want))
+                drift.append((host, domain, key, have, want))
     return drift
 
 
@@ -92,16 +112,18 @@ def plist_fragment(value: Any) -> str:
 def defaults_cmd(mode: str, declared: dict[str, dict[str, Any]]) -> int:
     drift = defaults_drift(declared)
     if mode == "plan":
-        for domain, key, have, want in drift:
-            print(f"~ {domain} {key}: {show(have)} → {show(want)}")
+        for host, domain, key, have, want in drift:
+            print(f"~ {' '.join([*host, domain])} {key}: {show(have)} → {show(want)}")
         return 0
     restart: set[str] = set()
-    for domain, key, _, want in drift:
-        proc = run(["defaults", "write", domain, key, plist_fragment(want)])
+    for host, domain, key, _, want in drift:
+        proc = run(["defaults", *host, "write", domain, key, plist_fragment(want)])
         if proc.returncode != 0:
-            print(f"defaults write {domain} {key} failed: {proc.stderr.strip()}", file=sys.stderr)
+            print(f"defaults {' '.join(host)} write {domain} {key} failed: {proc.stderr.strip()}", file=sys.stderr)
             return 1
         restart.update(RESTART.get(domain, []))
+    if any(domain in TRACKPAD_DOMAINS for _, domain, *_ in drift):
+        run([ACTIVATE_SETTINGS, "-u"])
     for proc_name in sorted(restart):
         run(["killall", proc_name])
     return 0
