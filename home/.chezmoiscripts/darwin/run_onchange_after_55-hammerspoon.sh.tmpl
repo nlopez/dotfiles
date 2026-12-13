@@ -13,5 +13,9 @@ if pgrep -xq Hammerspoon; then
   osascript -e 'tell application "Hammerspoon" to quit'
   while pgrep -xq Hammerspoon; do sleep 0.2; done
 fi
-open -g -a Hammerspoon
+# `open` passes its environment to the app. env -i gives Hammerspoon the
+# login-session environment instead, so it carries no tags from the shell that
+# ran chezmoi: omp kills processes tagged with its session when the session
+# exits, and that would stop Hammerspoon.
+env -i /usr/bin/open -g -a Hammerspoon
 {{- end }}
