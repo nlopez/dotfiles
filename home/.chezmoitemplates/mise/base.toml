@@ -1,10 +1,21 @@
 # Every host: tools with no nixpkgs package. Everything else comes from Nix
 # (.chezmoidata/nix.yaml). Homebrew is the last resort (GUI apps and tools
-# mise cannot install). zabrze, also missing from nixpkgs, is a chezmoi external.
+# mise cannot install).
 #
 # Versions are pinned; Renovate bumps them (see renovate.json).
 
 [tools]
+# Shell history synced with the other machines, from the nlopez/atuin fork:
+# upstream built with rustls, as upstream's native-tls stops at TLS 1.2 on macOS
+# and the homelab gateway that fronts the sync server requires TLS 1.3
+# (atuinsh/atuin#4584). nixpkgs has upstream's. ~/.local/bin/atuin links to the
+# binary (dot_local/bin/symlink_atuin.tmpl): agent hooks and the systemd unit
+# call that path, and it skips a shim on every command. Shell init lives in
+# dot_config/zsh/dot_zshrc.tmpl; `atuin login` stays manual.
+"github:nlopez/atuin" = "18.26.0-nlopez.1"
+# Abbreviation expansion in zsh; not in nixpkgs. It runs on every space, so
+# ~/.local/bin/zabrze links to the binary instead of a shim.
+"github:Ryooooooga/zabrze" = "0.7.3"
 "pypi:unique-namer" = "1.6.2"
 # Freehand agent harness (microsoft/FreeHand): one bash tool, model-managed context.
 "pypi:freehand-ai" = "0.1.5"

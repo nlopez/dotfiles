@@ -1,5 +1,5 @@
-{{- /* Absolute path of the atuin binary: the external in ~/.local/bin on macOS
-   and Linux (.chezmoiexternal.toml.tmpl), scoop's on Windows
+{{- /* Absolute path of the atuin binary: ~/.local/bin's link to mise's install
+   on macOS and Linux (dot_local/bin/symlink_atuin.tmpl), scoop's on Windows
    (.chezmoidata/windows/scoop.yaml). Harnesses started outside a shell lack
    its PATH. */ -}}
 {{- if eq .chezmoi.os "windows" -}}

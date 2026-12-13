@@ -1,6 +1,7 @@
 {{- /* Renders empty (chezmoi skips it) when installed mise tools already match
    .chezmoitemplates/mise/*.toml; otherwise the plan below shows in `chezmoi diff`. */ -}}
-{{- $plan := output "python3" (joinPath .chezmoi.workingTree "scripts/package-plan.py") "mise" (includeTemplate "mise-tools" .) (joinPath .chezmoi.homeDir ".local/bin/mise") (joinPath .chezmoi.homeDir ".config/mise/config.toml") | trim }}
+{{- $mise := printf "%s/bin/mise" (includeTemplate "nix-profile" .) }}
+{{- $plan := output "python3" (joinPath .chezmoi.workingTree "scripts/package-plan.py") "mise" (includeTemplate "mise-tools" .) $mise (joinPath .chezmoi.homeDir ".config/mise/config.toml") | trim }}
 {{- if $plan -}}
 #!/bin/bash
 
@@ -15,7 +16,7 @@
 set -eufo pipefail
 
 export PATH="{{ includeTemplate "nix-profile" . }}/bin:$PATH"
-MISE="{{ .chezmoi.homeDir }}/.local/bin/mise"
+MISE="{{ $mise }}"
 [ -x "$MISE" ] || { echo "mise not found at $MISE, skipping" >&2; exit 0; }
 
 "$MISE" install --yes

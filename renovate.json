@@ -26,13 +26,6 @@
   "customManagers": [
     {
       "customType": "regex",
-      "managerFilePatterns": ["/(^|/)home/\\.chezmoiexternal\\.toml\\.tmpl$/"],
-      "matchStrings": [
-        "renovate: datasource=(?<datasource>github-releases) depName=(?<depName>[^\\s]+)[^\\n]*\\n[^\\n]*:= \"(?<currentValue>v?\\d[^\"]+)\""
-      ]
-    },
-    {
-      "customType": "regex",
       "managerFilePatterns": [
         "/(^|/)home/\\.chezmoidata/mcp\\.yaml$/",
         "/(^|/)home/dot_pi/agent/modify_settings\\.json\\.tmpl$/"
@@ -55,19 +48,6 @@
       "description": "Enforce 7-day cooldown on npm (overrides 3-day security:minimumReleaseAgeNpm in config:best-practices)",
       "matchDatasources": ["npm"],
       "minimumReleaseAge": "7 days"
-    },
-    {
-      "matchManagers": ["custom.regex"],
-      "matchFileNames": ["home/.chezmoiexternal.toml.tmpl"],
-      "groupName": "chezmoi externals"
-    },
-    {
-      "description": "age decrypts all .age secrets; review its updates manually",
-      "matchManagers": ["custom.regex"],
-      "matchFileNames": ["home/.chezmoiexternal.toml.tmpl"],
-      "matchDepNames": ["FiloSottile/age"],
-      "groupName": null,
-      "automerge": false
     },
     {
       "matchManagers": ["custom.regex"],

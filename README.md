@@ -28,7 +28,7 @@ Prerequisites:
 2. Sign in to GitHub and let `git` use that login:
 
    ```sh
-   brew install gh
+   brew install gh age
    gh auth login --git-protocol https --web
    gh auth setup-git
    ```
@@ -39,9 +39,10 @@ Prerequisites:
    sh -c "$(curl -fsLS get.chezmoi.io)" -d -b ~/.local/bin -- init --apply nlopez
    ```
 
-The first apply installs Nix, the Homebrew bundle, and the Nix profile. Homebrew's `gh` is not
-declared, so `brew cleanup` removes it; the Nix profile's `gh` takes over and reads the same
-Keychain login.
+The first apply installs Nix, the Homebrew bundle, and the Nix profile. It decrypts secrets with
+Homebrew's `age`, as it does so before the Nix profile exists. Homebrew's `gh` and `age` are not
+declared, so `brew cleanup` removes them; the Nix profile's take over, and its `gh` reads the
+same Keychain login.
 
 ## Linux (Debian/Ubuntu)
 

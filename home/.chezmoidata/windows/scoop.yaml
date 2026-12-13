@@ -18,7 +18,7 @@ scoop:
   - antigravity-cli
   # Shell history synced with the other machines; upstream's build, as its
   # Windows TLS (SChannel) reaches the TLS-1.3-only sync server the nlopez/atuin
-  # fork exists for (.chezmoiexternal.toml.tmpl). Config: dot_config/atuin;
+  # fork exists for (.chezmoitemplates/mise/base.toml). Config: dot_config/atuin;
   # PowerShell integration: Documents/WindowsPowerShell.
   - atuin
   - chezmoi

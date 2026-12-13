@@ -1,0 +1,8 @@
+{{- /* Absolute path of an executable that mise installs for a tool in
+   .chezmoitemplates/mise/*.toml, at the version pinned there. A symlink to it
+   in ~/.local/bin runs the binary directly, without a mise shim's exec.
+   Use: includeTemplate "mise-bin" (dict "ctx" . "tool" "github:nlopez/atuin" "exe" "atuin") */ -}}
+{{- $version := index (includeTemplate "mise-tools" .ctx | fromJson) .tool -}}
+{{- if not $version }}{{ fail (printf "mise-bin: %s is not in .chezmoitemplates/mise" .tool) }}{{ end -}}
+{{- $dir := .tool | replace ":" "-" | replace "/" "-" | lower -}}
+{{- joinPath .ctx.chezmoi.homeDir ".local/share/mise/installs" $dir $version .exe -}}

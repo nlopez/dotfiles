@@ -21,9 +21,10 @@ nix:
     # Every host (macOS and Linux).
     base:
     - _1password-cli
-    # Non-headless hosts bootstrap age from .chezmoiexternal.toml.tmpl; this is the age CLI everywhere else.
+    # chezmoi decrypts .age sources with it (scripts/age-keychain.sh). A new Mac's
+    # first apply uses Homebrew's until this profile exists (README.md).
     - age
-    # atuin: release binary via .chezmoiexternal.toml.tmpl (mirrors setup.atuin.sh)
+    # atuin: the nlopez/atuin fork, from mise (.chezmoitemplates/mise/base.toml)
     - awscli2
     - bat
     - bazel_9
@@ -57,6 +58,8 @@ nix:
     - kubectx
     - kubernetes-helm
     - mermaid-cli
+    # Installs the tools in .chezmoitemplates/mise (.chezmoiscripts/run_after_02-mise-install.sh.tmpl).
+    - mise
     - ncdu
     - neovim
     - nix-direnv

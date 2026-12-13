@@ -19,6 +19,11 @@
 .zcompdump-*
 .zcompdump-local-*
 
+# One-time: mise and age came from chezmoi externals; the Nix profile has them now (2026-12-13)
+.local/bin/mise
+.local/bin/age
+.local/bin/age-keygen
+
 # One-time: retired the terminal-browser app and the Hugging Face CLI, and the
 # agent skills they installed in each harness's skills folder (2026-12-06)
 .agents/skills/hf-cli
