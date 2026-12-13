@@ -54,6 +54,8 @@ scoop:
   # Rex's terminal font (.chezmoidata/rex.yaml).
   - IosevkaTerm-NF-Mono
   # Apps
+  # Alt+drag moves and resizes windows; the maintained fork of AltDrag.
+  - altsnap
   - autohotkey
   - bulk-crap-uninstaller
   - copyq
