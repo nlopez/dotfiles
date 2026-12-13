@@ -134,8 +134,10 @@ screenshots.watcher:start()
 local swipe = {}
 
 -- How far the fingers' center must travel, as a fraction of the trackpad's
--- width, mostly sideways.
-local SWIPE_DISTANCE = 0.1
+-- width, mostly sideways. Quick swipes, such as a second swipe right after the
+-- first, keep all three fingers down for under 0.1 s and travel only about
+-- 0.06-0.09 in that time.
+local SWIPE_DISTANCE = 0.05
 
 local NAV_DEFAULT = { back = { { "cmd" }, "[" }, forward = { { "cmd" }, "]" } }
 -- Apps whose back/forward isn't Cmd-[ / Cmd-]. false skips the app: terminals
