@@ -52,6 +52,9 @@ done
 
 prompt="$(cat "$lib/prompt.md")"
 prompt+=$'\n\n'"Today: $(date +%F). Platform: $(uname -s) $(uname -m)."
+if [ "$(uname -s)" = "Darwin" ] && sed --version > /dev/null 2>&1; then
+  prompt+=" GNU sed is on PATH (use sed -i, not sed -i '')."
+fi
 code_mode="${CLAUDE_CODE_EXPERIMENTAL_CODE_MODE:-1}"
 # Code Mode's REPL tool offers file(), edit() and write() even when --tools leaves out the tools behind them.
 case "$(printf %s "$code_mode" | tr '[:upper:]' '[:lower:]')" in
@@ -123,7 +126,7 @@ args=(
   --settings "$settings"
   --strict-mcp-config
   --mcp-config '{{ dict "mcpServers" (includeTemplate "agent-mcp-servers" . | fromJson) | toJson }}'
-  "${defaults[@]}"
+  ${defaults[@]+"${defaults[@]}"}
   "$@"
 )
 [ -n "$worktree" ] || exec claude "${args[@]}"

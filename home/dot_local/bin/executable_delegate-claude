@@ -120,6 +120,7 @@ if [[ $interactive == 1 ]]; then
   claude-freehand --dangerously-skip-permissions --model "$model" --effort "$effort" \
     -n "$interactive_name" -- "$prompt" || rc=$?
 else
-  claude-freehand --dangerously-skip-permissions --model "$model" --effort "$effort" -p -- "$prompt" || rc=$?
+  # Unset REX_BLOCK/REX_SESSION so headless delegates don't trigger Rex's SessionStart rename hook on the caller's pane.
+  env -u REX_BLOCK -u REX_SESSION claude-freehand --dangerously-skip-permissions --model "$model" --effort "$effort" -p -- "$prompt" || rc=$?
 fi
 exit "$rc"

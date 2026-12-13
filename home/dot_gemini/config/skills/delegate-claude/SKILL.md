@@ -15,7 +15,8 @@ short slug per delegate.
 ## 1. Isolate
 
 1. Create one linked worktree per delegate, never touching a main checkout:
-   `git -C <repo> fetch origin && git -C <repo> worktree add -b <branch> ~/src/.worktrees/<owner>/<repo>.<branch> origin/main`.
+   `(cd <repo> && agent-worktree create <branch>)` (equivalent to `wt -C <repo> switch --create --no-cd --yes --base origin/main <branch>`),
+   so worktrunk's repo hooks (`direnv allow`, `pre-commit install`, `copy-ignored`) run automatically.
    Record which worktrees existed before; never remove those.
 2. For parallel delegates, partition owned file globs so no two delegates edit the same file. Run
    work that depends on another delegate's result after it, on top of its branch.
@@ -27,7 +28,9 @@ Include, each explicitly:
 - Worktree path and branch; "work ONLY in this worktree".
 - Exact owned files/globs; everything else is read-only.
 - Your diagnosis, the plan, and the reference files to read first.
-- Verification commands to run and pass: tests, linters, mutation checks, pre-commit hooks.
+- Verification commands to run and pass: tests, linters, mutation checks, and scoped pre-commit hooks
+  (`pre-commit run --files <changed>` or rely on the commit hook rather than `--all-files` unless global config
+  changed; run commit-range checks like `scripts/pre-push --all` after committing, not before).
 - Landing: **commit only** (default when coordinating several branches or owner-gated changes) or push
   directly. Commits signed, hooks run, no AI attribution.
 - "Do NOT delegate, spawn subagents, or run claude/claude-freehand/agy yourself."
@@ -79,7 +82,7 @@ its output and `git -C <worktree> log/status` before re-running.
 
 ## 6. Clean up before the final reply
 
-- `git -C <repo> worktree remove <worktree> && git -C <repo> branch -D <branch>` for each finished delegate
-  worktree you created; never one that predated the session or that you are running in.
+- `wt -C <repo> remove --foreground -D <branch>` (or `git -C <repo> worktree remove <worktree> && git -C <repo> branch -D <branch>`)
+  for each finished delegate worktree you created; never one that predated the session or that you are running in.
 - `rex window close` any delegate tab still open.
 - Tell the user what landed, where, and what still needs them.
