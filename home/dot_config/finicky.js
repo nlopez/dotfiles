@@ -23,6 +23,11 @@ const isAdminAwsSignIn = (url) =>
 
 export default {
   defaultBrowser: "Firefox",
+  options: {
+    hideIcon: true,
+    // Writes every request, with debug-level entries, to ~/Library/Logs/Finicky.
+    logRequests: true,
+  },
   rewrite: [
     {
       match: (url) => isAdminOpenBaoSignIn(url) || isAdminAwsSignIn(url),
