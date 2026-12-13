@@ -9,7 +9,11 @@ update_check = false
 # The daemon's in-memory index; the mode `atuin setup --only --daemon` sets.
 search_mode = "daemon-fuzzy"
 filter_mode = "global"
-filter_mode_shell_up_key_binding = "global"
+# Up searches the current Git or Jujutsu repository's history (workspaces
+# below), or the current directory's outside one; ctrl-r starts global, and
+# ctrl-r inside the search cycles the other filters (atuin's suggested split,
+# docs.atuin.sh/latest/configuration/key-binding/#custom-up-arrow-filter-mode).
+filter_mode_shell_up_key_binding = "workspace"
 # Adds the workspace filter (the Git or Jujutsu repository's tree) to the
 # modes ctrl-r cycles through in the search.
 workspaces = true
