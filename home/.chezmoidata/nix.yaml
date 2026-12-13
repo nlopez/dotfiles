@@ -32,6 +32,8 @@ nix:
     - chezmoi
     # claude-code: Anthropic's native installer (.chezmoiscripts/run_after_03-claude-code.sh.tmpl), which
     # keeps it on the latest release itself.
+    # pup: Datadog's CLI.
+    - datadog-pup
     # dig: bind's dnsutils output (dig, nslookup, host).
     - dig
     - direnv
