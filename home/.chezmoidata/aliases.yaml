@@ -23,6 +23,7 @@ aliases:
 - {name: gup, cmd: "git pull --ff-only"}
 - {name: cup, cmd: "chezmoi update --init"}
 - {name: cdry, cmd: "chezmoi update --init --dry-run --verbose"}
+- {name: cdiff, cmd: "chezmoi diff"}
 - {name: wtc, cmd: "wt switch -x claude --create"}
 - {name: wtp, cmd: "wt switch -x pi --create"}
 - {name: k, cmd: "kubectl"}
