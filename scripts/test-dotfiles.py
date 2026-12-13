@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -26,8 +27,7 @@ ISOLATED = {
 
 # Each stub logs its arguments. chezmoi source-path prints $CHEZMOI_SOURCE (or fails with
 # $CHEZMOI_SOURCE_FAILS) and maps a target to a source named after it; status prints the
-# status file; update pulls the main checkout, as chezmoi update does, and notes whether the
-# worktree still exists. pre-commit fails with $PRE_COMMIT_FAILS.
+# status file. pre-commit fails with $PRE_COMMIT_FAILS.
 STUB = """#!/bin/sh
 echo "{name} $*" >> {log}
 case "$*" in
@@ -35,13 +35,12 @@ source-path) [ -n "$CHEZMOI_SOURCE_FAILS" ] && exit 1; echo "$CHEZMOI_SOURCE" ;;
 *"source-path "*claude.json) echo /src/modify_private_dot_claude.json.tmpl ;;
 *"source-path "*) echo /src/dot_target ;;
 *status*) [ -f {status} ] && cat {status} ;;
-update*)
-  [ -d "$FIXTURE_WT" ] && echo "{name} update: worktree present" >> {log}
-  git -C {main} pull --quiet --ff-only || exit 1 ;;
 run*) [ -n "$PRE_COMMIT_FAILS" ] && exit 1 ;;
 esac
 exit 0
 """
+# A status line for a target chezmoi would write that nobody changed since chezmoi last wrote it.
+PENDING = " A /h/.new\n"
 VERIFY_STUB = '#!/bin/sh\necho "verify-dotfiles $*" >> {log}\n'
 
 
@@ -58,12 +57,14 @@ def git(*args, cwd):
 
 class Fixture:
     """origin.git, its clone main/ (chezmoi's source is main/home unless source names another),
-    and a linked worktree wt/ on branch feat; scripts/dotfiles.sh is committed in both."""
+    and a linked worktree wt/ on branch feat; scripts/dotfiles.sh is committed in both.
+    tree is the worktree dotfiles.sh checks the merged applies out in."""
 
     def __init__(self, tmp: Path, source: Path | None = None):
         self.tmp = tmp
         self.origin, self.main, self.wt = tmp / "origin.git", tmp / "main", tmp / "wt"
         self.log, self.status, self.wts = tmp / "calls.log", tmp / "status", tmp / "wts"
+        self.tree, self.lock = self.main / ".git/dotfiles-tree", self.main / ".git/dotfiles.lock"
         git("init", "--quiet", "--bare", "-b", "main", str(self.origin), cwd=tmp)
         git("clone", "--quiet", str(self.origin), sh(self.main), cwd=tmp)
         scripts = self.main / "scripts"
@@ -94,7 +95,6 @@ class Fixture:
             "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
             "CHEZMOI_SOURCE": sh(source or self.main / "home"),
             "DOTFILES_WORKTREE_DIR": sh(self.wts),
-            "FIXTURE_WT": sh(self.wt),
         }
 
     def run(self, *args: str, cwd: Path | None = None, **env: str) -> subprocess.CompletedProcess:
@@ -127,6 +127,20 @@ class Fixture:
 
     def has_branch(self, branch: str) -> bool:
         return git("branch", "--list", branch, cwd=self.main) != ""
+
+    def add_worktree(self, name: str) -> Path:
+        wt = self.tmp / name
+        git("worktree", "add", "--quiet", "-b", name, sh(wt), cwd=self.main)
+        return wt
+
+    def applied(self) -> list[str]:
+        """The branches whose applies ~ holds."""
+        refs = git("for-each-ref", "--format=%(refname:lstrip=3)", "refs/dotfiles/applied/", cwd=self.main)
+        return refs.splitlines()
+
+    def tree_file(self, name: str) -> str | None:
+        path = self.tree / name
+        return path.read_text() if path.exists() else None
 
 
 def commit(repo: Path, name: str, text: str = "x\n"):
@@ -185,23 +199,25 @@ def start_up_to_date(f: Fixture, expect):
 @scenario
 def start_pulls_origin_main(f: Fixture, expect):
     f.upstream_commit("home/dot_new")
+    f.status.write_text(PENDING, newline="\n")
     r = f.run("start", "new")
     expect(r.returncode == 0, f"start should succeed: {r.stderr}")
     log = f.calls()
-    expect("chezmoi-fast update --init --no-tty" in log, f"should pull with chezmoi-fast: {log}")
+    expect("chezmoi-fast apply --no-tty" in log, f"should apply with chezmoi-fast: {log}")
     expect(git("rev-parse", "main", cwd=f.main) == git("rev-parse", "main", cwd=f.origin), "main should match origin")
     expect(git("rev-parse", "HEAD", cwd=f.wts / "chezmoi.new") == git("rev-parse", "main", cwd=f.origin), "new base")
 
 
 @scenario
 def start_secrets_use_plain_chezmoi(f: Fixture, expect):
+    f.status.write_text(PENDING, newline="\n")
     f.upstream_commit("home/secret.age")
     r = f.run("start", "a")
-    expect(r.returncode == 0 and "chezmoi update --init --no-tty" in f.calls(), f"a .age file: {f.calls()}")
+    expect(r.returncode == 0 and "chezmoi apply --no-tty" in f.calls(), f"a .age file: {f.calls()}")
     f.reset_calls()
     f.upstream_commit("home/dot_netrc.tmpl", '{{ onepasswordRead "op://v/i/f" }}\n')
     r = f.run("start", "b")
-    expect(r.returncode == 0 and "chezmoi update --init --no-tty" in f.calls(), f"a 1Password read: {f.calls()}")
+    expect(r.returncode == 0 and "chezmoi apply --no-tty" in f.calls(), f"a 1Password read: {f.calls()}")
 
 
 @scenario
@@ -246,9 +262,10 @@ def start_drift(f: Fixture, expect):
 @scenario
 def sync_without_worktree(f: Fixture, expect):
     f.upstream_commit("home/dot_new")
+    f.status.write_text(PENDING, newline="\n")
     r = f.run("sync")
     expect(r.returncode == 0, f"sync should succeed: {r.stderr}")
-    expect("chezmoi-fast update --init --no-tty" in f.calls(), f"should pull: {f.calls()}")
+    expect("chezmoi-fast apply --no-tty" in f.calls(), f"should apply: {f.calls()}")
     expect(git("rev-parse", "main", cwd=f.main) == git("rev-parse", "main", cwd=f.origin), "main should match origin")
     expect(not f.wts.exists(), "sync creates no worktree")
     expect(git("worktree", "list", "--porcelain", cwd=f.main).count("worktree ") == 2, "still main and wt only")
@@ -266,11 +283,21 @@ def apply_uncommitted(f: Fixture, expect):
     r = f.run("apply", sh(f.wt))
     expect(r.returncode == 0, f"apply should succeed with staged, unstaged, and untracked edits: {r.stderr}")
     log = f.calls()
-    want = f"chezmoi-fast -S {sh(f.wt)} apply --no-tty"
-    expect(want in log, f"should apply with chezmoi-fast: {log}")
+    want = f"chezmoi-fast -S {sh(f.tree)} apply --no-tty"
+    expect(want in log, f"should apply the merge with chezmoi-fast: {log}")
     expect(index(log, "pre-commit run --all-files") < index(log, want), f"pre-commit runs first: {log}")
-    expect(" update" not in log and "verify-dotfiles" not in log, f"no update, no nix build: {log}")
+    expect("verify-dotfiles" not in log, f"no nix build: {log}")
     expect(git("log", "-1", "--format=%s", "main", cwd=f.origin) == "a", "apply must not push")
+    expect(
+        f.tree_file("home/dot_zshrc") == "edited again\n" and f.tree_file("home/dot_new") == "new\n",
+        "the merge should hold the working tree's files",
+    )
+    expect(
+        git("show", ":home/dot_zshrc", cwd=f.wt) == "edited"
+        and git("status", "--porcelain", cwd=f.wt).splitlines() == ["MM home/dot_zshrc", "?? home/dot_new"],
+        "the snapshot must leave the worktree's index and files alone",
+    )
+    expect(f.applied() == ["feat"] and not f.lock.exists(), f"records the apply, releases the lock: {f.applied()}")
     # Defaults to the checkout holding the script.
     f.reset_calls()
     r = subprocess.run(
@@ -284,20 +311,27 @@ def apply_secrets_use_plain_chezmoi(f: Fixture, expect):
     (f.wt / "home/dot_netrc.tmpl").write_text('{{ onepasswordRead "op://v/i/f" }}\n')
     r = f.run("apply", sh(f.wt))
     expect(
-        r.returncode == 0 and f"chezmoi -S {sh(f.wt)} apply --no-tty" in f.calls(), f"untracked 1Password: {f.calls()}"
+        r.returncode == 0 and f"chezmoi -S {sh(f.tree)} apply --no-tty" in f.calls(),
+        f"untracked 1Password: {f.calls()}",
     )
     (f.wt / "home/dot_netrc.tmpl").unlink()
     f.reset_calls()
     (f.wt / "home/dot_zshrc").write_text('{{ onepasswordRead "op://v/i/f" }}\n')
     r = f.run("apply", sh(f.wt))
     expect(
-        r.returncode == 0 and f"chezmoi -S {sh(f.wt)} apply --no-tty" in f.calls(), f"tracked 1Password: {f.calls()}"
+        r.returncode == 0 and f"chezmoi -S {sh(f.tree)} apply --no-tty" in f.calls(), f"tracked 1Password: {f.calls()}"
     )
     git("checkout", "--", "home/dot_zshrc", cwd=f.wt)
     f.reset_calls()
     (f.wt / "home/key.age").write_text("x\n")
     r = f.run("apply", sh(f.wt))
-    expect(r.returncode == 0 and f"chezmoi -S {sh(f.wt)} apply --no-tty" in f.calls(), f"untracked .age: {f.calls()}")
+    expect(r.returncode == 0 and f"chezmoi -S {sh(f.tree)} apply --no-tty" in f.calls(), f"untracked .age: {f.calls()}")
+    f.reset_calls()
+    r = f.run("apply", sh(f.wt))
+    expect(
+        r.returncode == 0 and f"chezmoi-fast -S {sh(f.tree)} apply --no-tty" in f.calls(),
+        f"re-applying unchanged secrets needs no 1Password: {f.calls()}",
+    )
 
 
 @scenario
@@ -309,10 +343,16 @@ def apply_init_for_config_template(f: Fixture, expect):
     r = f.run("apply", sh(f.wt))
     expect(r.returncode == 0, f"apply should succeed: {r.stderr}")
     expect(
-        f"chezmoi -S {sh(f.wt)} apply --init --no-tty" in f.calls(),
+        f"chezmoi -S {sh(f.tree)} apply --init --no-tty" in f.calls(),
         f"config change: --init, plain chezmoi: {f.calls()}",
     )
-    expect("chezmoi.toml" in r.stdout and "land or abort" in r.stdout, f"should note chezmoi.toml: {r.stdout}")
+    expect("chezmoi.toml" in r.stdout and "returns to main's" in r.stdout, f"should note chezmoi.toml: {r.stdout}")
+    f.reset_calls()
+    r = f.run("abort", sh(f.wt))
+    expect(
+        r.returncode == 0 and "chezmoi apply --init --no-tty" in f.calls() and not f.tree.exists(),
+        f"abort re-inits from main, then removes the merge's worktree: {f.calls()} {r.stderr}",
+    )
 
 
 @scenario
@@ -371,12 +411,13 @@ def land_rebases_and_folds_fixups(f: Fixture, expect):
     expect(r.returncode == 1 and "commit or drop" in r.stderr, f"a dirty tree should stop: {r.stderr}")
     (f.wt / "dirty").unlink()
     f.upstream_commit("home/dot_c")
+    f.status.write_text(PENDING, newline="\n")
     r = f.run("land", sh(f.wt))
     expect(r.returncode == 0, f"land should succeed: {r.stderr}")
     subjects = git("log", "--format=%s", "main", cwd=f.origin).splitlines()
     expect(subjects == ["home/dot_d", "home/dot_b", "home/dot_c", "a"], f"rebased, fixup folded: {subjects}")
     expect(git("show", "main~1:home/dot_b", cwd=f.origin) == "y", "the fixup's change should land in dot_b")
-    expect("chezmoi-fast update --init --no-tty" in f.calls(), f"should update with chezmoi-fast: {f.calls()}")
+    expect("chezmoi-fast apply --no-tty" in f.calls(), f"should apply with chezmoi-fast: {f.calls()}")
     expect(git("rev-parse", "main", cwd=f.main) == git("rev-parse", "main", cwd=f.origin), "main pulled")
     expect(not f.wt.exists() and not f.has_branch("feat"), "should remove the worktree and branch")
 
@@ -384,9 +425,10 @@ def land_rebases_and_folds_fixups(f: Fixture, expect):
 @scenario
 def land_secrets_from_inside_worktree(f: Fixture, expect):
     commit(f.wt, "home/secret.age")
+    f.status.write_text(PENDING, newline="\n")
     r = f.run("land", sh(f.wt), cwd=f.wt)
     expect(r.returncode == 0, f"land should succeed: {r.stderr}")
-    expect("chezmoi update --init --no-tty" in f.calls(), f"secret changes use plain chezmoi: {f.calls()}")
+    expect("chezmoi apply --no-tty" in f.calls(), f"secret changes use plain chezmoi: {f.calls()}")
     expect(
         f.wt.exists() and f"git -C {sh(f.main)} worktree remove {sh(f.wt)}" in r.stdout,
         f"cwd inside the worktree: print, don't remove: {r.stdout}",
@@ -411,54 +453,90 @@ def land_leaves_launcher_worktree(f: Fixture, expect):
 
 
 @scenario
-def apply_refuses_over_another_session(f: Fixture, expect):
-    wt2 = f.tmp / "wt2"
-    git("worktree", "add", "--quiet", "-b", "feat2", sh(wt2), cwd=f.main)
-    expect(f.run("apply", sh(f.wt)).returncode == 0, "first apply should succeed")
-    expect(f.run("apply", sh(f.wt)).returncode == 0, "re-applying the same worktree should succeed")
+def apply_merges_sessions(f: Fixture, expect):
+    wt2 = f.add_worktree("feat2")
+    (f.wt / "home/dot_a").write_text("a\n")
+    commit(wt2, "home/dot_b", "b\n")
+    expect(f.run("apply", sh(f.wt)).returncode == 0, "apply wt should succeed")
+    r = f.run("apply", sh(wt2))
+    expect(r.returncode == 0, f"apply wt2 should succeed alongside wt's: {r.stderr}")
+    expect(f.tree_file("home/dot_a") == "a\n" and f.tree_file("home/dot_b") == "b\n", "~ should hold both applies")
+    expect(f"feat ({sh(f.wt)})" in r.stdout and f"feat2 ({sh(wt2)})" in r.stdout, f"should list both: {r.stdout}")
+    # Re-applying replaces only that worktree's apply.
+    (f.wt / "home/dot_a").write_text("a2\n")
+    (f.wt / "home/dot_zshrc").write_text("mine\n")
+    expect(f.run("apply", sh(f.wt)).returncode == 0, "re-apply wt should succeed")
+    expect(f.tree_file("home/dot_a") == "a2\n" and f.tree_file("home/dot_b") == "b\n", "wt's new edit, wt2's apply")
+    # wt2's unapplied edits stay out of ~.
+    (wt2 / "home/dot_wip").write_text("wip\n")
+    expect(f.run("apply", sh(f.wt)).returncode == 0, "re-apply wt should succeed")
+    expect(f.tree_file("home/dot_wip") is None, "another worktree's unapplied edits must stay out of ~")
+    # Overlapping changes stop before writing ~ and keep wt2's last apply.
+    (wt2 / "home/dot_zshrc").write_text("theirs\n")
     f.reset_calls()
     r = f.run("apply", sh(wt2))
-    expect(r.returncode != 0 and sh(f.wt) in r.stderr, f"should refuse over {sh(f.wt)}'s apply: {r.stderr}")
-    expect(" apply" not in f.calls(), f"a refused apply writes nothing: {f.calls()}")
-    r = f.run("apply", sh(wt2), DOTFILES_APPLY_FORCE="1")
-    expect(r.returncode == 0, f"DOTFILES_APPLY_FORCE=1 should apply anyway: {r.stderr}")
-    r = f.run("apply", sh(f.wt))
-    expect(r.returncode != 0 and sh(wt2) in r.stderr, f"the forced apply is now the one ~ holds: {r.stderr}")
-    # A removed worktree's apply no longer counts.
+    expect(
+        r.returncode == 1 and "home/dot_zshrc" in r.stderr and f"feat ({sh(f.wt)})" in r.stderr,
+        f"a conflict should name the file and the other apply: {r.stderr}",
+    )
+    expect(" apply" not in f.calls(), f"a conflicting apply writes nothing: {f.calls()}")
+    expect(f.applied() == ["feat", "feat2"] and not f.lock.exists(), f"keeps both applies: {f.applied()}")
+    expect(f.tree_file("home/dot_zshrc") == "mine\n", "the merge ~ holds stays")
+    # The apply of a branch no worktree has checked out drops out.
     git("worktree", "remove", "--force", sh(wt2), cwd=f.main)
-    expect(f.run("apply", sh(f.wt)).returncode == 0, "apply should succeed once the other worktree is gone")
+    r = f.run("apply", sh(f.wt))
+    expect(r.returncode == 0 and "dropped the apply of feat2" in r.stdout, f"should drop feat2: {r.stdout} {r.stderr}")
+    expect(f.applied() == ["feat"] and f.tree_file("home/dot_b") is None, f"only wt's apply remains: {f.applied()}")
 
 
 @scenario
-def land_and_abort_clear_the_apply(f: Fixture, expect):
-    wt2 = f.tmp / "wt2"
-    git("worktree", "add", "--quiet", "-b", "feat2", sh(wt2), cwd=f.main)
+def land_and_abort_keep_other_applies(f: Fixture, expect):
+    wt2 = f.add_worktree("feat2")
     commit(f.wt, "home/dot_b")
+    (wt2 / "home/dot_c").write_text("c\n")
+    expect(f.run("apply", sh(f.wt)).returncode == 0, "apply wt should succeed")
     expect(f.run("apply", sh(wt2)).returncode == 0, "apply wt2 should succeed")
     r = f.run("land", sh(f.wt))
     expect(r.returncode == 0, f"land should succeed while another worktree is applied: {r.stderr}")
-    expect(sh(wt2) in r.stdout and "re-apply" in r.stdout, f"land should name the apply it undid: {r.stdout}")
-    git("rebase", "--quiet", "origin/main", cwd=wt2)
-    expect(f.run("apply", sh(wt2)).returncode == 0, "after land, wt2 applies again")
+    expect(f.applied() == ["feat2"], f"land drops only its own apply: {f.applied()}")
+    expect(f.tree_file("home/dot_b") == "x\n" and f.tree_file("home/dot_c") == "c\n", "landed main plus wt2's apply")
+    expect(git("rev-parse", "main", cwd=f.main) == git("rev-parse", "main", cwd=f.origin), "main follows the push")
+    f.reset_calls()
     r = f.run("abort", sh(wt2))
-    expect(r.returncode == 0 and "re-apply" not in r.stdout, f"abort of the applied worktree: {r.stdout} {r.stderr}")
-    wt3 = f.tmp / "wt3"
-    git("worktree", "add", "--quiet", "-b", "feat3", str(wt3), cwd=f.main)
-    expect(f.run("apply", str(wt3)).returncode == 0, "after abort, nothing blocks an apply")
+    expect(r.returncode == 0, f"abort should succeed: {r.stderr}")
+    expect("chezmoi-fast apply --init --no-tty" in f.calls(), f"~ goes back to main: {f.calls()}")
+    expect(f.applied() == [] and not f.tree.exists(), f"nothing left applied: {f.applied()}")
+    wt3 = f.add_worktree("feat3")
+    expect(f.run("apply", sh(wt3)).returncode == 0, "after abort, an apply starts afresh")
 
 
 @scenario
-def sync_leaves_another_sessions_apply(f: Fixture, expect):
+def sync_keeps_applies(f: Fixture, expect):
+    (f.wt / "home/dot_mine").write_text("m\n")
     expect(f.run("apply", sh(f.wt)).returncode == 0, "apply should succeed")
     f.upstream_commit("home/dot_up")
     f.reset_calls()
     r = f.run("sync")
-    expect(r.returncode == 0 and "left ~ alone" in r.stdout, f"sync should leave ~ alone: {r.stdout} {r.stderr}")
-    expect(" update" not in f.calls() and " apply" not in f.calls(), f"sync must not write ~: {f.calls()}")
+    expect(r.returncode == 0, f"sync should succeed: {r.stderr}")
+    expect(f"chezmoi-fast -S {sh(f.tree)} apply --no-tty" in f.calls(), f"sync applies the merge: {f.calls()}")
+    expect(f.tree_file("home/dot_up") == "x\n" and f.tree_file("home/dot_mine") == "m\n", "new main plus wt's apply")
     expect(
         git("rev-parse", "main", cwd=f.main) == git("rev-parse", "origin/main", cwd=f.main),
-        "sync should still bring main up to origin/main",
+        "sync should bring main up to origin/main",
     )
+
+
+@scenario
+def apply_waits_for_the_lock(f: Fixture, expect):
+    holder = subprocess.Popen(["sleep", "2"])
+    # Reap it once it exits, so its pid stops answering kill -0.
+    threading.Thread(target=holder.wait, daemon=True).start()
+    f.lock.mkdir()
+    (f.lock / "pid").write_text(f"{holder.pid}\n")
+    r = f.run("apply", sh(f.wt))
+    expect(r.returncode == 0, f"apply should succeed once the holder exits: {r.stderr}")
+    expect(f"waiting for another dotfiles.sh run (pid {holder.pid})" in r.stderr, f"should say it waits: {r.stderr}")
+    expect(not f.lock.exists(), "should release the lock")
 
 
 @scenario
@@ -466,11 +544,13 @@ def abort_dirty_worktree(f: Fixture, expect):
     commit(f.wt, "home/dot_added")
     (f.wt / "home/dot_untracked").write_text("x\n")
     (f.wt / "home/dot_zshrc").write_text("edited\n")
+    expect(f.run("apply", sh(f.wt)).returncode == 0, "apply should succeed")
+    f.reset_calls()
     r = f.run("abort", sh(f.wt))
     expect(r.returncode == 0, f"abort should succeed on a dirty tree: {r.stderr}")
     log = f.calls()
-    expect("chezmoi-fast update --init --no-tty" in log, f"should restore ~ from main: {log}")
-    expect("update: worktree present" in log, f"update should run before the worktree goes: {log}")
+    expect("chezmoi-fast apply --init --no-tty" in log, f"should restore ~ from main: {log}")
+    expect(f.applied() == [] and not f.tree.exists(), f"should drop the apply: {f.applied()}")
     expect(not f.wt.exists() and not f.has_branch("feat"), "should remove the worktree and branch")
     expect("home/dot_added" in r.stdout and "home/dot_untracked" in r.stdout, f"should list added sources: {r.stdout}")
     expect("dot_zshrc" not in r.stdout, f"a modified source isn't new: {r.stdout}")
@@ -547,9 +627,10 @@ SCENARIOS = (
     land_rebases_and_folds_fixups,
     land_secrets_from_inside_worktree,
     land_leaves_launcher_worktree,
-    apply_refuses_over_another_session,
-    land_and_abort_clear_the_apply,
-    sync_leaves_another_sessions_apply,
+    apply_merges_sessions,
+    land_and_abort_keep_other_applies,
+    sync_keeps_applies,
+    apply_waits_for_the_lock,
     abort_dirty_worktree,
     abort_keeps_claude_and_cwd_worktree,
     stops_when_source_path_fails,

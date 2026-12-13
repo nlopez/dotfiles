@@ -11,15 +11,17 @@ This repo configures home machines. **No PRs** on nlopez/dotfiles: changes land 
    `origin/main` instead of creating another worktree.
 2. **Iterate**: run every command from the worktree. `scripts/dotfiles.sh apply <worktree>` applies
    its changes, committed or not, to `~`: it runs `pre-commit`, a Nix profile build when Nix packages
-   or kinds change, and a conflict check first. Don't run raw `chezmoi apply` from a worktree. `apply` refuses while
-   `~` holds another session's worktree; wait for it to land or abort instead of forcing it. Use
-   `scripts/verify-dotfiles.sh` for sandbox renders and fleet checks.
+   or kinds change, and a conflict check first. Don't run raw `chezmoi apply` from a worktree. `~` holds
+   `main` merged with every session's last apply, so applies don't undo each other; an apply whose
+   changes overlap another session's stops before writing `~`: rebase onto that branch or wait for it to
+   land or abort. Use `scripts/verify-dotfiles.sh` for sandbox renders and fleet checks.
 3. **Confirm and land**: commit on the worktree branch (`scripts/dotfiles.sh check <worktree>`
    validates it without pushing), then **wait for the user to confirm the changes work as
    intended**. Once they do, `scripts/dotfiles.sh land <worktree>` rebases onto `origin/main`,
-   validates, fast-forward pushes `HEAD:main`, runs `chezmoi update --init`, and removes the worktree.
-4. **Abort**: `scripts/dotfiles.sh abort <worktree>` abandons a worktree: it restores `~` and
-   `chezmoi.toml` from `main`, then deletes the worktree and its branch.
+   validates, fast-forward pushes `HEAD:main`, re-applies `~` (the new `main` plus the other
+   sessions' applies), and removes the worktree.
+4. **Abort**: `scripts/dotfiles.sh abort <worktree>` abandons a worktree: it drops the worktree's apply
+   from `~`, keeping the other sessions' applies, then deletes the worktree and its branch.
 
 Ask first: `.chezmoiroot`, `.chezmoiignore`, age recipients or keys, removing config deployed to
 several machines, a new `.chezmoiexternal.toml` dependency.
