@@ -26,16 +26,16 @@ ISOLATED = {
 }
 
 # Each stub logs its arguments. chezmoi source-path prints $CHEZMOI_SOURCE (or fails with
-# $CHEZMOI_SOURCE_FAILS) and maps a target to a source named after it; status prints the
-# status file. pre-commit fails with $PRE_COMMIT_FAILS.
+# $CHEZMOI_SOURCE_FAILS); target-path maps the fixture's modify_ source to /h/.claude.json;
+# status prints the status file. apply fails with $APPLY_FAILS, pre-commit with $PRE_COMMIT_FAILS.
 STUB = """#!/bin/sh
 echo "{name} $*" >> {log}
 case "$*" in
 source-path) [ -n "$CHEZMOI_SOURCE_FAILS" ] && exit 1; echo "$CHEZMOI_SOURCE" ;;
-*"source-path "*claude.json) echo /src/modify_private_dot_claude.json.tmpl ;;
-*"source-path "*) echo /src/dot_target ;;
+*target-path*) for a; do case "$a" in */modify_private_dot_claude.json.tmpl) echo /h/.claude.json ;; esac; done ;;
 *status*) [ -f {status} ] && cat {status} ;;
 run*) [ -n "$PRE_COMMIT_FAILS" ] && exit 1 ;;
+*apply*) [ -n "$APPLY_FAILS" ] && exit 1 ;;
 esac
 exit 0
 """
@@ -76,6 +76,7 @@ class Fixture:
         verify.chmod(0o755)
         (self.main / "home").mkdir()
         (self.main / "home/dot_zshrc").write_text("z\n")
+        (self.main / "home/modify_private_dot_claude.json.tmpl").write_text("m\n")
         git("add", ".", cwd=self.main)
         git("commit", "--quiet", "-m", "a", cwd=self.main)
         git("push", "--quiet", "origin", "HEAD:main", cwd=self.main)
@@ -285,7 +286,8 @@ def apply_uncommitted(f: Fixture, expect):
     log = f.calls()
     want = f"chezmoi-fast -S {sh(f.tree)} apply --no-tty"
     expect(want in log, f"should apply the merge with chezmoi-fast: {log}")
-    expect(index(log, "pre-commit run --all-files") < index(log, want), f"pre-commit runs first: {log}")
+    hooks = "pre-commit run --files home/dot_zshrc home/dot_new\n"
+    expect(index(log, hooks) < index(log, want), f"pre-commit checks the changed files, first: {log}")
     expect("verify-dotfiles" not in log, f"no nix build: {log}")
     expect(git("log", "-1", "--format=%s", "main", cwd=f.origin) == "a", "apply must not push")
     expect(
@@ -367,16 +369,22 @@ def apply_nix_builds(f: Fixture, expect):
 def apply_refusals(f: Fixture, expect):
     r = f.run("apply", sh(f.main))
     expect(r.returncode == 1 and "not a linked worktree" in r.stderr, f"main checkout should stop: {r.stderr}")
+    # A conflict fails chezmoi apply; the status render runs only then, to name it.
     f.status.write_text("MM /h/.claude.json\nMM /h/.zshrc\n", newline="\n")
-    r = f.run("apply", sh(f.wt))
+    r = f.run("apply", sh(f.wt), APPLY_FAILS="1")
     expect(
         r.returncode == 1 and "MM /h/.zshrc" in r.stderr and ".claude.json" not in r.stderr,
-        f"only the changed plain target should stop: {r.stderr}",
+        f"only the changed plain target should be named: {r.stderr}",
     )
-    expect(" apply" not in f.calls(), f"nothing applied: {f.calls()}")
+    expect(f"{sh(f.tree)} status" in f.calls(), f"a failed apply checks for conflicts: {f.calls()}")
+    expect(f.applied() == [] and not f.lock.exists(), f"a failed apply records nothing: {f.applied()}")
     f.status.write_text("MM /h/.claude.json\n", newline="\n")
+    r = f.run("apply", sh(f.wt), APPLY_FAILS="1")
+    expect(r.returncode == 1 and "apply failed" in r.stderr, f"a failure without a conflict says so: {r.stderr}")
+    f.reset_calls()
     r = f.run("apply", sh(f.wt))
     expect(r.returncode == 0, f"a changed modify_ target should not stop apply: {r.stderr}")
+    expect(" status" not in f.calls(), f"a successful apply renders once: {f.calls()}")
     f.reset_calls()
     r = f.run("apply", sh(f.wt), PRE_COMMIT_FAILS="1")
     expect(r.returncode == 1 and "pre-commit failed" in r.stderr, f"failed pre-commit should stop: {r.stderr}")
@@ -389,11 +397,14 @@ def apply_refusals(f: Fixture, expect):
 @scenario
 def check_validates_only(f: Fixture, expect):
     commit(f.wt, "home/dot_b")
+    git("rm", "--quiet", "home/modify_private_dot_claude.json.tmpl", cwd=f.wt)
+    git("commit", "--quiet", "-m", "rm", cwd=f.wt)
     r = f.run("check", sh(f.wt))
     expect(r.returncode == 0 and "not pushed" in r.stdout, f"check should pass: {r.stderr}")
     expect(f.origin_head() == "a", "check must not push")
     log = f.calls()
-    expect(f"chezmoi-fast -S {sh(f.wt)} apply --dry-run" in log, f"should dry-run: {log}")
+    expect("pre-commit run --files home/dot_b\n" in log, f"pre-commit checks the branch's files that exist: {log}")
+    expect(f"chezmoi-fast -S {sh(f.wt)} diff --no-pager" in log, f"should render a diff: {log}")
     expect("update" not in log and "apply --no-tty" not in log, f"check must not apply: {log}")
     (f.wt / "dirty").write_text("x")
     r = f.run("check", sh(f.wt))

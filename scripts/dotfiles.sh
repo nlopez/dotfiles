@@ -15,7 +15,9 @@
 # ~/.local/share/chezmoi) to be on a clean main with no commits over origin/main,
 # then brings it and ~ to origin/main: chezmoi update --init when origin/main is
 # ahead, chezmoi apply when only ~ differs. A target changed since chezmoi last
-# wrote it stops any run before it writes ~. start creates the worktree at
+# wrote it stops a sync, land, or abort before it writes ~; apply skips that
+# check's render, so chezmoi stops at that target with the targets before it
+# written, and apply names it. start creates the worktree at
 # $DOTFILES_WORKTREE_DIR/chezmoi.<branch> (default ~/src/.worktrees/nlopez).
 #
 # ~ holds main merged with each worktree's last apply, so sessions apply side by
@@ -29,6 +31,9 @@
 #
 # Changes that touch secrets (.age files, private data, the chezmoi config
 # template, 1Password reads) run plain chezmoi; others run chezmoi-fast.
+#
+# pre-commit runs on the files that differ from origin/main: main passed every
+# hook when it landed.
 
 set -euo pipefail
 
@@ -85,8 +90,9 @@ check_source() {
 # so apply runs it over local changes (~/.claude.json changes on every Claude
 # Code start) without prompting.
 #   check_conflicts <dir>   renders <dir>: a worktree, $INT, or "" for the configured source
+# Leaves the status in STATUS.
 check_conflicts() {
-	local status line source conflicts="" src=() hint="Capture a change you want to keep in a worktree and land it;
+	local line file conflicts="" kept="" sources=() targets src=() hint="Capture a change you want to keep in a worktree and land it;
 discard it with \`chezmoi apply --force <target>\`."
 	if [[ -n $1 ]]; then
 		src=(-S "$1")
@@ -95,12 +101,22 @@ discard it with \`chezmoi apply --force <target>\`."
 		hint="Commit a change you want to keep to the source, so that
 \`chezmoi -S $1 diff <target>\` is empty; discard it with \`chezmoi apply --force <target>\`."
 	fi
-	status="$("$CHEZMOI" ${src[@]+"${src[@]}"} status --path-style absolute)" || die "$CHEZMOI status failed"
+	STATUS="$("$CHEZMOI" ${src[@]+"${src[@]}"} status --path-style absolute)" || die "$CHEZMOI status failed"
 	while IFS= read -r line; do
-		[[ -n $line && $line != " "* ]] || continue
-		source="$("$CHEZMOI" ${src[@]+"${src[@]}"} source-path "${line:3}" 2>/dev/null || true)"
-		[[ ${source##*/} == modify_* ]] || conflicts+="$line"$'\n'
-	done <<<"$status"
+		[[ -z $line || $line == " "* ]] || conflicts+="$line"$'\n'
+	done <<<"$STATUS"
+	[[ -n $conflicts ]] || return 0
+	# One target-path call maps every modify_ source; a source-path call per target renders the whole source.
+	while IFS= read -r -d '' file; do
+		sources+=("$file")
+	done < <(find "${1:-$MAIN}/home" -name 'modify_*' -type f -print0)
+	if ((${#sources[@]})); then
+		targets="$("$CHEZMOI" ${src[@]+"${src[@]}"} target-path "${sources[@]}")" || die "$CHEZMOI target-path failed"
+		while IFS= read -r line; do
+			[[ $'\n'$targets$'\n' == *$'\n'"${line:3}"$'\n'* ]] || kept+="$line"$'\n'
+		done <<<"${conflicts%$'\n'}"
+		conflicts=$kept
+	fi
 	[[ -z $conflicts ]] || die "these targets changed since chezmoi last wrote them:
 ${conflicts%$'\n'}
 Inspect each with \`chezmoi diff <target>\`. $hint"
@@ -117,6 +133,18 @@ pick_chezmoi() {
 	else
 		echo chezmoi-fast
 	fi
+}
+
+# Runs pre-commit on $WT's files that differ from origin/main, untracked ones included.
+run_hooks() {
+	local file files=()
+	while IFS= read -r -d '' file; do
+		[[ ! -e $WT/$file && ! -L $WT/$file ]] || files+=("$file")
+	done < <(
+		git -C "$WT" diff -z --name-only origin/main
+		git -C "$WT" ls-files -z --others --exclude-standard
+	)
+	(cd "$WT" && pre-commit run --files ${files[@]+"${files[@]}"}) || die "pre-commit failed in $WT"
 }
 
 # Brings the main checkout to origin/main, and ~ to origin/main merged with the
@@ -157,14 +185,14 @@ rebase() {
 	(($(git -C "$WT" rev-list --count origin/main..HEAD))) || die "nothing to land: $BRANCH has no commits over origin/main"
 }
 
+# diff renders every target and script, so a template that breaks apply fails it.
 validate() {
-	(cd "$WT" && pre-commit run --all-files) || die "pre-commit failed in $WT"
+	run_hooks
 	if grep -qE "$NIX_PATHS" < <(git -C "$WT" diff --name-only origin/main..HEAD); then
 		"$WT/scripts/verify-dotfiles.sh" nix-build || die "the Nix profile does not build"
 	fi
 	"$CHEZMOI" -S "$WT" diff --no-pager || die "$CHEZMOI diff failed"
 	check_conflicts "$WT"
-	"$CHEZMOI" -S "$WT" apply --dry-run --no-tty >/dev/null || die "$CHEZMOI apply --dry-run failed"
 }
 
 # One run at a time writes ~ and the refs recording what it holds. The lock is a
@@ -226,8 +254,9 @@ ff_main() {
 # replaced by <snapshot>, or dropped without one. With no apply to merge,
 # chezmoi applies the main checkout, fast-forwarded to <base>; otherwise it
 # applies the merge, checked out in $INT, and main follows <base> after. A
-# conflict stops it before it writes ~. The apply of a branch no worktree has
-# checked out is dropped.
+# conflict stops it before it writes ~; with a <snapshot> (apply), chezmoi stops
+# at the changed target instead, and write_home names it. The apply of a branch
+# no worktree has checked out is dropped.
 #   write_home <base> <branch> [<snapshot>]
 write_home() {
 	local base held target ref name wt map out tree line i j rc changed others branch=$2 snapshot=${3:-}
@@ -288,7 +317,7 @@ $(printf '  %s\n' "${files[@]}")
 	if ((${#commits[@]})); then
 		checkout_tree "$target"
 		src=(-S "$INT")
-		check_conflicts "$INT"
+		[[ -n $snapshot ]] || check_conflicts "$INT"
 		if grep -qE "$NIX_PATHS" <<<"$changed"; then
 			"$INT/scripts/verify-dotfiles.sh" nix-build || die "the Nix profile does not build"
 		fi
@@ -300,11 +329,12 @@ $(printf '  %s\n' "${files[@]}")
 			init=(--init)
 		fi
 	fi
-	if ((${#commits[@]} == 0 && ${#init[@]} == 0)) && [[ -z "$("$CHEZMOI" status)" ]]; then
+	if ((${#commits[@]} == 0 && ${#init[@]} == 0)) && [[ -z $STATUS ]]; then
 		echo "dotfiles: ~ matches main"
-	else
-		"$CHEZMOI" ${src[@]+"${src[@]}"} apply ${init[@]+"${init[@]}"} --no-tty ||
-			die "$CHEZMOI ${src[*]+${src[*]} }apply failed; run \`$CHEZMOI ${src[*]+${src[*]} }status\` and resolve each conflict"
+	# --no-tty reads the overwrite prompt's answer from stdin: EOF makes a conflict fail at once.
+	elif ! "$CHEZMOI" ${src[@]+"${src[@]}"} apply ${init[@]+"${init[@]}"} --no-tty </dev/null; then
+		[[ -z $snapshot ]] || check_conflicts "$INT"
+		die "$CHEZMOI ${src[*]+${src[*]} }apply failed; run \`$CHEZMOI ${src[*]+${src[*]} }status\` and resolve each conflict"
 	fi
 	if [[ -n $snapshot ]]; then
 		git -C "$MAIN" update-ref "$SNAPSHOTS/$branch" "$snapshot"
@@ -366,7 +396,7 @@ cmd_apply() {
 	local snap
 	load_worktree "$@"
 	check_source
-	(cd "$WT" && pre-commit run --all-files) || die "pre-commit failed in $WT"
+	run_hooks
 	snap="$(snapshot)"
 	write_home main "$BRANCH" "$snap"
 	echo "dotfiles: applied $WT ($BRANCH) to ~ with $CHEZMOI"

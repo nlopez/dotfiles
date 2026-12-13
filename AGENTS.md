@@ -10,8 +10,9 @@ This repo configures home machines. **No PRs** on nlopez/dotfiles: changes land 
    a linked worktree (`claude-freehand` starts sessions in one), work there: run `scripts/dotfiles.sh sync` and rebase onto
    `origin/main` instead of creating another worktree.
 2. **Iterate**: run every command from the worktree. `scripts/dotfiles.sh apply <worktree>` applies
-   its changes, committed or not, to `~`: it runs `pre-commit`, a Nix profile build when Nix packages
-   or kinds change, and a conflict check first. Don't run raw `chezmoi apply` from a worktree. `~` holds
+   its changes, committed or not, to `~`: it runs `pre-commit` on the changed files and a Nix profile build
+   when Nix packages or kinds change first, and names the target when a local change stops chezmoi.
+   Don't run raw `chezmoi apply` from a worktree. `~` holds
    `main` merged with every session's last apply, so applies don't undo each other; an apply whose
    changes overlap another session's stops before writing `~`: rebase onto that branch or wait for it to
    land or abort. Use `scripts/verify-dotfiles.sh` for sandbox renders and fleet checks.
