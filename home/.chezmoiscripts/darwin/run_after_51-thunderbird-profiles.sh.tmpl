@@ -1,0 +1,29 @@
+{{- /* Copies .chezmoitemplates/thunderbird/user.js into every Thunderbird
+   profile. Profile directory names are random per machine, so it can't be a
+   plain target file.
+   Renders empty (chezmoi skips it) when every profile already matches. */ -}}
+{{- /* shortcut: only profiles under Profiles/, not ones profiles.ini points elsewhere (IsRelative=0); parse profiles.ini if that ever happens. */ -}}
+{{- $want := include ".chezmoitemplates/thunderbird/user.js" }}
+{{- $pending := list }}
+{{- range glob (joinPath .chezmoi.homeDir "Library/Thunderbird/Profiles/*") }}
+{{-   if (stat .).isDir }}
+{{-     $path := joinPath . "user.js" }}
+{{-     if or (not (stat $path)) (ne (include $path) $want) }}
+{{-       $pending = append $pending $path }}
+{{-     end }}
+{{-   end }}
+{{- end }}
+{{- if $pending -}}
+#!/bin/bash
+
+# Writes .chezmoitemplates/thunderbird/user.js into Thunderbird profiles.
+
+set -euo pipefail
+{{ range $pending }}
+cat > {{ quote . }} <<'CHEZMOI_EOF'
+{{ $want }}CHEZMOI_EOF
+echo "thunderbird: wrote {{ . }}"
+{{- end }}
+# Thunderbird reads user.js only at startup.
+if pgrep -xq thunderbird; then printf '\033[38;5;208m==> thunderbird: restart Thunderbird to apply user.js\033[0m\n' >&2; fi
+{{- end }}

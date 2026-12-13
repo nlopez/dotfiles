@@ -1,0 +1,50 @@
+# Copies .chezmoitemplates/thunderbird/user.js into every Thunderbird profile
+# listed in profiles.ini, including scoop's profile outside Profiles\. Profile
+# directory names are random per machine, so it can't be a plain target file.
+$ErrorActionPreference = 'Stop'
+$root = Join-Path $env:APPDATA 'Thunderbird'
+$ini = Join-Path $root 'profiles.ini'
+if (-not (Test-Path $ini)) {
+  return
+}
+
+$want = @'
+{{ include ".chezmoitemplates/thunderbird/user.js" }}
+'@
+
+# Each [ProfileN] section has Path= and IsRelative= (relative to $root).
+$profiles = @()
+$section = $null
+foreach ($line in Get-Content $ini) {
+  if ($line -match '^\[(.+)\]$') {
+    $section = $null
+    if ($Matches[1] -like 'Profile*') {
+      $section = @{}
+      $profiles += $section
+    }
+  } elseif ($section -and $line -match '^(\w+)=(.*)$') {
+    $section[$Matches[1]] = $Matches[2]
+  }
+}
+
+$wrote = $false
+foreach ($p in $profiles) {
+  $dir = $p.Path -replace '/', '\'
+  if ($p.IsRelative -eq '1') {
+    $dir = Join-Path $root $dir
+  }
+  if (-not (Test-Path $dir -PathType Container)) {
+    continue
+  }
+  $path = Join-Path $dir 'user.js'
+  if ((Test-Path $path) -and ([IO.File]::ReadAllText($path) -ceq $want)) {
+    continue
+  }
+  [IO.File]::WriteAllText($path, $want)
+  "thunderbird: wrote $path"
+  $wrote = $true
+}
+# Thunderbird reads user.js only at startup.
+if ($wrote -and (Get-Process thunderbird -ErrorAction SilentlyContinue)) {
+  [Console]::Error.WriteLine("$([char]27)[38;5;208m==> thunderbird: restart Thunderbird to apply user.js$([char]27)[0m")
+}
