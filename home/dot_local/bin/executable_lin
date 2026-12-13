@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+  cat >&2 <<'EOF'
+usage: lin [-p|--print] [DES-NN | NN]
+Open (or print) the Linear issue URL for the current Rex window, Rex session, or git branch.
+EOF
+  exit 2
+}
+
+print_only=0
+arg=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -p|--print) print_only=1 ;;
+    -h|--help) usage ;;
+    -*) usage ;;
+    *)
+      if [ -n "$arg" ]; then
+        usage
+      fi
+      arg="$1"
+      ;;
+  esac
+  shift
+done
+
+extract_des_id() {
+  local text="${1:-}"
+  if [[ "$text" =~ ([Dd][Ee][Ss]-[0-9]+) ]]; then
+    printf '%s\n' "${BASH_REMATCH[1]^^}"
+    return 0
+  fi
+  return 1
+}
+
+issue_id=""
+if [ -n "$arg" ]; then
+  if [[ "$arg" =~ ^[0-9]+$ ]]; then
+    issue_id="DES-$arg"
+  elif ! issue_id="$(extract_des_id "$arg")"; then
+    echo "lin: invalid issue identifier: $arg" >&2
+    exit 1
+  fi
+else
+  if command -v rex >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
+    if whoami_json="$(rex whoami --json 2>/dev/null)"; then
+      window_id="$(jq -r '.window_id // empty' <<<"$whoami_json")"
+      session_id="$(jq -r '.session_id // empty' <<<"$whoami_json")"
+      if [ -n "$window_id" ]; then
+        window_label="$(rex window inspect "$window_id" --json 2>/dev/null | jq -r '.label // empty' || true)"
+        issue_id="$(extract_des_id "$window_label" || true)"
+      fi
+      if [ -z "$issue_id" ] && [ -n "$session_id" ]; then
+        session_label="$(rex session inspect "$session_id" --json 2>/dev/null | jq -r '.label // empty' || true)"
+        issue_id="$(extract_des_id "$session_label" || true)"
+      fi
+    fi
+  fi
+  if [ -z "$issue_id" ] && command -v git >/dev/null 2>&1; then
+    branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
+    issue_id="$(extract_des_id "$branch" || true)"
+  fi
+fi
+
+if [ -z "$issue_id" ]; then
+  echo "lin: no DES-NN found in Rex window, Rex session, or git branch" >&2
+  exit 1
+fi
+
+url="https://linear.app/desertbluffs/issue/$issue_id"
+printf '%s\n' "$url"
+
+if [ "$print_only" -eq 1 ]; then
+  exit 0
+fi
+
+if [ -n "${REX_BLOCK:-}" ] && command -v rex >/dev/null 2>&1; then
+  rex open "$url"
+elif command -v open >/dev/null 2>&1; then
+  open "$url"
+elif command -v xdg-open >/dev/null 2>&1; then
+  xdg-open "$url"
+else
+  echo "lin: no opener found (rex open / open / xdg-open)" >&2
+  exit 1
+fi
