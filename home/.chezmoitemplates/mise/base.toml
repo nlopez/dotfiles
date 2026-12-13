@@ -1,4 +1,5 @@
-# Every host: tools with no nixpkgs package. Everything else comes from Nix
+# Every host: tools nixpkgs lacks, or packages with a build these hosts can't
+# use (the atuin fork below). Everything else comes from Nix
 # (.chezmoidata/nix.yaml). Homebrew is the last resort (GUI apps and tools
 # mise cannot install).
 #
@@ -12,7 +13,7 @@
 # binary (dot_local/bin/symlink_atuin.tmpl): agent hooks and the systemd unit
 # call that path, and it skips a shim on every command. Shell init lives in
 # dot_config/zsh/dot_zshrc.tmpl; `atuin login` stays manual.
-"github:nlopez/atuin" = "18.26.0-nlopez.1"
+"github:nlopez/atuin" = "18.28.0-nlopez.1"
 # Abbreviation expansion in zsh; not in nixpkgs. It runs on every space, so
 # ~/.local/bin/zabrze links to the binary instead of a shim.
 "github:Ryooooooga/zabrze" = "0.7.3"
