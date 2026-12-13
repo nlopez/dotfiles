@@ -9,16 +9,19 @@ means the host already matches the declared set, and the script renders empty.
   package-plan.py mise <declared-json> <mise> <global-config>
   package-plan.py brew <brew> <cleanup: true|false>   (Brewfile on stdin)
 
-Every subcommand is read-only.
+Every subcommand leaves the host as it is; brew caches its plan in ~/.cache/dotfiles.
 """
 
 from __future__ import annotations
 
+import contextlib
+import hashlib
 import json
 import os
 import re
 import subprocess
 import sys
+import tempfile
 
 NIX_MANIFEST = ".dotfiles-manifest.json"
 
@@ -84,6 +87,46 @@ def brew(brew_bin: str, cleanup: str) -> list[str]:
     if not os.access(brew_bin, os.X_OK):
         return []
     brewfile = sys.stdin.read()
+    # Each render would spend seconds in `brew bundle`: reuse the last plan while
+    # the Brewfile and the installed set (the directories installs and removals
+    # change) stay the same.
+    key = brew_state_key(brew_bin, cleanup, brewfile)
+    cache = os.path.join(
+        os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "dotfiles", "brew-plan.json"
+    )
+    try:
+        with open(cache) as f:
+            cached = json.load(f)
+        if cached["key"] == key:
+            return cached["lines"]
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    lines = brew_plan(brew_bin, cleanup, brewfile)
+    os.makedirs(os.path.dirname(cache), exist_ok=True)
+    with tempfile.NamedTemporaryFile("w", dir=os.path.dirname(cache), delete=False) as f:
+        json.dump({"key": key, "lines": lines}, f)
+    os.replace(f.name, cache)
+    return lines
+
+
+def brew_state_key(brew_bin: str, cleanup: str, brewfile: str) -> str:
+    """Hash brew_plan's inputs. Installing or removing a tap, formula, cask, or app changes a directory listed here."""
+    prefix = os.path.dirname(os.path.dirname(brew_bin))
+    taps = os.path.join(prefix, "Library", "Taps")
+    dirs = [os.path.join(prefix, "Cellar"), os.path.join(prefix, "Caskroom"), taps, "/Applications"]
+    with contextlib.suppress(OSError):
+        dirs += sorted(entry.path for entry in os.scandir(taps) if entry.is_dir())
+    h = hashlib.sha256("\0".join([brew_bin, cleanup, brewfile]).encode())
+    for d in dirs:
+        try:
+            stamp = os.stat(d).st_mtime_ns
+        except OSError:
+            stamp = None
+        h.update(f"\0{d}\0{stamp}".encode())
+    return h.hexdigest()
+
+
+def brew_plan(brew_bin: str, cleanup: str, brewfile: str) -> list[str]:
     lines = []
     check = run([brew_bin, "bundle", "check", "--verbose", "--no-upgrade", "--file=-"], brewfile, stderr=True)
     for m in re.finditer(r"^→ (\S+) (\S+) needs to be installed", check, re.M):

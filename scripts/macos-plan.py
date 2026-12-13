@@ -22,6 +22,7 @@ import os
 import plistlib
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 # Processes that must restart to pick up a domain's changes.
@@ -151,18 +152,22 @@ def installed_apps(bundle_ids: set[str]) -> set[str]:
 
 
 def handlers_drift(declared: dict[str, dict[str, str]]) -> list[tuple[str, str, str | None, str]]:
+    entries = [
+        (kind, target, want) for kind in ("types", "schemes") for target, want in (declared.get(kind) or {}).items()
+    ]
+    # One duti process per target: run them, and the installed-app lookup, side by side.
+    with ThreadPoolExecutor(max_workers=16) as pool:
+        lookup = pool.submit(installed_apps, {want for _, _, want in entries})
+        haves = list(pool.map(current_handler, [target for _, target, _ in entries]))
+        installed = lookup.result()
     drift = []
-    wanted = {want for kind in ("types", "schemes") for want in (declared.get(kind) or {}).values()}
-    installed = installed_apps(wanted)
-    for kind in ("types", "schemes"):
-        for target, want in (declared.get(kind) or {}).items():
-            # Apps a host does not install (e.g. home-only casks) cannot be set there.
-            if want not in installed:
-                continue
-            have = current_handler(target)
-            # LaunchServices stores bundle IDs lowercased.
-            if (have or "").lower() != want.lower():
-                drift.append((kind, target, have, want))
+    for (kind, target, want), have in zip(entries, haves, strict=True):
+        # Apps a host does not install (e.g. home-only casks) cannot be set there.
+        if want not in installed:
+            continue
+        # LaunchServices stores bundle IDs lowercased.
+        if (have or "").lower() != want.lower():
+            drift.append((kind, target, have, want))
     return drift
 
 
