@@ -1,0 +1,74 @@
+# Managed by chezmoi - source: home/Documents/WindowsPowerShell/zabrze.ps1.tmpl
+# zabrze-style abbreviation expansion for PSReadLine; the profile runs it.
+# ASCII only: Windows PowerShell 5.1 reads a file without a BOM in the ANSI
+# code page.
+#
+#   Space        expand the word before the cursor, then insert a space (none
+#                when the cursor lands on the snippet's placeholder)
+#   Enter        expand, then run the line
+#   Shift+Space  insert a space without expanding
+#
+# Same rules as zabrze: a trigger expands only as the whole word before the
+# cursor, and only in command position (after the start of the line or
+# ; | & ( { or a newline) unless the snippet is global.
+
+# The abbreviations zsh's zabrze expands: .chezmoidata/aliases.yaml. One whose
+# command was not on PATH when chezmoi rendered this file is left out, as a
+# zabrze `if` would.
+$snippets = @(
+{{- range .aliases }}{{ if lookPath (.cmd | splitList " " | first) }}
+    @{ Trigger = '{{ .name | replace "'" "''" }}'; Snippet = '{{ .cmd | replace "'" "''" }}'; Cursor = '{{ index . "cursor" | default "{}" | replace "'" "''" }}'; Global = ${{ index . "global" | default false }} }
+{{- end }}{{ end }}
+)
+foreach ($s in $snippets) {
+    # Left and Right of the cursor placeholder; Right is $null without one.
+    $s.Left, $s.Right = $s.Snippet.Split([string[]]@($s.Cursor), 2, [StringSplitOptions]::None)
+}
+$separators = [char[]]";|&({`n"
+$blank = [char[]]" `t"
+
+# Expands the trigger before the cursor; $true when the cursor was left on a
+# placeholder.
+$expand = {
+    $line = $null
+    $cursor = $null
+    [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$line, [ref]$cursor)
+    $lbuffer = $line.Substring(0, $cursor)
+    $command = $lbuffer.Substring($lbuffer.LastIndexOfAny($separators) + 1).TrimStart()
+    $argStart = $command.LastIndexOfAny($blank) + 1
+    $trigger = $command.Substring($argStart)
+    if (-not $trigger) { return $false }
+    foreach ($s in $snippets) {
+        if ($s.Trigger -cne $trigger -or -not ($s.Global -or $argStart -eq 0)) { continue }
+        $start = $cursor - $trigger.Length
+        [Microsoft.PowerShell.PSConsoleReadLine]::Replace($start, $trigger.Length, $s.Left + $s.Right)
+        [Microsoft.PowerShell.PSConsoleReadLine]::SetCursorPosition($start + $s.Left.Length)
+        return $null -ne $s.Right
+    }
+    $false
+}.GetNewClosure()
+
+# Text pasted into Windows Terminal arrives as keystrokes; keys still queued
+# behind this one mean a paste (or typeahead), which zabrze's bracketed paste
+# would leave unexpanded. PSReadLine reads ahead into its private _queuedKeys.
+$psrl = [Microsoft.PowerShell.PSConsoleReadLine]
+$singletonField = $psrl.GetField('_singleton', [Reflection.BindingFlags]'NonPublic,Static')
+$queuedKeys = $psrl.GetField('_queuedKeys', [Reflection.BindingFlags]'NonPublic,Instance')
+$queue = $null
+if ($singletonField -and $queuedKeys) { $queue = $queuedKeys.GetValue($singletonField.GetValue($null)) }
+$pending = {
+    [Console]::KeyAvailable -or ($null -ne $queue -and $queue.Count -gt 0)
+}.GetNewClosure()
+
+Set-PSReadLineKeyHandler -Chord Spacebar -BriefDescription 'zabrze: expand and insert space' -ScriptBlock {
+    if ((& $pending) -or -not (& $expand)) {
+        [Microsoft.PowerShell.PSConsoleReadLine]::Insert(' ')
+    }
+}.GetNewClosure()
+Set-PSReadLineKeyHandler -Chord Enter -BriefDescription 'zabrze: expand and accept line' -ScriptBlock {
+    if (-not (& $pending)) { [void](& $expand) }
+    [Microsoft.PowerShell.PSConsoleReadLine]::AcceptLine()
+}.GetNewClosure()
+Set-PSReadLineKeyHandler -Chord Shift+Spacebar -BriefDescription 'zabrze: insert space' -ScriptBlock {
+    [Microsoft.PowerShell.PSConsoleReadLine]::Insert(' ')
+}

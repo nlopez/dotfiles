@@ -10,3 +10,8 @@
 if ((Get-Module PSReadLine) -and (Get-Command atuin -ErrorAction Ignore)) {
     atuin init powershell | Out-String | Invoke-Expression
 }
+
+# zabrze-style abbreviations, the ones zsh expands, on Space and Enter.
+if (Get-Module PSReadLine) {
+    & "$PSScriptRoot\zabrze.ps1"
+}

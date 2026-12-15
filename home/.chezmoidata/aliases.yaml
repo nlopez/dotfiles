@@ -1,5 +1,6 @@
 # Shell abbreviations/aliases — single source of truth for zabrze
-# (~/.config/zabrze/config.toml).
+# (~/.config/zabrze/config.toml) and its Windows PowerShell counterpart
+# (Documents/WindowsPowerShell/zabrze.ps1).
 #
 # Complex snippets that use shell expansion (gcd, groot) are NOT listed here;
 # they remain as static TOML in the zabrze config template.
