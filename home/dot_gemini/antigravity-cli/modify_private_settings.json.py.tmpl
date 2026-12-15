@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-# Managed by chezmoi — source: home/dot_gemini/antigravity-cli/modify_private_settings.json.tmpl
+# Managed by chezmoi — source: home/dot_gemini/antigravity-cli/modify_private_settings.json.py.tmpl
+# The .py suffix runs this with python3 (chezmoi drops .py from the target):
+# Windows can't run a script by its shebang.
 # ⚠️  DO NOT EDIT ~/.gemini/antigravity-cli/settings.json for these keys; they
 #     are reset on every `chezmoi apply`. All other keys are left untouched.
 #
@@ -37,7 +39,12 @@ current["statusLine"] = {
 # (empty before a conversation has one so Rex falls back to Antigravity + cwd).
 current["title"] = {
     "type": "command",
+{{- if eq .chezmoi.os "windows" }}
+    # Go's exec.Command("cmd", "/c", ...) escapes embedded " as \", so avoid quotes and escape | and > with ^.
+    "command": "jq -r .conversation_title^|strings^|select(length^>0)",
+{{- else }}
     "command": "{{ includeTemplate "nix-profile" . }}/bin/jq -r '.conversation_title | strings | select(length > 0)'",
+{{- end }}
 }
 
 current["useTerminalCursor"] = True
@@ -45,7 +52,10 @@ current["useTerminalCursor"] = True
 # The default, "request-review", prompts before every tool call.
 current["toolPermission"] = "always-proceed"
 
-TRUSTED_DIRS = json.loads(base64.b64decode("{{ includeTemplate "trusted-dirs.tmpl" . | b64enc }}").decode())
+TRUSTED_DIRS = [
+    os.path.normpath(p)
+    for p in json.loads(base64.b64decode("{{ includeTemplate "trusted-dirs.tmpl" . | b64enc }}").decode())
+]
 desired_trust = list(TRUSTED_DIRS) + list(iter_trusted_repos(TRUSTED_DIRS))
 
 existing_trust = [

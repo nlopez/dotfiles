@@ -8,6 +8,7 @@ import {
   delegateStatusLines,
   fmtElapsed,
   fmtTokens,
+  formatQuotaOrCost,
   runCli,
   truncateAnsi,
   visibleWidth,
@@ -17,10 +18,11 @@ const ANSI = /\x1b\[[0-9;]*m/g;
 const plain = (s: string): string => s.replace(ANSI, "");
 const NOW = 1_800_000_000_000;
 const AGY = { product: "antigravity" };
+const OTHER_ALIVE_PID = process.platform === "win32" ? process.ppid : 1;
 
 /** A PID that has exited, so process.kill(pid, 0) fails with ESRCH. */
 function deadPid(): number {
-  const r = spawnSync("true");
+  const r = spawnSync(process.execPath, ["-e", ""]);
   assert.ok(r.pid && r.pid > 0);
   return r.pid;
 }
@@ -128,7 +130,7 @@ describe("delegateStatusLines", () => {
     write(
       "2.json",
       state({
-        pid: 1,
+        pid: OTHER_ALIVE_PID,
         name: "other",
         started_at: NOW - 60_000,
         turn: 3,
@@ -158,17 +160,21 @@ describe("delegateStatusLines", () => {
 
   it("sorts by start time, then pid, and counts EPERM pids as alive", () => {
     // Both file-name assignments, so directory order can't produce the pid order by itself.
-    for (const [pid1File, selfFile] of [
+    for (const [otherFile, selfFile] of [
       ["b.json", "c.json"],
       ["c.json", "b.json"],
     ]) {
       reset();
       write("a.json", state({ name: "late", started_at: NOW - 10_000 }));
-      write(pid1File, state({ pid: 1, name: "tie-pid-1", started_at: NOW - 60_000 }));
+      write(otherFile, state({ pid: OTHER_ALIVE_PID, name: "tie-other", started_at: NOW - 60_000 }));
       write(selfFile, state({ name: "tie-self", started_at: NOW - 60_000 }));
       write("d.json", state({ name: "early", started_at: NOW - 90_000 }));
       const names = delegateStatusLines(AGY, 0, NOW).map((l) => plain(l).split(" · ")[0]);
-      assert.deepEqual(names, ["delegate early", "delegate tie-pid-1", "delegate tie-self", "delegate late"]);
+      const tied =
+        OTHER_ALIVE_PID < process.pid
+          ? ["delegate tie-other", "delegate tie-self"]
+          : ["delegate tie-self", "delegate tie-other"];
+      assert.deepEqual(names, ["delegate early", ...tied, "delegate late"]);
     }
   });
 
@@ -239,5 +245,41 @@ describe("delegateStatusLines", () => {
     assert.equal(lines.length, 2);
     assert.ok(lines[0].includes("Gemini"));
     assert.match(plain(lines[1]), /^delegate feat-x · \S+ · turn 4 · 1\.2M tok · Edit$/);
+  });
+});
+
+describe("formatQuotaOrCost", () => {
+  it("strips gemini- prefix when only gemini buckets are present", () => {
+    const out = formatQuotaOrCost({
+      quota: {
+        "gemini-weekly": { remaining_fraction: 0.75, reset_in_seconds: 86_400 + 7_200 },
+        "gemini-5h": { remaining_fraction: 0.9, reset_in_seconds: 3_600 + 300 },
+      },
+    });
+    assert.equal(plain(out), "5h 10% ↻1h05m · 7d 25% ↻1d2h");
+  });
+
+  it("keeps prefixes and sorts gemini before 3p, 5h before 7d for multi-family quotas", () => {
+    const out = formatQuotaOrCost({
+      quota: {
+        "3p-weekly": { remaining_fraction: 0.8, reset_in_seconds: 172_800 },
+        "gemini-weekly": { remaining_fraction: 0.99, reset_in_seconds: 518_400 },
+        "3p-5h": { remaining_fraction: 1, reset_in_seconds: 14_400 },
+        "gemini-5h": { remaining_fraction: 0.95, reset_in_seconds: 10_800 },
+      },
+    });
+    assert.equal(plain(out), "gemini 5h 5% ↻3h00m · gemini 7d 1% ↻6d0h · 3p 5h 0% ↻4h00m · 3p 7d 20% ↻2d0h");
+  });
+
+  it("skips disabled buckets, formats remaining_amount, and falls back to reset_time", () => {
+    const futureIso = new Date(Date.now() + 7_250_000).toISOString();
+    const out = formatQuotaOrCost({
+      quota: {
+        "gemini-5h": { remaining_fraction: 0.5, disabled: true, reset_in_seconds: 60 },
+        "3p-weekly": { remaining_fraction: 0.5, reset_time: futureIso },
+        credits: { remaining_amount: 42.5 },
+      },
+    });
+    assert.match(plain(out), /^3p 7d 50% ↻2h0[01]m · credits 42\.5$/);
   });
 });

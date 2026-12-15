@@ -1,11 +1,11 @@
 import os
 
-WORKTREE_ROOT = os.path.expanduser("~/src/.worktrees") + os.sep
+WORKTREE_ROOT = os.path.normpath(os.path.expanduser("~/src/.worktrees")) + os.sep
 
 
 def iter_trusted_repos(roots, include_bare=False):
     for root in roots:
-        if "/.worktrees/" in root or not os.path.isdir(root):
+        if f"{os.sep}.worktrees{os.sep}" in root or "/.worktrees/" in root or not os.path.isdir(root):
             continue
         try:
             names = sorted(os.listdir(root))

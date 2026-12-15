@@ -1,4 +1,5 @@
 import os
+import re
 
 
 def sync_permissions(current, spec, mcp_tools, mcp_rule):
@@ -14,7 +15,11 @@ def sync_permissions(current, spec, mcp_tools, mcp_rule):
     ]
 
     def expand(rule):
-        return rule.replace("(~/", "(" + home + "/")
+        return re.sub(
+            r"\(~/([^)]*)\)",
+            lambda m: f"({os.path.normpath(os.path.join(home, m.group(1)))})",
+            rule,
+        )
 
     retired = {expand(r) for r in spec.get("retired") or []}
     permissions = current.get("permissions")

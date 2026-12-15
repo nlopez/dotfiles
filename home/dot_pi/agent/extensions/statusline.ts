@@ -277,7 +277,7 @@ export function locationInfo(
     try {
       realHome = realpathSync(realHome);
     } catch {}
-    const name = realCwd === realHome ? "~" : basename(cwd.replace(/\/+$/, "")) || "/";
+    const name = realCwd === realHome ? "~" : basename(cwd.replace(/[\\/]+$/, "")) || "/";
     return { text: name, common: "", branch: "" };
   }
 
@@ -289,7 +289,7 @@ export function locationInfo(
       : Boolean(branch && gitOutSync(cwd, ["--no-optional-locks", "status", "--porcelain", "--untracked-files=no"]));
   const mark = branch && isDirty ? "*" : "";
   const realCwd = existingRealpath(cwd) ?? toplevel;
-  const rel = realCwd.startsWith(toplevel + sep) ? relative(toplevel, realCwd) : "";
+  const rel = realCwd.startsWith(toplevel + sep) ? relative(toplevel, realCwd).replaceAll("\\", "/") : "";
 
   if (!isWorktree) {
     const repo = basename(toplevel) || "/";
