@@ -14,6 +14,7 @@ scoop:
   # 1Password CLI (op).
   - 1password-cli
   - 7zip
+  - grep
   # Google Antigravity's agent CLI (agy).
   - antigravity-cli
   # Shell history synced with the other machines; upstream's build, as its
