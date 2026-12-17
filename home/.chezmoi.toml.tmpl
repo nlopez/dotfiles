@@ -94,6 +94,14 @@ useBuiltinAge = false
   args    = ["--new-window", "--wait"]
 {{- end }}
 
+{{- if $windows }}
+# Default on Windows is $COMSPEC (cmd.exe); use PowerShell when `chezmoi cd`
+# is invoked directly without the PowerShell profile's wrapper.
+[cd]
+  command = "powershell.exe"
+  args    = ["-NoLogo"]
+{{- end }}
+
 # `chezmoi diff` and `chezmoi status` show target file changes only; scripts
 # would print their whole contents, or an R line, on every run.
 [diff]

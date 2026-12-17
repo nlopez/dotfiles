@@ -2,6 +2,12 @@
 # Windows PowerShell 5.1's profile. ASCII only: 5.1 reads a file without a BOM
 # in the ANSI code page.
 
+# Emacs keybindings (Ctrl+U, Ctrl+A/E, Ctrl+K, Ctrl+W, etc.) to match zsh's
+# bindkey -e. Set before atuin and zabrze so their bindings layer on top.
+if (Get-Module PSReadLine) {
+    Set-PSReadLineOption -EditMode Emacs
+}
+
 # atuin (scoop) records each command in its synced history and binds Ctrl+R
 # and Up to its search. Config: ~/.config/atuin/config.toml. Only where the
 # console host loaded PSReadLine, which atuin's integration hooks: hosts that
@@ -14,4 +20,27 @@ if ((Get-Module PSReadLine) -and (Get-Command atuin -ErrorAction Ignore)) {
 # zabrze-style abbreviations, the ones zsh expands, on Space and Enter.
 if (Get-Module PSReadLine) {
     & "$PSScriptRoot\zabrze.ps1"
+}
+
+# `chezmoi cd` opens a subshell (cmd.exe by default on Windows, and Scoop's
+# shim can exit on Ctrl+C leaving the subshell attached to this console);
+# cd in this shell instead, matching zsh's wrapper.
+function chezmoi {
+    $exe = (Get-Command -Name chezmoi -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+    if ($args.Count -ge 1 -and $args[0] -eq 'cd' -and $args.Count -le 2 -and ($args.Count -eq 1 -or -not ($args[1] -like '-*'))) {
+        if ($args.Count -eq 1) {
+            $data = & $exe data --format json
+            if ($LASTEXITCODE -ne 0) { return }
+            $dir = ($data | Out-String | ConvertFrom-Json).chezmoi.workingTree
+        } else {
+            $dir = & $exe source-path $args[1]
+            if ($LASTEXITCODE -ne 0) { return }
+            if (Test-Path -LiteralPath $dir -PathType Leaf) {
+                $dir = Split-Path -Parent $dir
+            }
+        }
+        if ($dir) { Set-Location -LiteralPath $dir }
+    } else {
+        & $exe @args
+    }
 }
