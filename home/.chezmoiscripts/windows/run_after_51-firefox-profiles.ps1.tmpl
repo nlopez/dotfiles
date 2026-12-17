@@ -40,6 +40,91 @@ foreach ($line in Get-Content $ini) {
 
 $firefoxRunning = [bool](Get-Process firefox -ErrorAction SilentlyContinue)
 $wrote = $false
+
+# Keep Scoop's persisted profile as the default across `scoop update firefox`
+# (which changes the versioned app dir and triggers Firefox's per-install hash).
+$scoopProfile = Join-Path $env:USERPROFILE 'scoop\persist\firefox\profile'
+$hasScoopProfile = (Test-Path $scoopProfile -PathType Container) -and [bool]($profiles | Where-Object { ($_.Path -replace '/', '\') -ieq $scoopProfile })
+if ($hasScoopProfile) {
+  if ([Environment]::GetEnvironmentVariable('MOZ_LEGACY_PROFILES', 'User') -ne '1') {
+    [Environment]::SetEnvironmentVariable('MOZ_LEGACY_PROFILES', '1', 'User')
+    'firefox: set MOZ_LEGACY_PROFILES=1 to keep Scoop profile across updates'
+  }
+
+  $iniRaw = [IO.File]::ReadAllText($ini)
+  $iniLines = $iniRaw -split "`r?`n"
+  if ($iniLines.Count -gt 0 -and $iniLines[-1] -eq '') {
+    $iniLines = $iniLines[0..($iniLines.Count - 2)]
+  }
+  $secName = $null
+  $secIsScoop = $false
+  $secHasDefault = $false
+  $outLines = [System.Collections.Generic.List[string]]::new()
+  foreach ($line in $iniLines) {
+    if ($line -match '^\[(.+)\]$') {
+      if ($secName -like 'Profile*' -and $secIsScoop -and -not $secHasDefault) {
+        $outLines.Add('Default=1')
+      }
+      $secName = $Matches[1]
+      $secIsScoop = $false
+      $secHasDefault = $false
+      $outLines.Add($line)
+    } elseif ($secName -like 'Install*' -and $line -match '^Default=') {
+      $outLines.Add("Default=$scoopProfile")
+    } elseif ($secName -like 'Profile*') {
+      if ($line -match '^Path=(.*)$' -and (($Matches[1] -replace '/', '\') -ieq $scoopProfile)) {
+        $secIsScoop = $true
+      }
+      if ($line -match '^Default=') {
+        if ($secIsScoop) {
+          $secHasDefault = $true
+          $outLines.Add('Default=1')
+        }
+        continue
+      }
+      $outLines.Add($line)
+    } else {
+      $outLines.Add($line)
+    }
+  }
+  if ($secName -like 'Profile*' -and $secIsScoop -and -not $secHasDefault) {
+    $outLines.Add('Default=1')
+  }
+  $wantIni = ($outLines -join "`r`n") + "`r`n"
+  if ($iniRaw -cne $wantIni) {
+    [IO.File]::WriteAllText($ini, $wantIni)
+    "firefox: set default profile in $ini to $scoopProfile"
+    $wrote = $true
+  }
+
+  $installsIni = Join-Path $root 'installs.ini'
+  if (Test-Path $installsIni) {
+    $instRaw = [IO.File]::ReadAllText($installsIni)
+    $instLines = $instRaw -split "`r?`n"
+    if ($instLines.Count -gt 0 -and $instLines[-1] -eq '') {
+      $instLines = $instLines[0..($instLines.Count - 2)]
+    }
+    $inSec = $false
+    $outInst = [System.Collections.Generic.List[string]]::new()
+    foreach ($line in $instLines) {
+      if ($line -match '^\[(.+)\]$') {
+        $inSec = $true
+        $outInst.Add($line)
+      } elseif ($inSec -and $line -match '^Default=') {
+        $outInst.Add("Default=$scoopProfile")
+      } else {
+        $outInst.Add($line)
+      }
+    }
+    $wantInst = ($outInst -join "`r`n") + "`r`n"
+    if ($instRaw -cne $wantInst) {
+      [IO.File]::WriteAllText($installsIni, $wantInst)
+      "firefox: set default profile in $installsIni to $scoopProfile"
+      $wrote = $true
+    }
+  }
+}
+
 foreach ($p in $profiles) {
   $dir = $p.Path -replace '/', '\'
   if ($p.IsRelative -eq '1') {
