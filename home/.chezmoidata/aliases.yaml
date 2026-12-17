@@ -27,6 +27,9 @@ aliases:
 - {name: cdiff, cmd: "chezmoi diff"}
 - {name: wtc, cmd: "wt switch -x claude --create"}
 - {name: wtp, cmd: "wt switch -x pi --create"}
+# Pi in orchestrator mode: plans on gemini-4-neon and delegates each step to the
+# implementer subagent profile (gemini-4-hydrogen), like agy's orchestrator mode.
+- {name: pio, cmd: "pi --model google-ai-ultra/gemini-4-neon:high --append-system-prompt $HOME/.pi/agent/orchestrator.md"}
 - {name: k, cmd: "kubectl"}
 - {name: kd, cmd: "kubectl describe"}
 - {name: kdp, cmd: "kubectl describe pod"}
