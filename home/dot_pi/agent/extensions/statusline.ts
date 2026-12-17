@@ -395,6 +395,49 @@ function cmpBucket(a: [string, Record<string, any>], b: [string, Record<string, 
   return ka[0] - kb[0] || ka[1] - kb[1] || ka[2].localeCompare(kb[2]);
 }
 
+const GOOGLE_ULTRA_QUOTA_URL = "https://generativelanguage.googleapis.com/v1alpha:getUsagePerUserQuota";
+const GOOGLE_QUOTA_TTL_MS = 60_000;
+const GOOGLE_QUOTA_TURN_COOLDOWN_MS = 10_000;
+
+export function formatGoogleUltraQuota(data: unknown, now = Date.now()): string {
+  const rec = asRecord(data);
+  if (!isNumber(rec.remainingPercentage)) return "";
+  const remaining = Math.max(0, Math.min(100, rec.remainingPercentage));
+  const usedPct = Math.max(0, Math.min(100, 100 - remaining));
+  const pctStr = usedPct > 0 && usedPct < 10 ? usedPct.toFixed(1).replace(/\.0$/, "") : String(Math.round(usedPct));
+  let out = `${c(DIM, "sub ")}${pctColor(usedPct, `${pctStr}%`)}`;
+  if (typeof rec.resetTime === "string" && rec.resetTime) {
+    const ms = Date.parse(rec.resetTime);
+    if (Number.isFinite(ms)) {
+      const secs = Math.max(0, Math.trunc((ms - now) / 1000));
+      if (secs > 0) out += c(DIM, ` ↻${fmtDuration(secs)}`);
+    }
+  }
+  return out;
+}
+
+export async function fetchGoogleUltraQuota(
+  authHeader: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<Record<string, any> | null> {
+  if (!authHeader) return null;
+  try {
+    const res = await fetchImpl(GOOGLE_ULTRA_QUOTA_URL, {
+      method: "GET",
+      headers: {
+        Authorization: authHeader,
+        Accept: "application/json",
+      },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) return null;
+    const data = asRecord(await res.json());
+    return isNumber(data.remainingPercentage) ? data : null;
+  } catch {
+    return null;
+  }
+}
+
 export function formatQuotaOrCost(data: Record<string, any>): string {
   const dotSep = c(DIM, " · ");
 
@@ -597,6 +640,38 @@ export default function (pi: ExtensionAPI) {
   let activeCwd = process.cwd();
 
   let costCache: { sessionId: string; leafId: string | null; entryCount: number; totalCost: number } | undefined;
+  let googleQuotaSeg = "";
+  let googleQuotaFetchedAt = 0;
+  let googleQuotaInFlight: Promise<void> | undefined;
+
+  function refreshGoogleQuota(ctx: ExtensionContext, minAgeMs = GOOGLE_QUOTA_TTL_MS): void {
+    if (ctx.mode !== "tui") return;
+    const model = ctx.model;
+    if (!model || model.provider !== "google-ai-ultra") return;
+    if (Date.now() - googleQuotaFetchedAt < minAgeMs) return;
+    if (googleQuotaInFlight) return;
+
+    googleQuotaInFlight = (async () => {
+      try {
+        const auth = await ctx.modelRegistry.getApiKeyAndHeaders(model);
+        if (!auth.ok) return;
+        const authHeader =
+          auth.headers?.Authorization ?? auth.headers?.authorization ?? (auth.apiKey ? `Bearer ${auth.apiKey}` : "");
+        const data = await fetchGoogleUltraQuota(authHeader);
+        if (!data) return;
+        googleQuotaFetchedAt = Date.now();
+        const next = formatGoogleUltraQuota(data);
+        if (next && next !== googleQuotaSeg) {
+          googleQuotaSeg = next;
+          requestRender?.();
+        }
+      } catch {
+        // Ignore transient quota fetch failures.
+      } finally {
+        googleQuotaInFlight = undefined;
+      }
+    })();
+  }
 
   function sessionCost(ctx: ExtensionContext): number {
     const sm = ctx.sessionManager as unknown as {
@@ -659,6 +734,7 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("session_start", async (_e, ctx) => {
     scheduleDirtyCheck(ctx.cwd);
+    refreshGoogleQuota(ctx);
     if (ctx.mode !== "tui") return;
 
     ctx.ui.setFooter((tui, _theme, footerData) => {
@@ -694,6 +770,7 @@ export default function (pi: ExtensionAPI) {
 
             const cost = sessionCost(ctx);
             if (cost > 0) segments.push(c(YELLOW, `$${cost.toFixed(2)}`));
+            if (ctx.model?.provider === "google-ai-ultra" && googleQuotaSeg) segments.push(googleQuotaSeg);
 
             const extStatuses = footerData.getExtensionStatuses();
             if (extStatuses.size > 0) {
@@ -716,6 +793,9 @@ export default function (pi: ExtensionAPI) {
   for (const ev of ["tool_execution_end", "user_bash", "agent_settled"] as const) {
     pi.on(ev, async (_e, ctx) => scheduleDirtyCheck(ctx.cwd));
   }
+
+  pi.on("model_select", async (_e, ctx) => refreshGoogleQuota(ctx));
+  pi.on("agent_end", async (_e, ctx) => refreshGoogleQuota(ctx, GOOGLE_QUOTA_TURN_COOLDOWN_MS));
 
   pi.on("session_shutdown", async () => {
     if (dirtyTimer) {

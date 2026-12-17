@@ -6,8 +6,10 @@ import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import {
   delegateStatusLines,
+  fetchGoogleUltraQuota,
   fmtElapsed,
   fmtTokens,
+  formatGoogleUltraQuota,
   formatQuotaOrCost,
   runCli,
   truncateAnsi,
@@ -281,5 +283,59 @@ describe("formatQuotaOrCost", () => {
       },
     });
     assert.match(plain(out), /^3p 7d 50% ↻2h0[01]m · credits 42\.5$/);
+  });
+});
+
+describe("formatGoogleUltraQuota", () => {
+  it("formats used percentage with 0.1 precision under 10% and reset duration", () => {
+    const out = formatGoogleUltraQuota(
+      {
+        remainingPercentage: 97.3,
+        resetTime: new Date(NOW + (14 * 86_400 + 14 * 3_600 + 60) * 1000).toISOString(),
+      },
+      NOW,
+    );
+    assert.equal(plain(out), "sub 2.7% ↻14d14h");
+    assert.ok(out.includes("\x1b[38;2;76;175;80m2.7%\x1b[0m"));
+  });
+
+  it("uses yellow at 70%+, red at 90%+, and omits past or missing resetTime", () => {
+    assert.equal(plain(formatGoogleUltraQuota({ remainingPercentage: 100 }, NOW)), "sub 0%");
+    const warn = formatGoogleUltraQuota(
+      { remainingPercentage: 25, resetTime: new Date(NOW - 1000).toISOString() },
+      NOW,
+    );
+    assert.equal(plain(warn), "sub 75%");
+    assert.ok(warn.includes("\x1b[38;2;230;180;30m75%\x1b[0m"));
+    const crit = formatGoogleUltraQuota({ remainingPercentage: 5 }, NOW);
+    assert.equal(plain(crit), "sub 95%");
+    assert.ok(crit.includes("\x1b[38;2;220;60;60m95%\x1b[0m"));
+  });
+
+  it("returns empty string for empty or invalid payloads", () => {
+    assert.equal(formatGoogleUltraQuota({}), "");
+    assert.equal(formatGoogleUltraQuota(null), "");
+    assert.equal(formatGoogleUltraQuota({ remainingPercentage: "97" }), "");
+  });
+});
+
+describe("fetchGoogleUltraQuota", () => {
+  it("parses valid response and rejects empty or non-200 responses", async () => {
+    const ok = await fetchGoogleUltraQuota("Bearer tok", async (url, init) => {
+      assert.equal(url, "https://generativelanguage.googleapis.com/v1alpha:getUsagePerUserQuota");
+      assert.equal((init?.headers as Record<string, string>)?.Authorization, "Bearer tok");
+      return new Response(JSON.stringify({ remainingPercentage: 97.3, resetTime: "2027-01-01T08:00:00Z" }), {
+        status: 200,
+      });
+    });
+    assert.deepEqual(ok, { remainingPercentage: 97.3, resetTime: "2027-01-01T08:00:00Z" });
+
+    const empty = await fetchGoogleUltraQuota("Bearer tok", async () => new Response("{}", { status: 200 }));
+    assert.equal(empty, null);
+
+    const fail = await fetchGoogleUltraQuota("Bearer tok", async () => new Response("err", { status: 401 }));
+    assert.equal(fail, null);
+
+    assert.equal(await fetchGoogleUltraQuota(""), null);
   });
 });
