@@ -63,7 +63,9 @@ current["packages"] = [
     "npm:@nicknisi/pi-heads-up@0.3.7",
     "npm:@nicknisi/pi-handoff@0.2.1",
     "npm:@nicknisi/pi-llm-council@0.6.0",
+{{- if ne .chezmoi.os "windows" }}
     "npm:@nicknisi/pi-relay@0.7.1",
+{{- end }}
     "npm:@nicknisi/pi-subagents@0.8.5",
     "npm:@nicknisi/pi-orchestrate@0.2.4",
     "npm:@nicknisi/pi-save-md@0.1.4",
