@@ -5,8 +5,8 @@
 # ── Windows: an allowlist. Everything else in the tree is for macOS and Linux. ─
 # .omp is omp's settings and MCP servers, and .config/atuin atuin's config,
 # both shared with macOS and Linux. Documents holds the PowerShell profile.
-# .gemini/antigravity-cli/settings.json and .pi/agent/extensions/statusline.ts
-# configure agy's shared statusline and settings.
+# .gemini/antigravity-cli/settings.json, .pi/agent/settings.json, and
+# .pi/agent/extensions/statusline.ts configure agy and Pi on Windows.
 # Excludes (!) beat every ignore, so .config/* keeps the rest of .config out.
 {{ if eq .chezmoi.os "windows" -}}
 *
@@ -29,6 +29,8 @@
 .pi/*
 !.pi/agent
 .pi/agent/*
+!.pi/agent/settings.json
+!.pi/agent/settings.json.py
 !.pi/agent/extensions
 .pi/agent/extensions/*
 !.pi/agent/extensions/statusline.ts

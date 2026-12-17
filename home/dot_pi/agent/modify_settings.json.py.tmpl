@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
-# Managed by chezmoi — source: home/dot_pi/agent/modify_settings.json.tmpl
+# Managed by chezmoi — source: home/dot_pi/agent/modify_settings.json.py.tmpl
+# The .py suffix runs this with python3 (chezmoi drops .py from the target):
+# Windows can't run a script by its shebang.
 # DO NOT EDIT ~/.pi/agent/settings.json directly. The keys below are
 # overwritten by chezmoi on every apply.
 #
 # Pi runs as a stock install apart from the codemode tool and the packages
-# below. This script sets the startup model, defaultTools, showHardwareCursor,
-# and packages and removes the keys earlier versions of this file managed
-# (theme and so on), leaving Pi's own state keys (changelog versions) untouched.
+# below. This script sets the startup model, thinking/UI preferences,
+# defaultTools, showHardwareCursor, packages, and (on Windows) shellPath,
+# and removes the keys earlier versions of this file managed (theme and so on),
+# leaving Pi's own state keys (changelog versions) untouched.
+import os
+
 {{ template "json-settings-emit.py" }}
 
 current_raw = sys.stdin.read()
@@ -22,9 +27,10 @@ for key in (
     current.pop(key, None)
 
 # Startup model; /model writes these back, so chezmoi resets them on apply.
-current["defaultProvider"] = "anthropic"
-current["defaultModel"] = "claude-opus-5-5"
+current["defaultProvider"] = "google-ai-ultra"
+current["defaultModel"] = "gemini-4-hydrogen"
 current["defaultThinkingLevel"] = "medium"
+current["hideThinkingBlock"] = True
 
 current["skills"] = []
 current["defaultTools"] = ["+codemode"]
@@ -32,10 +38,20 @@ current["codemode"] = {"mode": "on"}
 # context-mode leaves results of these tools as they are instead of indexing them.
 current["contextMode"] = {"excludeTools": ["codemode"]}
 current["showHardwareCursor"] = True
+terminal = dict(current.get("terminal") or {})
+terminal["showTerminalProgress"] = True
+current["terminal"] = terminal
+{{- if eq .chezmoi.os "windows" }}
+current["shellPath"] = os.path.join(
+    os.path.expanduser("~"), ".pi", "agent", "win-git-bash", "bin", "bash.exe"
+)
+{{- end }}
 
 # Exactly these packages; Pi installs missing ones at startup. Renovate bumps
 # the pinned versions.
 current["packages"] = [
+    # Ollama web search tool.
+    "npm:@ollama/pi-web-search",
     # Claude Pro/Max OAuth compatibility for /login anthropic.
     "npm:@gotgenes/pi-anthropic-auth@3.7.0",
     # Context window saver: sandboxed execution and FTS5 search (github.com/mksglu/context-mode).
