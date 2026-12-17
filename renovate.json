@@ -26,10 +26,7 @@
   "customManagers": [
     {
       "customType": "regex",
-      "managerFilePatterns": [
-        "/(^|/)home/\\.chezmoidata/mcp\\.yaml$/",
-        "/(^|/)home/dot_pi/agent/modify_settings\\.json\\.tmpl$/"
-      ],
+      "managerFilePatterns": ["/(^|/)home/\\.chezmoidata/mcp\\.yaml$/"],
       "matchStrings": ["npm:(?<packageName>(?:@[^/]+/)?[^@\\s\"]+)@(?<currentValue>[0-9][^\\s\",]+)"],
       "datasourceTemplate": "npm"
     },

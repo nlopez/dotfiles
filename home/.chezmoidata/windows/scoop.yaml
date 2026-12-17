@@ -41,6 +41,7 @@ scoop:
   # works for models whose template Ollama can't convert.
   - llama.cpp-cu13
   - llama.cpp-cu13-dll
+  - nodejs-lts
   - oxipng
   - python
   - ripgrep
