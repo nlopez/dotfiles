@@ -27,9 +27,10 @@ for key in (
     current.pop(key, None)
 
 # Startup model; /model writes these back, so chezmoi resets them on apply.
+# defaultThinkingLevel is only seeded when missing so /thinking changes persist.
 current["defaultProvider"] = "google-ai-ultra"
 current["defaultModel"] = "gemini-4-hydrogen"
-current["defaultThinkingLevel"] = "medium"
+current.setdefault("defaultThinkingLevel", "medium")
 current["hideThinkingBlock"] = True
 
 current["skills"] = []
