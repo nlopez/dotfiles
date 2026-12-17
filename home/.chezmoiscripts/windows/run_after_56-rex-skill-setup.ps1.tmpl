@@ -1,0 +1,11 @@
+# Install Rex's skill and hooks into the agents on this machine, and update
+# them to match the installed Rex version, with session naming enabled.
+
+{{ template "rex-bin.ps1" }}
+if (-not $rex) { exit 0 }
+
+$out = & $rex skill setup --session-naming 2>&1
+if ($LASTEXITCODE -ne 0) {
+  $out | Write-Error
+  exit 1
+}

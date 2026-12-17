@@ -37,6 +37,7 @@
 !.pi/agent/agents/**
 !.pi/agent/extensions
 .pi/agent/extensions/*
+!.pi/agent/extensions/rex.ts
 !.pi/agent/extensions/statusline.ts
 .chezmoiscripts/**
 !.chezmoiscripts/windows/**

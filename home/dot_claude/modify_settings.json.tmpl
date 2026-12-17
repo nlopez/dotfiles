@@ -41,7 +41,7 @@ current["theme"] = "auto"
 # (.chezmoiscripts/run_after_56-rex-skill-setup.sh.tmpl), so their commands
 # follow the installed Rex version. Collect them before the hooks key is
 # replaced, and add them back after.
-REX_COMMAND = re.compile(r"(?:^|[\s'\"/])rex\s")
+REX_COMMAND = re.compile(r"(?:^|[\s'\"/\\])rex(?:\s|$)")
 rex_hooks = {}
 if isinstance(current.get("hooks"), dict):
     for event, groups in current["hooks"].items():
