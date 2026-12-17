@@ -1,0 +1,19 @@
+# User PATH reconciliation for Windows (HKCU\Environment\Path).
+# run_after_15-user-path reconciles HKCU\Environment\Path in order: prepend,
+# existing Scoop-managed entries (scoop\apps\*, scoop\persist\*, scoop\shims),
+# then append, dropping undeclared non-Scoop entries.
+#
+# %USERPROFILE%\scoop\apps\git\current\cmd is in prepend because Scoop's shim
+# at scoop\shims\git.exe breaks tools like context-mode that resolve Git Bash
+# via ..\bin\bash.exe relative to git.exe; putting git\current\cmd ahead of
+# scoop\shims lets them find ...\scoop\apps\git\current\bin\bash.exe.
+windows_path:
+  prepend:
+  - '%USERPROFILE%\scoop\apps\git\current\cmd'
+  append:
+  - '%USERPROFILE%\.pi\agent\bin'
+  - '%LOCALAPPDATA%\Microsoft\WindowsApps'
+  - '%LOCALAPPDATA%\Superlogical\Rex'
+  - '%LOCALAPPDATA%\Superlogical\Rex\bin'
+  - '%LOCALAPPDATA%\omp'
+  - '%USERPROFILE%\.dotnet\tools'

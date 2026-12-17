@@ -1,0 +1,154 @@
+# Reconcile HKCU\Environment\Path from .chezmoidata/windows/path.yaml:
+# prepend entries, then existing Scoop-managed entries, then append entries.
+$ErrorActionPreference = 'Stop'
+
+$prepend = @(
+{{- range .windows_path.prepend }}
+  {{ . | squote }}
+{{- end }}
+)
+$append = @(
+{{- range .windows_path.append }}
+  {{ . | squote }}
+{{- end }}
+)
+
+$scoopRoot = if ($env:SCOOP) { $env:SCOOP } else { Join-Path $env:USERPROFILE 'scoop' }
+
+function Normalize-PathEntry {
+  param([string]$Entry)
+  if ([string]::IsNullOrWhiteSpace($Entry)) { return '' }
+  $s = $Entry.Trim().Trim('"').Trim()
+  if (-not $s) { return '' }
+  $s = [Environment]::ExpandEnvironmentVariables($s)
+  $s = $s.Replace('/', '\')
+  if ($s -match '^[A-Za-z]:\\+$') {
+    $s = $s.Substring(0, 2) + '\'
+  } else {
+    $s = $s.TrimEnd('\')
+  }
+  return $s.ToLowerInvariant()
+}
+
+function Test-ScoopPath {
+  param(
+    [string]$NormalizedEntry,
+    [string]$NormalizedScoopRoot
+  )
+  if (-not $NormalizedEntry -or -not $NormalizedScoopRoot) { return $false }
+  return (
+    ($NormalizedEntry -eq "$NormalizedScoopRoot\shims") -or
+    $NormalizedEntry.StartsWith("$NormalizedScoopRoot\apps\", [System.StringComparison]::OrdinalIgnoreCase) -or
+    $NormalizedEntry.StartsWith("$NormalizedScoopRoot\persist\", [System.StringComparison]::OrdinalIgnoreCase)
+  )
+}
+
+$currentRaw = ''
+$currentKind = $null
+$readKey = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $false)
+if ($null -ne $readKey) {
+  try {
+    $rawObj = $readKey.GetValue('Path', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+    if ($null -ne $rawObj) {
+      $currentRaw = [string]$rawObj
+      $currentKind = $readKey.GetValueKind('Path')
+    }
+  } finally {
+    $readKey.Dispose()
+  }
+}
+
+$existingEntries = @(
+  $currentRaw -split ';' | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+)
+
+$normalizedScoopRoot = Normalize-PathEntry $scoopRoot
+$seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+$result = [System.Collections.Generic.List[string]]::new()
+
+foreach ($entry in $prepend) {
+  $norm = Normalize-PathEntry $entry
+  if ($norm -and $seen.Add($norm)) {
+    $result.Add($entry.Trim())
+  }
+}
+
+foreach ($entry in $existingEntries) {
+  $norm = Normalize-PathEntry $entry
+  if ($norm -and (Test-ScoopPath $norm $normalizedScoopRoot)) {
+    if ($seen.Add($norm)) {
+      $result.Add($entry)
+    }
+  }
+}
+
+foreach ($entry in $append) {
+  $norm = Normalize-PathEntry $entry
+  if ($norm -and $seen.Add($norm)) {
+    $result.Add($entry.Trim())
+  }
+}
+
+$newValue = $result -join ';'
+
+if (($currentRaw -ceq $newValue) -and ($currentKind -eq [Microsoft.Win32.RegistryValueKind]::ExpandString)) {
+  return
+}
+
+$writeKey = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
+if ($null -eq $writeKey) {
+  $writeKey = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
+}
+try {
+  $writeKey.SetValue('Path', $newValue, [Microsoft.Win32.RegistryValueKind]::ExpandString)
+} finally {
+  $writeKey.Dispose()
+}
+
+if (-not ('ChezmoiUserPath.NativeMethods' -as [type])) {
+  Add-Type -Namespace 'ChezmoiUserPath' -Name 'NativeMethods' -MemberDefinition @'
+    [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true, CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    public static extern System.IntPtr SendMessageTimeoutW(
+      System.IntPtr hWnd,
+      uint Msg,
+      System.UIntPtr wParam,
+      string lParam,
+      uint fuFlags,
+      uint uTimeout,
+      out System.UIntPtr lpdwResult
+    );
+'@
+}
+
+$broadcastResult = [System.UIntPtr]::Zero
+[void][ChezmoiUserPath.NativeMethods]::SendMessageTimeoutW(
+  [System.IntPtr]0xFFFF,
+  0x001A,
+  [System.UIntPtr]::Zero,
+  'Environment',
+  0x0002,
+  5000,
+  [ref]$broadcastResult
+)
+
+$existingNorms = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+foreach ($entry in $existingEntries) {
+  $norm = Normalize-PathEntry $entry
+  if ($norm) { [void]$existingNorms.Add($norm) }
+}
+$newNorms = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+foreach ($entry in $result) {
+  $norm = Normalize-PathEntry $entry
+  if ($norm) { [void]$newNorms.Add($norm) }
+}
+
+$added = @($result | Where-Object { $n = Normalize-PathEntry $_; $n -and -not $existingNorms.Contains($n) })
+$removed = @($existingEntries | Where-Object { $n = Normalize-PathEntry $_; $n -and -not $newNorms.Contains($n) })
+
+"user-path: updated HKCU\Environment\Path ($($result.Count) entries)"
+if ($added.Count) {
+  "user-path: added: $($added -join ', ')"
+}
+if ($removed.Count) {
+  "user-path: removed: $($removed -join ', ')"
+}
