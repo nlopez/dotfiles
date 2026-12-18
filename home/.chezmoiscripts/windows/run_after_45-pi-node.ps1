@@ -2,8 +2,9 @@
 # and writes ~/.pi/agent/bin/{pi,pi.cmd,pi.ps1} to prefer it over `node` on
 # PATH. `pi update` doesn't update pi-node, so it drifts behind Scoop's
 # nodejs-lts (breaking extensions like context-mode that need a newer Node).
-# Rewrite those shims to prefer `node` on PATH (keeping pi-node as fallback),
-# and remove pi-node once no running process holds it open.
+# Rewrite those shims to prefer `node` on PATH, keeping pi-node as fallback.
+# Leave pi-node itself alone: Pi's installer owns it, and processes started
+# from it (dev servers, npm) keep it locked.
 $ErrorActionPreference = 'Stop'
 
 $nodeCmd = Get-Command node -CommandType Application -ErrorAction SilentlyContinue |
@@ -78,17 +79,5 @@ if (Test-Path $piBin -PathType Container) {
       [System.IO.File]::WriteAllText($shPath, $updated, [System.Text.UTF8Encoding]::new($false))
       "pi-node: updated $shPath to prefer node on PATH"
     }
-  }
-}
-
-$piNodeDir = Join-Path $env:LOCALAPPDATA 'pi-node'
-if (Test-Path $piNodeDir) {
-  $inUse = Get-Process -Name node -ErrorAction SilentlyContinue |
-    Where-Object { $_.Path -and $_.Path.StartsWith($piNodeDir, [System.StringComparison]::OrdinalIgnoreCase) }
-  if ($inUse) {
-    [Console]::Error.WriteLine("$([char]27)[38;5;208m==> pi-node: close running Pi/Node processes using $piNodeDir and re-run chezmoi apply to remove it$([char]27)[0m")
-  } else {
-    Remove-Item -Recurse -Force -LiteralPath $piNodeDir
-    "pi-node: removed $piNodeDir"
   }
 }
