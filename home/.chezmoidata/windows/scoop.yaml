@@ -60,6 +60,7 @@ scoop:
   - mediainfo-gui
   - mpv
   - nodejs-lts
+  - nsis
   - nssm
   - nvcleanstall
   - nvidia-profile-inspector
