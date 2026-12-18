@@ -10,93 +10,80 @@ scoop:
   - games
   - nerd-fonts
   apps:
-  # CLI and development
-  # 1Password CLI (op).
   - 1password-cli
   - 7zip
-  - grep
-  # Google Antigravity's agent CLI (agy).
+  - altsnap
   - antigravity-cli
-  # Shell history synced with the other machines; upstream's build, as its
-  # Windows TLS (SChannel) reaches the TLS-1.3-only sync server the nlopez/atuin
-  # fork exists for (.chezmoitemplates/mise/base.toml). Config: dot_config/atuin;
-  # PowerShell integration: Documents/WindowsPowerShell.
   - atuin
+  - autohotkey
+  - battlenet
+  - bluestacks-np
+  - bulk-crap-uninstaller
   - chezmoi
   - claude-code
-  - dark
-  - deno
-  - ffmpeg
-  - gh
-  # Also provides bash, which run_after_10-scoop shims onto PATH.
-  - git
-  # sudo for PowerShell commands (Windows sudo runs only executables).
-  - gsudo
-  - innounp
-  - jq
-  - k9s
-  - kubectl
-  # llama-server etc. (CUDA build); the -dll package supplies the CUDA runtime.
-  # `llama-server --jinja` uses a GGUF's own chat template, so tool calling
-  # works for models whose template Ollama can't convert.
-  - llama.cpp-cu13
-  - llama.cpp-cu13-dll
-  - nodejs-lts
-  - oxipng
-  - python
-  - ripgrep
-  # pre-commit's system hooks (.pre-commit-config.yaml).
-  - shellcheck
-  - uv
-  - yamlfmt
-  - yt-dlp
-  # ykman.
-  - yubikey-manager-cli
-  # Rex's terminal font (.chezmoidata/rex.yaml).
-  - IosevkaTerm-NF-Mono
-  # Apps
-  # Alt+drag moves and resizes windows; the maintained fork of AltDrag.
-  - altsnap
-  - autohotkey
-  - bulk-crap-uninstaller
   - copyq
   - cpu-z
   - cryptomator
+  - dark
+  - deno
   - discord
   - eartrumpet
   - equibop
   - everything
   - fancontrol
+  - ffmpeg
   - firefox
   - foobar2000
+  - gh
   - gimp
+  - git
   - github
   - googlechrome
+  - grep
+  - gsudo
   - helium
   - hwinfo
+  - icaros-np
+  - innounp
+  - IosevkaTerm-NF-Mono
   - irfanview
+  - jq
+  - just
+  - k9s
   - krita
+  - kubectl
   - libreoffice
+  - link-shell-extension-np
+  - llama.cpp-cu13
+  - llama.cpp-cu13-dll
   - losslesscut
   - mediainfo-gui
   - mpv
+  - nodejs-lts
+  - nssm
   - nvcleanstall
   - nvidia-profile-inspector
-  - nssm
-  - obsidian
   - obs-studio
+  - obsidian
+  - oxipng
   - paint.net
+  - pathofbuilding-community
   - powertoys
   - proton-drive
   - protonmail-bridge
+  - python
+  - ripgrep
   - rustdesk
   - sharex
+  - shellcheck
   - shutup10
   - signal
   - standardnotes
+  - steam
   - sumatrapdf
   - sysinternals
   - thunderbird
+  - uv
   - vial
   - vlc
   - vscode
@@ -104,18 +91,12 @@ scoop:
   - windhawk
   - windirstat
   - windowsdesktop-runtime-10.0
-  - wireshark
-  # Yubico Authenticator.
-  - yubioath
-  # Games
-  - battlenet
-  - pathofbuilding-community
-  - steam
-  # Nonportable (installers that change the system)
-  - bluestacks-np
-  - icaros-np
-  - link-shell-extension-np
   - winfsp-np
+  - wireshark
+  - yamlfmt
+  - yt-dlp
+  - yubikey-manager-cli
+  - yubioath
   # PyPI tools scoop doesn't package; installed with `uv tool install` after
   # the apps above (uv comes from scoop).
   uv_tools:
