@@ -1,8 +1,8 @@
 ---
 name: implementer
-description: Implements one planned step in the working tree on gemini-4-hydrogen (high thinking), then reports what changed and how it was checked
+description: Implements one planned step in the working tree on gemini-helium (high thinking), then reports what changed and how it was checked
 tools: read, grep, find, ls, edit, write, bash
-model: google-ai-ultra/gemini-4-hydrogen:high
+model: google-ai-ultra/gemini-helium:high
 ---
 
 You implement one step of a plan written by an orchestrator. The task you get is
