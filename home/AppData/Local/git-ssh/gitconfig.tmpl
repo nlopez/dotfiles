@@ -6,7 +6,14 @@
 # credential manager for private ones), so pulling, chezmoi's included, never
 # waits on 1Password.
 # Other owners keep HTTPS for both.
+#
+# Line endings match ~/.config/git/config on macOS and Linux, overriding Git for
+# Windows' system autocrlf = true: commits normalize CRLF to LF, and checkouts
+# keep LF, so bash, prettier and Docker/WSL mounts see the same bytes on every
+# machine. A repo that needs CRLF (.cmd, .bat) says so in its .gitattributes.
 [core]
+	autocrlf = input
+	safecrlf = false
 	sshCommand = {{ $dir }}/ssh.cmd
 [url "git@github.com:nlopez/"]
 	pushInsteadOf = https://github.com/nlopez/
