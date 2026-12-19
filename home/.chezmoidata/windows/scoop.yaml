@@ -79,6 +79,7 @@ scoop:
   - shellcheck
   - shutup10
   - signal
+  - slack
   - standardnotes
   - steam
   - sumatrapdf
