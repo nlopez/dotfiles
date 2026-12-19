@@ -102,10 +102,12 @@ useBuiltinAge = false
   args    = ["-NoLogo"]
 {{- end }}
 
-# `chezmoi diff` and `chezmoi status` show target file changes only; scripts
-# would print their whole contents, or an R line, on every run.
+# `chezmoi diff` leaves out run_ scripts, which would print their whole contents
+# on every run. It shows run_once_ and run_onchange_ scripts that would run: the
+# scoop script renders as its plan when scoop drifts from .chezmoidata.
+# `chezmoi status` shows target file changes only; scripts would add an R line.
 [diff]
-  exclude = ["scripts"]
+  exclude = ["always"]
 
 [status]
   exclude = ["scripts"]

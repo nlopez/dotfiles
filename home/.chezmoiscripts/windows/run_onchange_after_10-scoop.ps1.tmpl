@@ -1,0 +1,60 @@
+{{- /* Renders empty (chezmoi skips it) when scoop and uv already match
+   .chezmoidata/windows/scoop.yaml: nothing missing, nothing undeclared.
+   Otherwise it holds the plan from scripts/scoop-plan.ps1, and `chezmoi diff`
+   shows it: diff leaves out run_ scripts, but shows a run_onchange_ script
+   whose contents differ from its last run. The plan's last line changes on
+   every run, so a plan that comes back (an app removed by hand again) runs. */ -}}
+{{- $planner := joinPath .chezmoi.workingTree "scripts" "scoop-plan.ps1" }}
+{{- $buckets := join "," .scoop.buckets }}
+{{- $apps := join "," .scoop.apps }}
+{{- $tools := join "," .scoop.uv_tools }}
+{{- $plan := "# plan not computed: no powershell.exe on this host" }}
+{{- if lookPath "powershell.exe" }}
+{{-   $plan = output "powershell.exe" "-NoProfile" "-NonInteractive" "-ExecutionPolicy" "Bypass" "-File" $planner "-Buckets" $buckets "-Apps" $apps "-UvTools" $tools | replace "\r" "" | trim }}
+{{- end }}
+{{- if $plan -}}
+# Makes scoop and uv tools match .chezmoidata/windows/scoop.yaml by running the
+# plan below (scripts/scoop-plan.ps1 lists its line formats), then reports
+# anything still pending, which the next apply tries again.
+$plan = @'
+{{ $plan }}
+'@ -split '\r?\n'
+
+function Get-Planned([string]$Prefix) {
+  @($plan | Where-Object { $_.StartsWith("$Prefix ") } | ForEach-Object { $_.Substring($Prefix.Length + 1) })
+}
+
+foreach ($b in Get-Planned '+ bucket') {
+  scoop bucket add $b
+}
+# @(): a function's one-item array comes back as the item, and splatting a string splits it.
+$install = @(Get-Planned '+ app')
+if ($install.Count) {
+  scoop install @install
+}
+foreach ($entry in Get-Planned '- app') {
+  $name, $flag = $entry -split ' '
+  if ($flag -eq '--global') {
+    scoop uninstall --global $name
+  } else {
+    scoop uninstall $name
+  }
+}
+if (Get-Planned '+ shim') {
+  scoop shim add bash (Join-Path (scoop prefix git) 'bin\bash.exe')
+}
+foreach ($t in Get-Planned '+ uv') {
+  uv tool install $t
+}
+foreach ($t in Get-Planned '- uv') {
+  uv tool uninstall $t
+}
+
+# -Ran records this run before planning again, which changes the plan's last line.
+$left = @(& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File '{{ $planner }}' -Buckets '{{ $buckets }}' -Apps '{{ $apps }}' -UvTools '{{ $tools }}' -Ran | Where-Object { $_ -notlike '#*' })
+if ($left.Count) {
+  Write-Warning "scoop: still pending; the next chezmoi apply tries again:`n  $($left -join "`n  ")"
+} else {
+  'scoop: apps and uv tools match .chezmoidata/windows/scoop.yaml'
+}
+{{- end }}

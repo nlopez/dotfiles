@@ -1,6 +1,7 @@
-# Scoop buckets and apps on Windows machines. run_after_10-scoop adds missing
-# buckets, installs missing apps and uv tools, and uninstalls undeclared ones
-# (keeping dependencies of declared apps).
+# Scoop buckets and apps on Windows machines. run_onchange_after_10-scoop adds
+# missing buckets, installs missing apps and uv tools, and uninstalls undeclared
+# ones (keeping dependencies of declared apps). `chezmoi diff` lists the pending
+# changes; it shows nothing for scoop when the machine matches this list.
 scoop:
   buckets:
   - main
