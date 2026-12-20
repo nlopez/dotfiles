@@ -1,5 +1,5 @@
 # Mounts .chezmoidata/windows/rclone.yaml's remotes through WinFsp: one task
-# per mount, "rclone mount <name>", runs rclone at logon (console hidden) for
+# per mount, "rclone mount <name>", runs rclone at logon, with no window, for
 # as long as the session lasts. Tasks of mounts dropped from the list are
 # stopped and removed. Runs after scoop (10), which installs rclone and WinFsp.
 $ErrorActionPreference = 'Stop'
@@ -12,8 +12,7 @@ $mounts = @(
 
 $prefix = 'rclone mount '
 $scoopRoot = if ($env:SCOOP) { $env:SCOOP } else { Join-Path $env:USERPROFILE 'scoop' }
-# The app's own exe, not scoop's shim: the shim is a console program, so the
-# task would open a window for it.
+# The app's own exe, not scoop's shim, which would be one more process.
 $rclone = Join-Path $scoopRoot 'apps\rclone\current\rclone.exe'
 $logDir = Join-Path $env:LOCALAPPDATA 'rclone'
 $user = "$env:USERDOMAIN\$env:USERNAME"
@@ -58,7 +57,9 @@ foreach ($m in $mounts) {
   $arguments = @(
     'mount', "`"$($m.Remote)`"", "`"$mountPoint`"",
     '--volname', $m.Name,
-    '--no-console',
+    # Shows symlinks as symlinks, stored as .rclonelink files; without it
+    # rclone logs an error about the mount root at every start.
+    '--links',
     '--vfs-cache-mode', 'full',
     '--vfs-cache-max-age', '72h',
     '--vfs-cache-min-free-space', '10G',
@@ -67,7 +68,11 @@ foreach ($m in $mounts) {
     '--log-level', 'NOTICE',
     '--log-file', "`"$(Join-Path $logDir "mount-$($m.Name).log")`""
   ) -join ' '
-  $action = New-ScheduledTaskAction -Execute $rclone -Argument $arguments
+  # rclone is a console program, so Windows opens a terminal window for it,
+  # which rclone's --no-console only empties. conhost --headless gives it a
+  # console with no window.
+  $action = New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\conhost.exe') `
+    -Argument "--headless `"$rclone`" $arguments"
   $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
   $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
   # No time limit (the default stops a task after 72 hours), and keep running on battery.
