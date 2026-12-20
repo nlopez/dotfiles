@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Managed by chezmoi — source: home/dot_gemini/config/modify_hooks.json.tmpl
+# Managed by chezmoi — source: home/dot_gemini/config/modify_hooks.json.py.tmpl
 # ⚠️  DO NOT EDIT ~/.gemini/config/hooks.json for `agent-guards`, `atuin`, or
 #     `rex-session-start`; they are reset on every `chezmoi apply`. Other
 #     top-level hooks are left untouched.
@@ -9,12 +9,18 @@
 # Configures: agent-guards (PreToolUse guard shared with Claude Code),
 #             atuin (PreToolUse/PostToolUse command history recording),
 #             rex-session-start (SessionStart Rex context injection).
+# On Windows only atuin: agent-guard and rex-session-start are POSIX scripts
+# in ~/.local/bin, which Windows doesn't get.
+#
+# The .py suffix runs this with python3 (chezmoi's interpreter for .py, which
+# it drops from the target name): Windows can't run a script by its shebang.
 import os
 
 {{ template "json-settings-emit.py" }}
 
 current_raw = sys.stdin.read()
 current = load_settings(current_raw)
+{{- if ne .chezmoi.os "windows" }}
 
 bin_dir = os.path.expanduser("~/.local/bin")
 current["agent-guards"] = {
@@ -25,22 +31,33 @@ current["agent-guards"] = {
         },
     ],
 }
+{{- end }}
 
 atuin_hook = os.path.expanduser("~/.gemini/config/atuin-hook.py")
+{{- if eq .chezmoi.os "windows" }}
+# Windows can't run the hook by its shebang either, so name the interpreter.
+# Forward slashes and no quotes pass through cmd.exe and PowerShell unchanged.
+import shutil
+
+atuin_command = ((shutil.which("python3") or "python3") + " " + atuin_hook).replace("\\", "/")
+{{- else }}
+atuin_command = atuin_hook
+{{- end }}
 current["atuin"] = {
     "PreToolUse": [
         {
             "matcher": "run_command",
-            "hooks": [{"type": "command", "command": atuin_hook, "timeout": 5}],
+            "hooks": [{"type": "command", "command": atuin_command, "timeout": 5}],
         },
     ],
     "PostToolUse": [
         {
             "matcher": "run_command",
-            "hooks": [{"type": "command", "command": atuin_hook, "timeout": 5}],
+            "hooks": [{"type": "command", "command": atuin_command, "timeout": 5}],
         },
     ],
 }
+{{- if ne .chezmoi.os "windows" }}
 
 # SessionStart uses a flat handler array (no matcher/hooks wrapper).
 current["rex-session-start"] = {
@@ -52,5 +69,6 @@ current["rex-session-start"] = {
         },
     ],
 }
+{{- end }}
 
 emit_settings(current, current_raw, ensure_ascii=False)

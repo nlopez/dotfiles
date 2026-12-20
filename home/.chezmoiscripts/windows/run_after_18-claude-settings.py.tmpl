@@ -1,20 +1,40 @@
-{{- /* Windows counterpart of the env keys in dot_claude/modify_settings.json.tmpl,
-   which .chezmoiignore keeps off Windows. Sets them in ~/.claude/settings.json
-   and leaves every other key alone. Renders empty (chezmoi skips it) when they
-   are already set. */ -}}
+{{- /* Windows counterpart of the env keys and atuin hooks in
+   dot_claude/modify_settings.json.tmpl, which .chezmoiignore keeps off Windows.
+   Sets them in ~/.claude/settings.json and leaves every other key and hook
+   alone. Renders empty (chezmoi skips it) when they are already set. */ -}}
 {{- $want := dict "CLAUDE_CODE_USE_POWERSHELL_TOOL" "1" -}}
+{{- /* Forward slashes: Claude Code runs hook commands through Git Bash, which
+   would read backslashes as escapes. */ -}}
+{{- $atuin := lookPath "atuin" | default "atuin" | replace "\\" "/" -}}
+{{- $hookCmd := printf "%s hook claude-code" $atuin -}}
+{{- $matcher := "^(Bash|PowerShell)$" -}}
+{{- $events := list "PreToolUse" "PostToolUse" "PostToolUseFailure" -}}
 {{- $path := joinPath .chezmoi.homeDir ".claude" "settings.json" -}}
-{{- $have := dict -}}
-{{- if stat $path }}{{ $have = get (include $path | fromJson) "env" | default dict }}{{ end -}}
+{{- $settings := dict -}}
+{{- if stat $path }}{{ $settings = include $path | fromJson }}{{ end -}}
+{{- $have := get $settings "env" | default dict -}}
 {{- $set := dict -}}
 {{- range $name, $value := $want -}}
 {{-   if ne (get $have $name) $value }}{{ $_ := set $set $name $value }}{{ end -}}
 {{- end -}}
-{{- if $set -}}
+{{- $hooks := get $settings "hooks" | default dict -}}
+{{- $wantHooks := list (dict "type" "command" "command" $hookCmd) | toJson -}}
+{{- $hooksSet := true -}}
+{{- range $event := $events -}}
+{{-   $found := false -}}
+{{-   range $entry := get $hooks $event | default list -}}
+{{-     if and (eq (get $entry "matcher") $matcher) (eq (get $entry "hooks" | toJson) $wantHooks) }}{{ $found = true }}{{ end -}}
+{{-   end -}}
+{{-   if not $found }}{{ $hooksSet = false }}{{ end -}}
+{{- end -}}
+{{- if or $set (not $hooksSet) -}}
 #!/usr/bin/env python3
-# Sets Claude Code's env settings on Windows:
-#   CLAUDE_CODE_USE_POWERSHELL_TOOL=1 gives Claude the PowerShell tool
+# Sets Claude Code's settings on Windows:
+#   env CLAUDE_CODE_USE_POWERSHELL_TOOL=1 gives Claude the PowerShell tool
 #   alongside Bash.
+#   hooks: atuin's (the `atuin hook install claude-code` equivalent), which
+#   records Claude's Bash and PowerShell commands in atuin history. Earlier
+#   atuin hooks are replaced; other hooks, such as Rex's, are kept.
 import json
 import os
 
@@ -25,12 +45,31 @@ try:
 except FileNotFoundError:
     settings = {}
 
+changed = {{ keys $set | sortAlpha | toJson }}
 settings.setdefault("env", {}).update(json.loads({{ $set | toJson | quote }}))
+
+atuin_entry = {
+    "matcher": {{ $matcher | quote }},
+    "hooks": [{"type": "command", "command": {{ $hookCmd | quote }}}],
+}
+
+
+def is_atuin(entry):
+    hooks = entry.get("hooks") if isinstance(entry, dict) else None
+    return any(isinstance(h, dict) and str(h.get("command", "")).endswith(" hook claude-code") for h in hooks or [])
+
+
+hooks = settings.setdefault("hooks", {})
+for event in {{ $events | toJson }}:
+    hooks[event] = [atuin_entry] + [e for e in hooks.get(event) or [] if not is_atuin(e)]
+{{- if not $hooksSet }}
+changed.append("atuin hooks")
+{{- end }}
 
 os.makedirs(os.path.dirname(path), exist_ok=True)
 with open(path + ".tmp", "w", encoding="utf-8", newline="\n") as f:
     json.dump(settings, f, indent=2, ensure_ascii=False)
     f.write("\n")
 os.replace(path + ".tmp", path)
-print("claude-settings: set env " + ", ".join({{ keys $set | sortAlpha | toJson }}))
+print("claude-settings: set " + ", ".join(changed))
 {{ end -}}
