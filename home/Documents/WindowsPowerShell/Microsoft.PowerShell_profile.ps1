@@ -2,6 +2,16 @@
 # Windows PowerShell 5.1's profile. ASCII only: 5.1 reads a file without a BOM
 # in the ANSI code page.
 
+# Drop PowerShell 7 module paths inherited from a parent pwsh process so 5.1
+# resolves its own built-in modules (e.g. Utility 3.1's New-TemporaryFile,
+# which atuin's key handler calls).
+if ($env:PSModulePath) {
+    $env:PSModulePath = (
+        $env:PSModulePath -split ';' |
+        Where-Object { $_ -and $_ -notmatch '[\\/]PowerShell[\\/](?:\d+[\\/])?Modules$|[\\/]WindowsApps[\\/]Microsoft\.PowerShell_' }
+    ) -join ';'
+}
+
 # Emacs keybindings (Ctrl+U, Ctrl+A/E, Ctrl+K, Ctrl+W, etc.) to match zsh's
 # bindkey -e. Set before atuin and zabrze so their bindings layer on top.
 if (Get-Module PSReadLine) {
