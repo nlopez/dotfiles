@@ -36,7 +36,10 @@ for name, spec in MANAGED.items():
         existing = {}
 
     if "command" in spec:
-        entry = {"command": spec["command"], "args": spec.get("args", [])}
+        # agy drops an empty args list when it rewrites the file, so leave it out.
+        entry = {"command": spec["command"]}
+        if spec.get("args"):
+            entry["args"] = spec["args"]
         if "env" in spec:
             entry["env"] = spec["env"]
     elif "url" in spec:
