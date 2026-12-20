@@ -1,11 +1,12 @@
 # Managed by chezmoi - source: home/Documents/WindowsPowerShell/Microsoft.PowerShell_profile.ps1
-# Windows PowerShell 5.1's profile. ASCII only: 5.1 reads a file without a BOM
-# in the ANSI code page.
+# The profile of Windows PowerShell 5.1 and, dot-sourced from
+# Documents\PowerShell\Microsoft.PowerShell_profile.ps1, of PowerShell 7.
+# ASCII only: 5.1 reads a file without a BOM in the ANSI code page.
 
-# Drop PowerShell 7 module paths inherited from a parent pwsh process so 5.1
-# resolves its own built-in modules (e.g. Utility 3.1's New-TemporaryFile,
-# which atuin's key handler calls).
-if ($env:PSModulePath) {
+# In 5.1, drop PowerShell 7 module paths inherited from a parent pwsh process
+# so 5.1 resolves its own built-in modules (e.g. Utility 3.1's
+# New-TemporaryFile, which atuin's key handler calls).
+if ($PSVersionTable.PSEdition -eq 'Desktop' -and $env:PSModulePath) {
     $env:PSModulePath = (
         $env:PSModulePath -split ';' |
         Where-Object { $_ -and $_ -notmatch '[\\/]PowerShell[\\/](?:\d+[\\/])?Modules$|[\\/]WindowsApps[\\/]Microsoft\.PowerShell_' }
