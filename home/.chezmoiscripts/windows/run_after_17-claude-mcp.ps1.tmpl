@@ -1,0 +1,61 @@
+{{- /* Windows counterpart of run_after_17-claude-mcp.sh.tmpl. Renders empty
+   (chezmoi skips it) when the user-scope MCP servers in ~/.claude.json match
+   .chezmoitemplates/claude-mcp-servers. Otherwise the plan shows in
+   `chezmoi diff`.
+
+   Unlike macOS and Linux, it removes only retired servers
+   (.chezmoitemplates/mcp-retired), not every undeclared one: Windows apps
+   register servers of their own (the NVIDIA App's nvidia-app). */ -}}
+{{- $want := includeTemplate "claude-mcp-servers" . | fromJson -}}
+{{- $claudeJson := joinPath .chezmoi.homeDir ".claude.json" -}}
+{{- $have := dict -}}
+{{- if stat $claudeJson }}{{ $have = get (include $claudeJson | fromJson) "mcpServers" | default dict }}{{ end -}}
+{{- $add := list -}}
+{{- range $name, $def := $want -}}
+{{-   if ne (toJson $def) (toJson (get $have $name)) }}{{ $add = append $add $name }}{{ end -}}
+{{- end -}}
+{{- $remove := list -}}
+{{- range includeTemplate "mcp-retired" . | fromJson -}}
+{{-   if and (hasKey $have .) (not (hasKey $want .)) }}{{ $remove = append $remove . }}{{ end -}}
+{{- end -}}
+{{- if or $add $remove -}}
+# Makes Claude Code's user-scope MCP servers match
+# .chezmoitemplates/claude-mcp-servers: registers missing or changed servers
+# and removes retired ones. Re-registering clears a server's OAuth login: run
+# /mcp in Claude Code afterwards to sign in again.
+#
+# Pending changes:
+{{- range $add }}
+#   register mcp server {{ . }}
+{{- end }}
+{{- range $remove }}
+#   remove mcp server {{ . }}
+{{- end }}
+
+$claude = Get-Command claude -CommandType Application -ErrorAction SilentlyContinue |
+  Select-Object -First 1 -ExpandProperty Source
+if (-not $claude) {
+  'claude-mcp: claude not found, skipping'
+  exit 0
+}
+
+# Windows PowerShell passes arguments to native programs without escaping
+# their double quotes, so claude would get the JSON with its quotes stripped.
+$legacy = -not (Get-Variable PSNativeCommandArgumentPassing -ErrorAction SilentlyContinue) -or
+  $PSNativeCommandArgumentPassing -eq 'Legacy'
+function ConvertTo-NativeArgument([string]$Value) {
+  if ($legacy) { $Value -replace '(\\*)"', '$1$1\"' } else { $Value }
+}
+
+$failed = $false
+{{- range $remove }}
+& $claude mcp remove '{{ . | replace "'" "''" }}' --scope user
+if ($LASTEXITCODE -ne 0) { $failed = $true }
+{{- end }}
+{{- range $add }}
+& $claude mcp remove '{{ . | replace "'" "''" }}' --scope user *> $null
+& $claude mcp add-json '{{ . | replace "'" "''" }}' --scope user (ConvertTo-NativeArgument '{{ get $want . | toJson | replace "'" "''" }}')
+if ($LASTEXITCODE -ne 0) { $failed = $true }
+{{- end }}
+if ($failed) { exit 1 }
+{{ end -}}

@@ -1,7 +1,8 @@
 {{- /* JSON object of the user-scope MCP servers Claude Code gets on this
      machine, each in the form `claude mcp add-json` stores it in
      ~/.claude.json (stdio entries carry "type" and "args").
-     run_after_17-claude-mcp.sh.tmpl registers these and removes the rest.
+     run_after_17-claude-mcp.sh.tmpl registers these and removes the rest
+     (windows/run_after_17-claude-mcp.ps1.tmpl removes only retired ones).
 
      The public servers come from public-mcp-servers. Private servers (work
      machines only; home Claude gets private servers via claude.plugins) come

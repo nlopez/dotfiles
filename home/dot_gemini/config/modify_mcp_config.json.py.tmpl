@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Managed by chezmoi — source: home/dot_gemini/config/modify_mcp_config.json.tmpl
+# Managed by chezmoi — source: home/dot_gemini/config/modify_mcp_config.json.py.tmpl
 # ⚠️  DO NOT EDIT ~/.gemini/config/mcp_config.json for managed servers; they
 #     are updated on every `chezmoi apply`. Unmanaged servers and runtime keys
 #     (disabled, enabledTools, disabledTools, tools, timeoutSeconds) are kept.
@@ -10,6 +10,9 @@
 #             private MCP servers (.chezmoitemplates/private-mcp-servers),
 #             matching Claude Code. HTTP servers sign in with OAuth through
 #             /mcp > Authenticate.
+#
+# The .py suffix runs this with python3 (chezmoi's interpreter for .py, which
+# it drops from the target name): Windows can't run a script by its shebang.
 import base64
 
 {{ template "json-settings-emit.py" }}

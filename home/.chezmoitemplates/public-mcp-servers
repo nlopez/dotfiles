@@ -2,7 +2,7 @@
      name, in the form Pi's mcp.json stores them: stdio entries carry "command"
      and "args"; HTTP entries carry "type" and "url". Claude Code's
      claude-mcp-servers adds "type": "stdio" to the stdio entries, and
-     Antigravity's dot_gemini/config/modify_mcp_config.json.tmpl translates
+     Antigravity's dot_gemini/config/modify_mcp_config.json.py.tmpl translates
      "url" to "serverUrl". Private servers come from private-mcp-servers.
 
      kagi: hosted HTTP server; each machine signs in with OAuth through its
@@ -14,11 +14,14 @@
      through its client's /mcp (dynamic client registration, so no client ID
      or API key is stored).
      opentofu: hosted HTTP server providing OpenTofu Registry docs.
+     playwright: runs npx from the Nix profile, so Windows (no Nix) skips it.
      atuin: `atuin mcp` (stdio) serves shell history, captured output and
      agent threads from the local atuin (.chezmoitemplates/atuin-bin). */ -}}
 {{- $nix := includeTemplate "nix-profile" . -}}
 {{- $s := dict -}}
-{{- $_ := set $s "playwright" (dict "command" (print $nix "/bin/npx") "args" (list "-y" (.mcp.playwright | trimPrefix "npm:"))) -}}
+{{- if ne .chezmoi.os "windows" -}}
+{{-   $_ := set $s "playwright" (dict "command" (print $nix "/bin/npx") "args" (list "-y" (.mcp.playwright | trimPrefix "npm:"))) -}}
+{{- end -}}
 {{- $_ := set $s "kagi" (dict "type" "http" "url" "https://mcp.kagi.com/mcp" "oauth" (dict "clientId" "393794653092071821")) -}}
 {{- if not .headless -}}
 {{-   $_ := set $s "1password" (dict "command" "1password-mcp" "args" (list)) -}}
