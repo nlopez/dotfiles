@@ -1,0 +1,85 @@
+# Mounts .chezmoidata/windows/rclone.yaml's remotes through WinFsp: one task
+# per mount, "rclone mount <name>", runs rclone at logon (console hidden) for
+# as long as the session lasts. Tasks of mounts dropped from the list are
+# stopped and removed. Runs after scoop (10), which installs rclone and WinFsp.
+$ErrorActionPreference = 'Stop'
+
+$mounts = @(
+{{- range .rclone_mounts }}
+  @{ Name = {{ .name | squote }}; Remote = {{ .remote | squote }}; Path = {{ .path | replace "/" "\\" | squote }} }
+{{- end }}
+)
+
+$prefix = 'rclone mount '
+$scoopRoot = if ($env:SCOOP) { $env:SCOOP } else { Join-Path $env:USERPROFILE 'scoop' }
+# The app's own exe, not scoop's shim: the shim is a console program, so the
+# task would open a window for it.
+$rclone = Join-Path $scoopRoot 'apps\rclone\current\rclone.exe'
+$logDir = Join-Path $env:LOCALAPPDATA 'rclone'
+$user = "$env:USERDOMAIN\$env:USERNAME"
+
+$remotes = @()
+if (Test-Path $rclone) {
+  $remotes = @(& $rclone listremotes 2>$null)
+} else {
+  "rclone-mounts: $rclone is missing (scoop install rclone); the tasks start it at next logon"
+}
+
+$declared = @($mounts | ForEach-Object { $prefix + $_.Name })
+foreach ($task in @(Get-ScheduledTask -TaskPath '\' -ErrorAction SilentlyContinue | Where-Object { $_.TaskName.StartsWith($prefix) })) {
+  if ($declared -notcontains $task.TaskName) {
+    Stop-ScheduledTask -TaskPath '\' -TaskName $task.TaskName
+    Unregister-ScheduledTask -TaskPath '\' -TaskName $task.TaskName -Confirm:$false
+    "rclone-mounts: removed task '$($task.TaskName)'"
+  }
+}
+
+New-Item -ItemType Directory -Force $logDir | Out-Null
+foreach ($m in $mounts) {
+  $taskName = $prefix + $m.Name
+  $mountPoint = Join-Path $env:USERPROFILE $m.Path
+  # Stop a running mount first, so it restarts below with the current flags.
+  if (Get-ScheduledTask -TaskPath '\' -TaskName $taskName -ErrorAction SilentlyContinue) {
+    Stop-ScheduledTask -TaskPath '\' -TaskName $taskName
+    Start-Sleep -Seconds 2
+  }
+  # WinFsp creates the mount point itself and refuses one that exists; its
+  # parent has to exist. An empty folder left by a killed rclone is removed.
+  New-Item -ItemType Directory -Force (Split-Path $mountPoint) | Out-Null
+  $item = Get-Item -LiteralPath $mountPoint -Force -ErrorAction SilentlyContinue
+  if ($item -and -not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    if (@(Get-ChildItem -LiteralPath $mountPoint -Force).Count) {
+      "rclone-mounts: $mountPoint is a non-empty folder; move it aside so $($m.Remote) can mount there"
+    } else {
+      Remove-Item -LiteralPath $mountPoint
+    }
+  }
+
+  $arguments = @(
+    'mount', "`"$($m.Remote)`"", "`"$mountPoint`"",
+    '--volname', $m.Name,
+    '--no-console',
+    '--vfs-cache-mode', 'full',
+    '--vfs-cache-max-age', '72h',
+    '--vfs-cache-min-free-space', '10G',
+    '--vfs-write-back', '30s',
+    '--dir-cache-time', '72h',
+    '--log-level', 'NOTICE',
+    '--log-file', "`"$(Join-Path $logDir "mount-$($m.Name).log")`""
+  ) -join ' '
+  $action = New-ScheduledTaskAction -Execute $rclone -Argument $arguments
+  $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
+  $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
+  # No time limit (the default stops a task after 72 hours), and keep running on battery.
+  $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries `
+    -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -StartWhenAvailable
+  Register-ScheduledTask -TaskPath '\' -TaskName $taskName -Action $action -Trigger $trigger `
+    -Principal $principal -Settings $settings -Force | Out-Null
+
+  if ($remotes -contains ($m.Remote -replace ':.*$', ':')) {
+    Start-ScheduledTask -TaskPath '\' -TaskName $taskName
+    "rclone-mounts: mounted $($m.Remote) at $mountPoint"
+  } else {
+    "rclone-mounts: no rclone remote '$($m.Remote)' yet; create it (rclone config), then run: Start-ScheduledTask -TaskName '$taskName'"
+  }
+}

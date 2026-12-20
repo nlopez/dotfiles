@@ -70,6 +70,9 @@ scoop:
   - proton-drive
   - protonmail-bridge
   - python
+  # rclone: run_onchange_after_12-rclone-mounts mounts rclone.yaml's remotes
+  # through WinFsp (winfsp-np).
+  - rclone
   - ripgrep
   - rustdesk
   - sharex

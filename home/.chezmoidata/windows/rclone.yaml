@@ -1,0 +1,14 @@
+# rclone mounts on Windows machines. run_onchange_after_12-rclone-mounts
+# registers one logon task per entry ("rclone mount <name>"), which mounts
+# `remote` at %USERPROFILE%\<path> through WinFsp, and removes the tasks of
+# entries dropped from this list.
+#
+# The remotes live in scoop's persisted rclone.conf
+# (%USERPROFILE%\scoop\persist\rclone\rclone.conf; `rclone config file`),
+# which chezmoi doesn't manage: it holds OAuth tokens. Create one with `rclone config create`, e.g.
+#   rclone config create focalfossa219 drive client_id=… client_secret=… scope=drive
+rclone_mounts:
+# The whole Google Drive of the focalfossa219 account.
+- name: focalfossa219
+  remote: 'focalfossa219:'
+  path: mnt/gdrive/focalfossa219
