@@ -7,7 +7,11 @@
 #
 # Receives the current settings.json on stdin, writes the replacement to stdout.
 #
-# Configures: statusLine (shared ~/.pi/agent/extensions/statusline.ts, stacked
+# Configures: agentMode (""),
+#             notifications (True),
+#             orchestrator.executor ("Gemini Helium (High)"),
+#             useG1Credits (True),
+#             statusLine (shared ~/.pi/agent/extensions/statusline.ts, stacked
 #             with agy's default status bar for native usage indicators),
 #             usageIndicators (["context", "quota", "reset"]),
 #             title (terminal title from conversation_title, so Rex tabs show
@@ -28,6 +32,15 @@ import os
 
 current_raw = sys.stdin.read()
 current = load_settings(current_raw)
+
+current["agentMode"] = ""
+current["notifications"] = True
+
+orchestrator = dict(current.get("orchestrator") or {})
+orchestrator["executor"] = "Gemini Helium (High)"
+current["orchestrator"] = orchestrator
+
+current["useG1Credits"] = True
 
 # Status line: single TypeScript implementation shared with Pi and Claude Code,
 # stacked with agy's built-in status bar so native quota/reset indicators show.
