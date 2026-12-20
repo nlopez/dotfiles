@@ -352,49 +352,6 @@ export function formatCtxSegment(pct: number | null | undefined, showUnknown = f
   return showUnknown ? c(DIM, "ctx ?") : "";
 }
 
-function resetSeconds(entry: Record<string, any>): number | null {
-  if (isNumber(entry.reset_in_seconds)) return Math.max(0, Math.trunc(entry.reset_in_seconds));
-  if (typeof entry.reset_time === "string" && entry.reset_time) {
-    const ms = Date.parse(entry.reset_time);
-    if (Number.isFinite(ms)) return Math.max(0, Math.trunc((ms - Date.now()) / 1000));
-  }
-  return null;
-}
-
-function bucketLabel(bucketId: string, stripGemini: boolean): string {
-  let name = bucketId.toLowerCase().replaceAll("_", "-");
-  if (stripGemini && name.startsWith("gemini-")) name = name.slice("gemini-".length);
-  const tokens = name
-    .split("-")
-    .filter(Boolean)
-    .map((tok) => (tok === "weekly" ? "7d" : tok === "daily" ? "1d" : tok));
-  return tokens.join(" ") || bucketId;
-}
-
-function bucketSortKey(bidRaw: string): [number, number, string] {
-  const bid = bidRaw.toLowerCase().replaceAll("_", "-");
-  const group = bid.startsWith("gemini")
-    ? 0
-    : bid.startsWith("3p") || bid.startsWith("claude") || bid.startsWith("gpt")
-      ? 1
-      : 2;
-  const win =
-    bid.includes("5h") || bid.includes("hour")
-      ? 0
-      : bid.includes("daily") || bid.includes("1d") || bid.includes("24h")
-        ? 1
-        : bid.includes("weekly") || bid.includes("7d")
-          ? 2
-          : 3;
-  return [group, win, bid];
-}
-
-function cmpBucket(a: [string, Record<string, any>], b: [string, Record<string, any>]): number {
-  const ka = bucketSortKey(a[0]);
-  const kb = bucketSortKey(b[0]);
-  return ka[0] - kb[0] || ka[1] - kb[1] || ka[2].localeCompare(kb[2]);
-}
-
 const GOOGLE_ULTRA_QUOTA_URL = "https://generativelanguage.googleapis.com/v1alpha:getUsagePerUserQuota";
 const GOOGLE_QUOTA_TTL_MS = 60_000;
 const GOOGLE_QUOTA_TURN_COOLDOWN_MS = 10_000;
@@ -460,45 +417,6 @@ export function formatQuotaOrCost(data: Record<string, any>): string {
     }
   }
   if (claudeParts.length > 0) return claudeParts.join(dotSep);
-
-  // Antigravity subscription quota buckets.
-  const quota = asRecord(data.quota);
-  const fractional: Array<[string, Record<string, any>]> = [];
-  const amounts: Array<[string, Record<string, any>]> = [];
-  for (const [bid, rawEntry] of Object.entries(quota)) {
-    const entry = asRecord(rawEntry);
-    if (entry.disabled) continue;
-    if (isNumber(entry.remaining_fraction)) fractional.push([bid, entry]);
-    else if (isNumber(entry.remaining_amount)) amounts.push([bid, entry]);
-  }
-  if (fractional.length > 0 || amounts.length > 0) {
-    fractional.sort(cmpBucket);
-    amounts.sort(cmpBucket);
-    const stripGemini =
-      fractional.length > 0 &&
-      fractional.every(([bid]) => {
-        const n = bid.toLowerCase().replaceAll("_", "-");
-        return n.startsWith("gemini-") && n.length > "gemini-".length;
-      });
-    const agyParts: string[] = [];
-    for (const [bid, entry] of fractional) {
-      const frac = Math.max(0, Math.min(1, entry.remaining_fraction));
-      const usedPct = Math.max(0, Math.min(100, (1 - frac) * 100));
-      let part = `${c(DIM, `${bucketLabel(bid, stripGemini)} `)}${pctColor(usedPct, `${Math.round(usedPct)}%`)}`;
-      const secs = resetSeconds(entry);
-      if (secs) part += c(DIM, ` ↻${fmtDuration(secs)}`);
-      agyParts.push(part);
-    }
-    for (const [bid, entry] of amounts) {
-      const amt = entry.remaining_amount as number;
-      const amtStr = Number.isInteger(amt) ? String(amt) : String(Number(amt.toPrecision(6)));
-      let part = `${c(DIM, `${bucketLabel(bid, false)} `)}${amtStr}`;
-      const secs = resetSeconds(entry);
-      if (secs) part += c(DIM, ` ↻${fmtDuration(secs)}`);
-      agyParts.push(part);
-    }
-    if (agyParts.length > 0) return agyParts.join(dotSep);
-  }
 
   // API / metered session spend fallback.
   const cost = asRecord(data.cost);

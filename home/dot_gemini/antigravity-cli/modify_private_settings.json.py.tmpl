@@ -7,8 +7,9 @@
 #
 # Receives the current settings.json on stdin, writes the replacement to stdout.
 #
-# Configures: statusLine (shared ~/.pi/agent/extensions/statusline.ts, replacing
-#             agy's default status bar),
+# Configures: statusLine (shared ~/.pi/agent/extensions/statusline.ts, stacked
+#             with agy's default status bar for native usage indicators),
+#             usageIndicators (["context", "quota", "reset"]),
 #             title (terminal title from conversation_title, so Rex tabs show
 #             the conversation name instead of Antigravity + cwd),
 #             useTerminalCursor (True, matching Pi's showHardwareCursor),
@@ -29,11 +30,14 @@ current_raw = sys.stdin.read()
 current = load_settings(current_raw)
 
 # Status line: single TypeScript implementation shared with Pi and Claude Code,
-# replacing agy's built-in status bar.
+# stacked with agy's built-in status bar so native quota/reset indicators show.
 current["statusLine"] = {
     "type": "command",
     "command": {{ includeTemplate "statusline-cmd" . | trim }},
+    "stack_with_default": True,
 }
+
+current["usageIndicators"] = ["context", "quota", "reset"]
 
 # Terminal window title: mirror the active conversation title via OSC 0/2
 # (empty before a conversation has one so Rex falls back to Antigravity + cwd).

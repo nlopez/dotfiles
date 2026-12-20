@@ -10,7 +10,6 @@ import {
   fmtElapsed,
   fmtTokens,
   formatGoogleUltraQuota,
-  formatQuotaOrCost,
   runCli,
   truncateAnsi,
   visibleWidth,
@@ -247,42 +246,6 @@ describe("delegateStatusLines", () => {
     assert.equal(lines.length, 2);
     assert.ok(lines[0].includes("Gemini"));
     assert.match(plain(lines[1]), /^delegate feat-x · \S+ · turn 4 · 1\.2M tok · Edit$/);
-  });
-});
-
-describe("formatQuotaOrCost", () => {
-  it("strips gemini- prefix when only gemini buckets are present", () => {
-    const out = formatQuotaOrCost({
-      quota: {
-        "gemini-weekly": { remaining_fraction: 0.75, reset_in_seconds: 86_400 + 7_200 },
-        "gemini-5h": { remaining_fraction: 0.9, reset_in_seconds: 3_600 + 300 },
-      },
-    });
-    assert.equal(plain(out), "5h 10% ↻1h05m · 7d 25% ↻1d2h");
-  });
-
-  it("keeps prefixes and sorts gemini before 3p, 5h before 7d for multi-family quotas", () => {
-    const out = formatQuotaOrCost({
-      quota: {
-        "3p-weekly": { remaining_fraction: 0.8, reset_in_seconds: 172_800 },
-        "gemini-weekly": { remaining_fraction: 0.99, reset_in_seconds: 518_400 },
-        "3p-5h": { remaining_fraction: 1, reset_in_seconds: 14_400 },
-        "gemini-5h": { remaining_fraction: 0.95, reset_in_seconds: 10_800 },
-      },
-    });
-    assert.equal(plain(out), "gemini 5h 5% ↻3h00m · gemini 7d 1% ↻6d0h · 3p 5h 0% ↻4h00m · 3p 7d 20% ↻2d0h");
-  });
-
-  it("skips disabled buckets, formats remaining_amount, and falls back to reset_time", () => {
-    const futureIso = new Date(Date.now() + 7_250_000).toISOString();
-    const out = formatQuotaOrCost({
-      quota: {
-        "gemini-5h": { remaining_fraction: 0.5, disabled: true, reset_in_seconds: 60 },
-        "3p-weekly": { remaining_fraction: 0.5, reset_time: futureIso },
-        credits: { remaining_amount: 42.5 },
-      },
-    });
-    assert.match(plain(out), /^3p 7d 50% ↻2h0[01]m · credits 42\.5$/);
   });
 });
 
