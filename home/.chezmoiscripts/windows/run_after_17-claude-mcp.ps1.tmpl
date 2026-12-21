@@ -3,9 +3,8 @@
    .chezmoitemplates/claude-mcp-servers. Otherwise the plan shows in
    `chezmoi diff`.
 
-   Unlike macOS and Linux, it removes only retired servers
-   (.chezmoitemplates/mcp-retired), not every undeclared one: Windows apps
-   register servers of their own (the NVIDIA App's nvidia-app). */ -}}
+   Like macOS and Linux, it removes every undeclared server, those Windows apps
+   register themselves (the NVIDIA App's nvidia-app) included. */ -}}
 {{- $want := includeTemplate "claude-mcp-servers" . | fromJson -}}
 {{- $claudeJson := joinPath .chezmoi.homeDir ".claude.json" -}}
 {{- $have := dict -}}
@@ -15,13 +14,13 @@
 {{-   if ne (toJson $def) (toJson (get $have $name)) }}{{ $add = append $add $name }}{{ end -}}
 {{- end -}}
 {{- $remove := list -}}
-{{- range includeTemplate "mcp-retired" . | fromJson -}}
-{{-   if and (hasKey $have .) (not (hasKey $want .)) }}{{ $remove = append $remove . }}{{ end -}}
+{{- range $name, $_ := $have -}}
+{{-   if not (hasKey $want $name) }}{{ $remove = append $remove $name }}{{ end -}}
 {{- end -}}
 {{- if or $add $remove -}}
 # Makes Claude Code's user-scope MCP servers match
 # .chezmoitemplates/claude-mcp-servers: registers missing or changed servers
-# and removes retired ones. Re-registering clears a server's OAuth login: run
+# and removes undeclared ones. Re-registering clears a server's OAuth login: run
 # /mcp in Claude Code afterwards to sign in again.
 #
 # Pending changes:
@@ -32,8 +31,13 @@
 #   remove mcp server {{ . }}
 {{- end }}
 
-$claude = Get-Command claude -CommandType Application -ErrorAction SilentlyContinue |
-  Select-Object -First 1 -ExpandProperty Source
+# The native install (run_after_03-claude-code) lives in ~/.local/bin, which this
+# apply's PATH may not hold yet.
+$claude = Join-Path $env:USERPROFILE '.local\bin\claude.exe'
+if (-not (Test-Path $claude)) {
+  $claude = Get-Command claude -CommandType Application -ErrorAction SilentlyContinue |
+    Select-Object -First 1 -ExpandProperty Source
+}
 if (-not $claude) {
   'claude-mcp: claude not found, skipping'
   exit 0

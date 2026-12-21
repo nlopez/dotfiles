@@ -1,21 +1,15 @@
 {{- /* JSON object of the user-scope MCP servers Claude Code gets on this
      machine, each in the form `claude mcp add-json` stores it in
      ~/.claude.json (stdio entries carry "type" and "args").
-     run_after_17-claude-mcp.sh.tmpl registers these and removes the rest
-     (windows/run_after_17-claude-mcp.ps1.tmpl removes only retired ones).
+     run_after_17-claude-mcp.sh.tmpl and windows/run_after_17-claude-mcp.ps1.tmpl
+     register these and remove every other user-scope server.
 
-     The public servers come from public-mcp-servers. Private servers (work
-     machines only; home Claude gets private servers via claude.plugins) come
-     from private-mcp-servers: Pi's oauth.callbackUrl (:PORT/...) becomes
-     Claude's oauth.callbackPort. */ -}}
+     Only kagi and atuin, from public-mcp-servers. The other harnesses
+     (claude-freehand, Pi, omp, Antigravity) keep their own lists. */ -}}
+{{- $public := includeTemplate "public-mcp-servers" . | fromJson -}}
 {{- $s := dict -}}
-{{- range $k, $v := includeTemplate "public-mcp-servers" . | fromJson -}}
+{{- range $k := list "kagi" "atuin" -}}
+{{-   $v := get $public $k -}}
 {{-   if hasKey $v "command" }}{{ $_ := set $v "type" "stdio" }}{{ end -}}
 {{-   $_ := set $s $k $v -}}
-{{- end -}}
-{{- /* Private servers the agents get alike (agents.mcp), e.g. proton-mail with
-       its headersHelper, so a plain claude session has them too. */ -}}
-{{- $private := includeTemplate "private-mcp-servers" . | fromJson -}}
-{{- range $name, $_ := .agents.mcp -}}
-{{-   if hasKey $private $name }}{{ $_ := set $s $name (get $private $name) }}{{ end -}}
 {{- end -}}{{- $s | toJson -}}
