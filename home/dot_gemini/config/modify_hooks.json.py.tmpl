@@ -8,9 +8,10 @@
 #
 # Configures: agent-guards (PreToolUse guard shared with Claude Code),
 #             atuin (PreToolUse/PostToolUse command history recording),
-#             rex-session-start (SessionStart Rex context injection).
-# On Windows only atuin: agent-guard and rex-session-start are POSIX scripts
-# in ~/.local/bin, which Windows doesn't get.
+#             rex-session-start (SessionStart Rex context injection),
+#             rex-resume (SessionStart/PreInvocation Rex Program Resume report).
+# On Windows only atuin and rex-resume: agent-guard and rex-session-start are
+# POSIX scripts in ~/.local/bin, which Windows doesn't get.
 #
 # The .py suffix runs this with python3 (chezmoi's interpreter for .py, which
 # it drops from the target name): Windows can't run a script by its shebang.
@@ -34,14 +35,18 @@ current["agent-guards"] = {
 {{- end }}
 
 atuin_hook = os.path.expanduser("~/.gemini/config/atuin-hook.py")
+rex_resume_hook = os.path.expanduser("~/.gemini/config/rex-resume-hook.py")
 {{- if eq .chezmoi.os "windows" }}
 # Windows can't run the hook by its shebang either, so name the interpreter.
 # Forward slashes and no quotes pass through cmd.exe and PowerShell unchanged.
 import shutil
 
-atuin_command = ((shutil.which("python3") or "python3") + " " + atuin_hook).replace("\\", "/")
+python = shutil.which("python3") or "python3"
+atuin_command = (python + " " + atuin_hook).replace("\\", "/")
+rex_resume_command = (python + " " + rex_resume_hook).replace("\\", "/")
 {{- else }}
 atuin_command = atuin_hook
+rex_resume_command = rex_resume_hook
 {{- end }}
 current["atuin"] = {
     "PreToolUse": [
@@ -56,6 +61,14 @@ current["atuin"] = {
             "hooks": [{"type": "command", "command": atuin_command, "timeout": 5}],
         },
     ],
+}
+
+# Program Resume: report `agy --conversation <id>` to Rex. PreInvocation too,
+# since SessionStart misses a conversation switched to inside agy.
+rex_resume_handler = {"type": "command", "command": rex_resume_command, "timeout": 5}
+current["rex-resume"] = {
+    "SessionStart": [rex_resume_handler],
+    "PreInvocation": [rex_resume_handler],
 }
 {{- if ne .chezmoi.os "windows" }}
 

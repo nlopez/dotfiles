@@ -6,7 +6,7 @@
 # .omp is omp's settings and MCP servers, and .config/atuin atuin's config,
 # both shared with macOS and Linux. Documents holds the PowerShell profile.
 # .gemini/antigravity-cli/settings.json, .gemini/config/mcp_config.json,
-# .gemini/config/hooks.json with its atuin-hook.py,
+# .gemini/config/hooks.json with its atuin-hook.py and rex-resume-hook.py,
 # .pi/agent/settings.json, .pi/agent/mcp.json,
 # .pi/agent/extensions/statusline.ts, and Pi's orchestrator mode
 # (.pi/agent/orchestrator.md, .pi/agent/agents) configure agy and Pi on Windows.
@@ -35,6 +35,7 @@
 !.gemini/config/hooks.json
 !.gemini/config/hooks.json.py
 !.gemini/config/atuin-hook.py
+!.gemini/config/rex-resume-hook.py
 !.pi
 .pi/*
 !.pi/agent

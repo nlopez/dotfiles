@@ -55,3 +55,16 @@ function chezmoi {
         & $exe @args
     }
 }
+
+# agy without Scoop's shim: the shim is a 32-bit process, whose command line
+# Rex can't read, and Rex counts a program under it as wrapped, so neither
+# could be resumed after a Rex restart (Program Resume:
+# .chezmoitemplates/rex-resume-agy.lua). Run the 64-bit binary instead.
+function agy {
+    $scoop = if ($env:SCOOP) { $env:SCOOP } else { Join-Path $env:USERPROFILE 'scoop' }
+    $exe = Join-Path $scoop 'apps\antigravity-cli\current\antigravity-cli.exe'
+    if (-not (Test-Path -LiteralPath $exe)) {
+        $exe = (Get-Command -Name agy -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+    }
+    & $exe @args
+}
