@@ -7,9 +7,12 @@
 # at scoop\shims\git.exe breaks tools like context-mode that resolve Git Bash
 # via ..\bin\bash.exe relative to git.exe; putting git\current\cmd ahead of
 # scoop\shims lets them find ...\scoop\apps\git\current\bin\bash.exe.
+# %USERPROFILE%\.local\bin holds Claude Code's native install
+# (run_after_03-claude-code), which updates itself there.
 windows_path:
   prepend:
   - '%USERPROFILE%\scoop\apps\git\current\cmd'
+  - '%USERPROFILE%\.local\bin'
   append:
   - '%USERPROFILE%\.pi\agent\bin'
   - '%LOCALAPPDATA%\Microsoft\WindowsApps'

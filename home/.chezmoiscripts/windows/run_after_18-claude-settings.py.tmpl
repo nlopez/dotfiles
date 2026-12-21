@@ -1,4 +1,4 @@
-{{- /* Windows counterpart of the env keys and atuin hooks in
+{{- /* Windows counterpart of the env keys, autoUpdatesChannel and atuin hooks in
    dot_claude/modify_settings.json.tmpl, which .chezmoiignore keeps off Windows.
    Sets them in ~/.claude/settings.json and leaves every other key and hook
    alone. Renders empty (chezmoi skips it) when they are already set. */ -}}
@@ -27,7 +27,9 @@
 {{-   end -}}
 {{-   if not $found }}{{ $hooksSet = false }}{{ end -}}
 {{- end -}}
-{{- if or $set (not $hooksSet) -}}
+{{- $channelSet := eq (get $settings "autoUpdatesChannel") "latest" -}}
+{{- $autoupdaterOff := hasKey $have "DISABLE_AUTOUPDATER" -}}
+{{- if or $set (not $hooksSet) (not $channelSet) $autoupdaterOff -}}
 #!/usr/bin/env python3
 # Sets Claude Code's settings on Windows:
 #   env CLAUDE_CODE_USE_POWERSHELL_TOOL=1 gives Claude the PowerShell tool
@@ -35,6 +37,8 @@
 #   env CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 turns on Code Mode
 #   (https://code.claude.com/docs/en/code-mode); a 0 in the shell still turns
 #   it off for one session.
+#   autoUpdatesChannel latest: the native install (run_after_03-claude-code)
+#   updates itself to each release as it ships; DISABLE_AUTOUPDATER is dropped.
 #   hooks: atuin's (the `atuin hook install claude-code` equivalent), which
 #   records Claude's Bash and PowerShell commands in atuin history. Earlier
 #   atuin hooks are replaced; other hooks, such as Rex's, are kept.
@@ -50,6 +54,14 @@ except FileNotFoundError:
 
 changed = {{ keys $set | sortAlpha | toJson }}
 settings.setdefault("env", {}).update(json.loads({{ $set | toJson | quote }}))
+{{- if $autoupdaterOff }}
+settings["env"].pop("DISABLE_AUTOUPDATER", None)
+changed.append("DISABLE_AUTOUPDATER removed")
+{{- end }}
+{{- if not $channelSet }}
+settings["autoUpdatesChannel"] = "latest"
+changed.append("autoUpdatesChannel")
+{{- end }}
 
 atuin_entry = {
     "matcher": {{ $matcher | quote }},
