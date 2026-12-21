@@ -3,6 +3,13 @@
    Sets them in ~/.claude/settings.json and leaves every other key and hook
    alone. Renders empty (chezmoi skips it) when they are already set. */ -}}
 {{- $want := dict "CLAUDE_CODE_USE_POWERSHELL_TOOL" "1" "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE" "1" -}}
+{{- /* PSModulePath as Windows itself sets it (User, then Machine), without the
+   PowerShell 7 paths Claude inherits when started from pwsh. [Environment] is
+   .NET, so this runs even where that inherited path breaks 5.1's modules. */ -}}
+{{- if lookPath "powershell.exe" -}}
+{{-   $psModulePath := output "powershell.exe" "-NoProfile" "-NonInteractive" "-Command" "(@('User', 'Machine') | ForEach-Object { [Environment]::GetEnvironmentVariable('PSModulePath', $_) } | Where-Object { $_ }) -join ';'" | trim -}}
+{{-   if $psModulePath }}{{ $_ := set $want "PSModulePath" $psModulePath }}{{ end -}}
+{{- end -}}
 {{- /* Forward slashes: Claude Code runs hook commands through Git Bash, which
    would read backslashes as escapes. */ -}}
 {{- $atuin := lookPath "atuin" | default "atuin" | replace "\\" "/" -}}
@@ -37,6 +44,11 @@
 #   env CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 turns on Code Mode
 #   (https://code.claude.com/docs/en/code-mode); a 0 in the shell still turns
 #   it off for one session.
+#   env PSModulePath: the User and Machine values, without PowerShell 7's
+#   module paths. Claude started from pwsh inherits those, and powershell.exe
+#   (5.1) run from the Bash tool then can't load its own modules
+#   (Get-ExecutionPolicy, New-TemporaryFile: "module could not be loaded").
+#   pwsh, the PowerShell tool's shell, puts its own paths back in front.
 #   autoUpdatesChannel latest: the native install (run_after_03-claude-code)
 #   updates itself to each release as it ships; DISABLE_AUTOUPDATER is dropped.
 #   hooks: atuin's (the `atuin hook install claude-code` equivalent), which
