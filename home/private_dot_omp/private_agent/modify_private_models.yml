@@ -1,0 +1,26 @@
+{{- /* chezmoi:modify-template */ -}}
+{{- /* Managed `providers.omlx` entry in ~/.omp/agent/models.yml (omp, oh-my-pi).
+       Points omp at the local oMLX OpenAI-compatible server on home Macs so
+       models are discovered via /v1/models without needing an Ollama disguise
+       or a committed API key (oMLX binds 127.0.0.1 with
+       allow_unauthenticated_inference enabled). Every other provider and key
+       the user adds to models.yml is preserved. */ -}}
+{{- if ne .kind "home-mac" -}}
+{{ .chezmoi.stdin }}
+{{- else -}}
+{{- $current := dict -}}
+{{- if trim .chezmoi.stdin -}}{{ $current = fromYaml .chezmoi.stdin }}{{- end -}}
+{{- $before := toJson $current -}}
+{{- $omlx := dict
+      "baseUrl" "http://127.0.0.1:9001/v1"
+      "auth" "none"
+      "api" "openai-completions"
+      "discovery" (dict "type" "openai-models-list") -}}
+{{- $current = setValueAtPath "providers.omlx" $omlx $current -}}
+{{- /* Unchanged settings keep omp's own bytes, so formatting never shows as a diff. */ -}}
+{{- if eq $before (toJson $current) -}}
+{{ .chezmoi.stdin }}
+{{- else -}}
+{{ toYaml $current }}
+{{- end -}}
+{{- end -}}
