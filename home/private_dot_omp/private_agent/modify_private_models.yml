@@ -1,18 +1,26 @@
 {{- /* chezmoi:modify-template */ -}}
 {{- /* Managed `providers.omlx` entry in ~/.omp/agent/models.yml (omp, oh-my-pi).
-       Points omp at the local oMLX OpenAI-compatible server on home Macs so
-       models are discovered via /v1/models without needing an Ollama disguise
-       or a committed API key (oMLX binds 127.0.0.1 with
-       allow_unauthenticated_inference enabled). Every other provider and key
-       the user adds to models.yml is preserved. */ -}}
-{{- if ne .kind "home-mac" -}}
+       Points omp at an oMLX OpenAI-compatible server so models are discovered
+       via /v1/models without needing an Ollama disguise or a committed API key
+       (oMLX runs with allow_unauthenticated_inference; home-pc reaches it over
+       the private tailnet). home-mac uses the loopback bind; home-pc reaches
+       vertin's oMLX through Tailscale Serve (run_after_18-omlx-tailscale-serve
+       .sh.tmpl). Every other provider and key the user adds to models.yml is
+       preserved. */ -}}
+{{- $baseUrl := "" -}}
+{{- if eq .kind "home-mac" -}}
+{{- $baseUrl = printf "http://127.0.0.1:%v/v1" .omlx.port -}}
+{{- else if eq .kind "home-pc" -}}
+{{- $baseUrl = printf "https://%v:%v/v1" .omlx.remote_host .omlx.serve_port -}}
+{{- end -}}
+{{- if eq $baseUrl "" -}}
 {{ .chezmoi.stdin }}
 {{- else -}}
 {{- $current := dict -}}
 {{- if trim .chezmoi.stdin -}}{{ $current = fromYaml .chezmoi.stdin }}{{- end -}}
 {{- $before := toJson $current -}}
 {{- $omlx := dict
-      "baseUrl" "http://127.0.0.1:9001/v1"
+      "baseUrl" $baseUrl
       "auth" "none"
       "api" "openai-completions"
       "discovery" (dict "type" "openai-models-list") -}}

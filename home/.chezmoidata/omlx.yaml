@@ -4,3 +4,12 @@
 # sign-in's port here to forward it to the host the sign-in runs on.
 omlx:
   port: 9001
+  # Tailscale Serve frontend port exposing oMLX to the tailnet
+  # (run_after_18-omlx-tailscale-serve.sh.tmpl): oMLX itself stays bound to
+  # 127.0.0.1 and Serve proxies to it with a Let's Encrypt cert. 8443, not
+  # 443: Kiri.app holds *:443 on the Macs.
+  serve_port: 8443
+  # The Mac whose oMLX serves models to home-pc (Windows) machines, by its
+  # tailnet MagicDNS name: home-pc's omp reaches it at
+  # https://<remote_host>:<serve_port>/v1 (modify_private_models.yml).
+  remote_host: vertin.macaroni-pirate.ts.net

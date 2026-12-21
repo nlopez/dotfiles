@@ -1,0 +1,35 @@
+#!/bin/bash
+# Expose this Mac's loopback oMLX to the tailnet with Tailscale Serve:
+# https://<this-mac>:{{ .omlx.serve_port }} -> http://127.0.0.1:{{ .omlx.port }},
+# with a Let's Encrypt cert Tailscale provisions and renews. home-pc's omp
+# reaches vertin's oMLX this way (private_dot_omp modify_private_models.yml).
+# oMLX itself stays bound to 127.0.0.1 (run_onchange_after_17-omlx-port.sh
+# sets the port), so local tools are untouched and Serve never races
+# Tailscale's link coming up at boot. Idempotent: a Serve config already
+# proxying oMLX on the serve port is left alone; one serving something else
+# is not touched either.
+
+set -eufo pipefail
+
+export PATH="{{ includeTemplate "nix-profile" . }}/bin:$PATH"
+[ -x "{{ .packages.darwin.brew_prefix }}/bin/omlx" ] || exit 0
+if ! command -v tailscale >/dev/null 2>&1; then
+  echo "omlx-serve: no tailscale on PATH; skipping" >&2
+  exit 0
+fi
+
+want="http://127.0.0.1:{{ .omlx.port }}"
+cur=$(tailscale serve status --json 2>/dev/null || echo '{}')
+if printf '%s' "$cur" | jq -e --arg w "$want" --arg p "{{ .omlx.serve_port }}" '
+    (.TCP // {} | has($p))
+    and ([.. | objects | .Proxy? // empty] | index($w) != null)' >/dev/null; then
+  echo "omlx-serve: $want already served on port {{ .omlx.serve_port }}"
+elif [ "$(printf '%s' "$cur" | jq 'length')" = "0" ]; then
+  if tailscale serve --bg --https={{ .omlx.serve_port }} "$want"; then
+    echo "omlx-serve: oMLX served to the tailnet on port {{ .omlx.serve_port }}"
+  else
+    echo "omlx-serve: warning: could not configure tailscale serve" >&2
+  fi
+else
+  echo "omlx-serve: warning: tailscale serve is configured for something else; leaving it alone" >&2
+fi
