@@ -2,7 +2,7 @@
    dot_claude/modify_settings.json.tmpl, which .chezmoiignore keeps off Windows.
    Sets them in ~/.claude/settings.json and leaves every other key and hook
    alone. Renders empty (chezmoi skips it) when they are already set. */ -}}
-{{- $want := dict "CLAUDE_CODE_USE_POWERSHELL_TOOL" "1" -}}
+{{- $want := dict "CLAUDE_CODE_USE_POWERSHELL_TOOL" "1" "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE" "1" -}}
 {{- /* Forward slashes: Claude Code runs hook commands through Git Bash, which
    would read backslashes as escapes. */ -}}
 {{- $atuin := lookPath "atuin" | default "atuin" | replace "\\" "/" -}}
@@ -32,6 +32,9 @@
 # Sets Claude Code's settings on Windows:
 #   env CLAUDE_CODE_USE_POWERSHELL_TOOL=1 gives Claude the PowerShell tool
 #   alongside Bash.
+#   env CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 turns on Code Mode
+#   (https://code.claude.com/docs/en/code-mode); a 0 in the shell still turns
+#   it off for one session.
 #   hooks: atuin's (the `atuin hook install claude-code` equivalent), which
 #   records Claude's Bash and PowerShell commands in atuin history. Earlier
 #   atuin hooks are replaced; other hooks, such as Rex's, are kept.
