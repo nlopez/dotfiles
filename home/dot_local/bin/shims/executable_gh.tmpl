@@ -17,7 +17,9 @@
 # An explicit GH_TOKEN/GITHUB_TOKEN wins{{ if $agents }}, as does GH_CONFIG_DIR, except the
 # machine user's, which coding agents get from ~/.config/shell/env (below){{ else }}, as does GH_CONFIG_DIR (coding agents
 # get it from ~/.config/shell/env){{ end }}.{{ if $ss42 }} Coding agents' repos of the silentshout42
-# owner use SilentShout42's agent token (agents.silentshout42).{{ end }}
+# owner use SilentShout42's agent token (agents.silentshout42).{{ end }}{{ if and $agents (ne .kind "agent-linux") }} Owners
+# listed in owner-accounts with any other account use that account's stored
+# login for coding agents too.{{ end }}
 #
 # Before the owner table: when the owner is the origin remote's, the account
 # is the login git's SSH transport authenticates as for that remote
@@ -150,6 +152,23 @@ if [ -n "$route" ]; then
           echo "gh shim: no {{ .agents.silentshout42.login }} token in $d (run_after_42-agent-gh-login); falling back to {{ .agents.github.login }} for $owner" >&2
         fi
         exec "$real" "$@" ;;
+    esac
+{{- end }}
+{{- if ne .kind "agent-linux" }}
+    # Owners routed to an account that has no agent identity of its own use the
+    # human's stored login for that account, with everything it can do.
+    routes=${XDG_CONFIG_HOME:-$HOME/.config}/gh/owner-accounts
+    lower=$(printf '%s' "$owner" | tr '[:upper:]' '[:lower:]')
+    acct=$([ -n "$lower" ] && [ -f "$routes" ] && awk -v o="$lower" '$1 == o { print $2; exit }' "$routes")
+    case $acct in
+      ''|nlopez|{{ .agents.silentshout42.login }}) ;;
+      *)
+        tok=$(unset GH_CONFIG_DIR; "$real" auth token --hostname github.com --user "$acct" 2>/dev/null)
+        if [ -n "$tok" ]; then
+          GH_TOKEN=$tok; export GH_TOKEN
+          exec "$real" "$@"
+        fi
+        echo "gh shim: $routes routes $owner to $acct, which has no stored gh token (gh auth login; the login's case must match); falling back to {{ .agents.github.login }}" >&2 ;;
     esac
 {{- end }}
     if [ "$sub" = api ] && [ "$target" = "$origin" ]; then

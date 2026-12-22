@@ -4,6 +4,7 @@
 # kinds get them, and, rendered, their behavior against a fake broker and a
 # fake bao on localhost. git-ssh-sign-openbao's signatures go through the real
 # ssh-keygen and git, and through a real OpenBao dev server when bao is on PATH.
+# Also tests which login the gh shim picks for a coding agent.
 # shellcheck disable=SC2016,SC2001 # literal $ and {{ in templates and expected output; sed prefixes lines
 set -uo pipefail
 
@@ -509,6 +510,40 @@ gsgit commit -q -S --allow-empty -m signed >/dev/null
 contains "git verifies a commit git-ssh-sign-openbao signed" 'Good "git" signature for agent@example.com' "$(gsgit verify-commit HEAD)"
 gsgit tag -s -m signed v1 >/dev/null
 contains "git verifies a tag git-ssh-sign-openbao signed" 'Good "git" signature for agent@example.com' "$(gsgit verify-tag v1)"
+
+# The gh shim for a coding agent, in front of a fake gh that knows one personal
+# login (made-up account "hobby") and the agents' own logins, and prints the
+# token it would use.
+gs="${work}/gh-shim"
+mkdir -p "${gs}/shims" "${gs}/bin" "${gs}/home/.config/gh" "${gs}/home/.local/state/gh/silentshout42-agent"
+rendered home-mac dot_local/bin/shims/executable_gh.tmpl >"${gs}/shims/gh"
+cat >"${gs}/bin/gh" <<'EOF'
+#!/bin/sh
+if [ "$1 $2" = "auth token" ]; then
+  for u in "$@"; do :; done
+  case "${GH_CONFIG_DIR:-personal}:$u" in
+    personal:hobby|*/nlopez-agent:nlopez-agent|*/silentshout42-agent:SilentShout42) echo "token-$u" ;;
+    *) exit 1 ;;
+  esac
+  exit
+fi
+echo "${GH_TOKEN:-none}"
+EOF
+chmod +x "${gs}/shims/gh" "${gs}/bin/gh"
+touch "${gs}/home/.local/state/gh/silentshout42-agent/hosts.yml"
+printf '%s\n' "hobbyorg hobby" "nologin missing" "kamotimestamps SilentShout42" >"${gs}/home/.config/gh/owner-accounts"
+agentgh() { # agentgh <arg>...: the shim as a coding agent runs it, outside any repo
+  (cd "${gs}" && env -i HOME="${gs}/home" PATH="${gs}/shims:${gs}/bin:/usr/bin:/bin" GIT_CEILING_DIRECTORIES="${work}" \
+    GH_CONFIG_DIR="${gs}/home/.local/state/gh/nlopez-agent" "${gs}/shims/gh" "$@" 2>&1)
+}
+expect "an agent's gh uses the routed account's login for its owner" "token-hobby" "$(agentgh pr list -R HobbyOrg/repo)"
+expect "an agent's gh api uses the routed account's login for its owner" "token-hobby" "$(agentgh api repos/hobbyorg/repo/pulls)"
+expect "an agent's gh stays the machine user for other owners" "token-nlopez-agent" "$(agentgh pr list -R someone/repo)"
+expect "an agent's gh stays the machine user for owners routed to SilentShout42" "token-nlopez-agent" "$(agentgh pr list -R kamotimestamps/repo)"
+expect "an agent's gh uses SilentShout42's agent token in its repos" "token-SilentShout42" "$(agentgh pr list -R silentshout42/repo)"
+out="$(agentgh pr list -R nologin/repo)"
+contains "an agent's gh warns when the routed account has no login" "which has no stored gh token" "${out}"
+contains "and falls back to the machine user" "token-nlopez-agent" "${out}"
 
 # With a real bao on PATH, sign through a dev server's transit engine, so the
 # reply format is OpenBao's own.

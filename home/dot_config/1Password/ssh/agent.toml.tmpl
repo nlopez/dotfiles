@@ -9,4 +9,15 @@ vault = "Private"
 [[ssh-keys]]
 item = "GitHub - SilentShout42"
 vault = "Private"
+{{- /* The other accounts gh is routed to (private-data gh_routes), whose items are
+       named the same way. */ -}}
+{{- $routes := (includeTemplate "private-data" . | fromYaml).gh_routes | default dict }}
+{{- range values $routes | uniq | sortAlpha }}
+{{-   if not (has . (list "nlopez" "SilentShout42")) }}
+
+[[ssh-keys]]
+item = "GitHub - {{ . }}"
+vault = "Private"
+{{-   end }}
+{{- end }}
 {{- end }}
