@@ -2,8 +2,6 @@
  * Single statusbar implementation shared by Pi, Claude Code, and Antigravity:
  *   <repo>[/<subpath>][·<wt>] <branch>[*] | <model>[ · <effort>][ · <mode>]
  *     | ctx <pct>% | <5h/7d quota or $cost>[ | <PRs or statuses>]
- *   Antigravity adds a line per live delegate-claude session:
- *   delegate <name> · <elapsed> · turn <n>[ · <tokens> tok][ · $<cost>][ · <activity>][ · idle <time>]
  *
  * - Pi loads this file in-process as an extension (`export default`).
  * - Claude Code and Antigravity run it directly (`node ~/.pi/agent/extensions/statusline.ts`),
@@ -11,7 +9,7 @@
  */
 
 import { execFile, execFileSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -63,25 +61,6 @@ export function fmtDuration(secs: number): string {
   if (d > 0) return `${d}d${h}h`;
   if (h > 0) return `${h}h${String(m).padStart(2, "0")}m`;
   return m > 0 ? `${m}m` : "<1m";
-}
-
-/** Elapsed time: seconds under an hour (`42s`, `4m12s`), then `1h05m`, then `1d2h`. */
-export function fmtElapsed(secs: number): string {
-  const s = Math.max(0, Math.floor(secs));
-  const d = Math.floor(s / 86400);
-  const h = Math.floor((s % 86400) / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  if (d > 0) return `${d}d${h}h`;
-  if (h > 0) return `${h}h${String(m).padStart(2, "0")}m`;
-  return m > 0 ? `${m}m${s % 60}s` : `${s}s`;
-}
-
-/** Token count: `850`, `48k`, `1.2M`. */
-export function fmtTokens(tokens: number): string {
-  const t = Math.max(0, Math.round(tokens));
-  if (t < 1000) return String(t);
-  if (t < 999_500) return `${Math.round(t / 1000)}k`;
-  return `${(t / 1e6).toFixed(1).replace(/\.0$/, "")}M`;
 }
 
 function charWidth(cp: number): number {
@@ -470,7 +449,7 @@ export function runCli(rawInput?: string, argv = process.argv): string[] {
     if (Number.isFinite(envCols) && envCols > 0) maxWidth = envCols;
   }
 
-  const lines = [...packLines(segments, maxWidth, false), ...delegateStatusLines(data, maxWidth)];
+  const lines = packLines(segments, maxWidth, false);
   if (rawInput === undefined) {
     for (const line of lines) process.stdout.write(`${line}\n`);
   }
@@ -482,73 +461,6 @@ function sanitizeStatus(text: string): string {
     .replace(/[\r\n\t]/g, " ")
     .replace(/ +/g, " ")
     .trim();
-}
-
-function pidAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    return (err as NodeJS.ErrnoException).code === "EPERM";
-  }
-}
-
-/**
- * One line per live delegate-claude session (Antigravity only), read from the status files that
- * delegate-claude creates and claude-freehand's meter hook updates after each tool call.
- */
-export function delegateStatusLines(
-  data: Record<string, any>,
-  maxWidth: number,
-  now = Date.now(),
-  statusDir?: string,
-): string[] {
-  if (data.product !== "antigravity") return [];
-  const dir =
-    statusDir ??
-    process.env.DELEGATE_STATUS_DIR ??
-    join(process.env.XDG_STATE_HOME || join(homedir(), ".local/state"), "delegate-claude");
-  let names: string[];
-  try {
-    names = readdirSync(dir).filter((n) => n.endsWith(".json"));
-  } catch {
-    return [];
-  }
-  const live: Record<string, any>[] = [];
-  for (const name of names) {
-    let st: Record<string, any>;
-    try {
-      st = asRecord(JSON.parse(readFileSync(join(dir, name), "utf8")));
-    } catch {
-      continue;
-    }
-    if (!Number.isInteger(st.pid) || st.pid <= 0 || !pidAlive(st.pid)) continue;
-    live.push(st);
-  }
-  live.sort((a, b) => (Number(a.started_at) || 0) - (Number(b.started_at) || 0) || a.pid - b.pid);
-
-  const sep = c(DIM, " · ");
-  return live.map((st) => {
-    const parts = [c(MAGENTA, "delegate ") + c(CYAN, sanitizeStatus(String(st.name || st.pid)))];
-    if (isNumber(st.started_at)) parts.push(fmtElapsed((now - st.started_at) / 1000));
-    const turn = isNumber(st.turn) ? st.turn : 0;
-    if (turn > 0) {
-      parts.push(c(BLUE, `turn ${turn}`));
-      if (isNumber(st.context_tokens) && st.context_tokens > 0)
-        parts.push(c(DIM, `${fmtTokens(st.context_tokens)} tok`));
-      if (isNumber(st.cost_usd) && st.cost_usd > 0) parts.push(c(YELLOW, `$${st.cost_usd.toFixed(2)}`));
-    } else {
-      parts.push(c(DIM, "starting"));
-    }
-    const activity = typeof st.activity === "string" ? sanitizeStatus(st.activity) : "";
-    if (activity && !(turn === 0 && activity === "starting")) parts.push(c(DIM, activity));
-    if (isNumber(st.updated_at) && now - st.updated_at >= 30_000) {
-      const idleSecs = (now - st.updated_at) / 1000;
-      parts.push(c(idleSecs >= 120 ? YELLOW : DIM, `idle ${fmtElapsed(idleSecs)}`));
-    }
-    const line = parts.join(sep);
-    return maxWidth > 0 ? truncateAnsi(line, maxWidth) : line;
-  });
 }
 
 export default function (pi: ExtensionAPI) {

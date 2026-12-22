@@ -81,16 +81,6 @@ current["hooks"]["PreToolUse"] = atuin_hook + [{
     }],
 }]
 
-# WorktreeCreate/WorktreeRemove: worktrees Claude Code makes (claude -w, isolated subagents, background
-# sessions) come from agent-worktree, in the same place and with the same cleanup as every other session's.
-for event, sub in (("WorktreeCreate", "hook-create"), ("WorktreeRemove", "hook-remove")):
-    current["hooks"][event] = [{
-        "hooks": [{
-            "type": "command",
-            "command": os.path.expanduser("~/.local/bin/agent-worktree") + " " + sub,
-        }],
-    }]
-
 for event, groups in rex_hooks.items():
     current["hooks"][event] = current["hooks"].get(event, []) + groups
 

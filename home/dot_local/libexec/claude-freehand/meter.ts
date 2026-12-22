@@ -3,7 +3,7 @@
  *
  *   [harness] turn <t> | total in <i> (cached <k>) out <o> | $<d> | <m> min elapsed
  *
- * The context size goes only to the delegate status file: the session compacts on its own.
+ * It leaves the context size out: the session compacts on its own.
  *
  * It reads the session transcript Claude Code names in the hook input and sums usage over the distinct assistant
  * messages (one message is written as several JSONL lines, one per content block, with the same id and usage).
@@ -13,16 +13,12 @@
  * tool), not each tool call that code makes: those calls have tool_use_id values that start with `repl_` or
  * `toolu_cc_`, and their footers would repeat the same transcript totals.
  *
- * Under delegate-claude, DELEGATE_STATUS_FILE names a JSON status file that statusline.ts shows. Every tool call,
- * Code Mode's included, refreshes its turn, context, cost, activity, and updated_at heartbeat.
- *
  * Adapted from https://github.com/dolphin278/freehand-ports (MIT, Copyright (c) 2026 Boris Egorov).
  */
-import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 
 const PRICED_MODEL = "claude-opus-5-5";
 const PRICE = { input: 4, cacheRead: 0.2, cacheWrite1h: 8, cacheWrite5m: 5, output: 20 } as const;
-const ACTIVITY_MAX = 36;
 
 type Usage = {
   readonly input: number;
@@ -37,7 +33,6 @@ type Stats = {
   readonly input: number;
   readonly cached: number;
   readonly output: number;
-  readonly context: number;
   readonly cost: number;
   readonly priced: boolean;
   readonly minutes: number;
@@ -65,7 +60,6 @@ function parseUsage(u: unknown): Usage {
 function readStats(transcriptPath: string, now: number): Stats {
   const byId = new Map<string, Usage>();
   let first = Number.NaN;
-  let last: Usage | undefined;
   let priced = true;
   for (const line of readFileSync(transcriptPath, "utf8").split("\n")) {
     if (line === "") continue;
@@ -86,7 +80,6 @@ function readStats(transcriptPath: string, now: number): Stats {
     if (get(msg, "model") !== PRICED_MODEL) priced = false;
     const u = parseUsage(usage);
     byId.set(id, u); // later lines of the same message carry the final output count
-    last = u;
   }
   let input = 0;
   let cached = 0;
@@ -104,9 +97,8 @@ function readStats(transcriptPath: string, now: number): Stats {
         u.output * PRICE.output) /
       1e6;
   }
-  const context = last === undefined ? 0 : last.input + last.cacheRead + last.cacheWrite1h + last.cacheWrite5m;
   const minutes = Number.isNaN(first) ? 0 : (now - first) / 60_000;
-  return { turns: byId.size, input, cached, output, context, cost, priced, minutes };
+  return { turns: byId.size, input, cached, output, cost, priced, minutes };
 }
 
 function footer(s: Stats): string {
@@ -117,72 +109,14 @@ function footer(s: Stats): string {
   );
 }
 
-function clip(text: string): string {
-  return text.length > ACTIVITY_MAX ? `${text.slice(0, ACTIVITY_MAX - 1)}…` : text;
-}
-
-/** The first non-empty, non-comment line of a script, whitespace collapsed. */
-function firstLine(script: string): string {
-  for (const raw of script.split("\n")) {
-    const line = raw.trim();
-    if (line !== "" && !line.startsWith("#") && !line.startsWith("//")) return line.replace(/\s+/g, " ");
-  }
-  return "";
-}
-
-/** A short label for the tool call a PostToolUse hook input describes, such as `git status --short`. */
-function summarizeActivity(hookInput: unknown): string {
-  const name = get(hookInput, "tool_name");
-  if (typeof name !== "string") return "";
-  const toolInput = get(hookInput, "tool_input");
-  const command = get(toolInput, "command");
-  if (name === "Bash" && typeof command === "string") {
-    const line = firstLine(command).replace(/^cd\s+(?:"[^"]*"|'[^']*'|[^\s&;|]+)\s*&&\s*/, "");
-    return clip(line || name);
-  }
-  if (name === "REPL") {
-    const description = get(toolInput, "description");
-    return clip(
-      typeof description === "string" && description.trim() !== "" ? `repl ${firstLine(description)}` : "repl",
-    );
-  }
-  return clip(name);
-}
-
-/** Merge this tool call's stats into the delegate status file; a filesystem error leaves it as it was. */
-function updateStatus(statusFile: string, stats: Stats, activity: string, now: number): void {
-  try {
-    const current: unknown = JSON.parse(readFileSync(statusFile, "utf8"));
-    const next = {
-      ...(typeof current === "object" && current !== null ? current : {}),
-      updated_at: now,
-      turn: stats.turns,
-      context_tokens: stats.context,
-      cost_usd: stats.priced ? Number(stats.cost.toFixed(2)) : null,
-      ...(activity === "" ? {} : { activity }),
-    };
-    const tmp = `${statusFile}.${process.pid}.tmp`;
-    writeFileSync(tmp, `${JSON.stringify(next)}\n`);
-    renameSync(tmp, statusFile);
-  } catch {
-    // The status file is best effort: never fail the hook over it.
-  }
-}
-
 const hookInput: unknown = JSON.parse(readFileSync(0, "utf8"));
 const path = get(hookInput, "transcript_path");
 const toolUseId = String(get(hookInput, "tool_use_id") ?? "");
 const fromCode = toolUseId.startsWith("repl_") || toolUseId.startsWith("toolu_cc_");
-const statusFile = process.env.DELEGATE_STATUS_FILE;
-if (typeof path === "string" && (!fromCode || statusFile)) {
-  const now = Date.now();
-  const stats = readStats(path, now);
-  if (statusFile) updateStatus(statusFile, stats, summarizeActivity(hookInput), now);
-  if (!fromCode) {
-    process.stdout.write(
-      JSON.stringify({
-        hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: footer(stats) },
-      }),
-    );
-  }
+if (typeof path === "string" && !fromCode) {
+  process.stdout.write(
+    JSON.stringify({
+      hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: footer(readStats(path, Date.now())) },
+    }),
+  );
 }

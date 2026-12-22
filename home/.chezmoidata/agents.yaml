@@ -145,12 +145,9 @@ agents:
       allow:
       - write_file(~/src/.worktrees)
       - command(scripts/pr-land)
-      # delegate-claude runs claude-freehand with --dangerously-skip-permissions
-      # (agent-guard still checks its every Bash call), which auto mode's
-      # classifier blocks otherwise.
-      - command(delegate-claude)
       ask: []
       retired:
+      - command(delegate-claude)
       - command(wt list)
       - command(wt switch)
       - command(wt remove)

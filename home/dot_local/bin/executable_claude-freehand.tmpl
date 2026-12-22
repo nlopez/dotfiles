@@ -24,8 +24,7 @@
 #
 # Adapted from https://github.com/dolphin278/freehand-ports and https://github.com/VladShumlin/claude-freehand (MIT).
 #
-# A session runs in the directory it is started in; agents make their own jj workspaces (AGENTS.md). With -w, Claude
-# Code's own worktree comes from agent-worktree through the WorktreeCreate hook.
+# A session runs in the directory it is started in; agents make their own jj workspaces (AGENTS.md).
 #
 # usage: claude-freehand [claude flags]      e.g. claude-freehand -p "fix the failing test"
 set -euo pipefail
@@ -66,8 +65,6 @@ settings="$(jq -cn \
   --arg guard "$HOME/.local/bin/agent-guard" \
   --arg meter "node --no-warnings $lib/meter.ts" \
   --arg context "node --no-warnings $lib/context.ts" \
-  --arg wt_create "$HOME/.local/bin/agent-worktree hook-create" \
-  --arg wt_remove "$HOME/.local/bin/agent-worktree hook-remove" \
   --arg code_mode "$code_mode" \
   --argjson allow '{{ $a := list }}{{ range $server, $tools := .agents.mcp }}{{ range $tools }}{{ $a = append $a (printf "mcp__%s__%s" $server .) }}{{ end }}{{ end }}{{ $a | toJson }}' \
   --argjson status_line "$(jq -c '.statusLine // null' "$HOME/.claude/settings.json" 2> /dev/null || echo null)" \
@@ -83,9 +80,7 @@ settings="$(jq -cn \
     SessionStart: run("startup|clear|compact"; $context),
     PreToolUse: (run("^Bash$"; $atuin) + run("Bash"; $guard)),
     PostToolUse: (run("^Bash$"; $atuin) + run(""; $meter)),
-    PostToolUseFailure: run("^Bash$"; $atuin),
-    WorktreeCreate: [{hooks: [{type: "command", command: $wt_create}]}],
-    WorktreeRemove: [{hooks: [{type: "command", command: $wt_remove}]}]
+    PostToolUseFailure: run("^Bash$"; $atuin)
   }} + if $status_line then {statusLine: $status_line} else {} end
   # The effort /effort saves, per model or for all, as Freehand keeps a saved reasoning_effort; medium, the Claude Opus 5.5 API default, when none is saved.
   + {effortLevel: "medium"} + $user_effort

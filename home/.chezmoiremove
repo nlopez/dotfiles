@@ -77,6 +77,14 @@ Library/LaunchAgents/com.local.usher-daemon.plist
 .local/state/usher/operator.log
 .local/state/usher/history.html
 
+# One-time: retired delegate-claude and agent-worktree; agents work in jj
+# workspaces (2026-12-22)
+.local/bin/agent-worktree
+.local/bin/delegate-claude
+.local/state/delegate-claude
+.gemini/config/GEMINI.md
+.gemini/config/skills/delegate-claude
+
 # One-time: the agent guards became one ~/.local/bin/agent-guard, and the Pi guard
 # extensions became agent-guard.ts (2026-11-29)
 .local/bin/agent_guard.py

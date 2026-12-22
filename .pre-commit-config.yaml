@@ -49,12 +49,6 @@ repos:
     entry: scripts/test-agent-guards.py
     files: ^(home/dot_local/bin/executable_agent-guard|scripts/test-agent-guards\.py)$
     pass_filenames: false
-  - id: agent-worktree-tests
-    name: agent-worktree-tests
-    language: system
-    entry: scripts/test-agent-worktree.py
-    files: ^(home/dot_local/bin/executable_agent-worktree|scripts/test-agent-worktree\.py)$
-    pass_filenames: false
   - id: wait-files-tests
     name: wait-files-tests
     language: system
