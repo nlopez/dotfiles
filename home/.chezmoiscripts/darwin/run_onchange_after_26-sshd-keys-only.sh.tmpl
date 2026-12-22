@@ -1,0 +1,25 @@
+{{- if eq (includeTemplate "machine-name" .) "vertin" -}}
+#!/bin/bash
+
+# Makes sshd accept public keys only. sshd keeps the first value it reads for a
+# setting and includes sshd_config.d in name order, so 000- wins over the rest.
+# launchd starts sshd per connection, so no reload is needed. The tailnet-only
+# pf anchor limits who can reach port 22.
+
+set -eufo pipefail
+
+CONF=/etc/ssh/sshd_config.d/000-keys-only.conf
+
+tmp="$(mktemp)"
+trap 'rm -f "$tmp"' EXIT
+
+cat >"$tmp" <<'EOF'
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+AuthenticationMethods publickey
+EOF
+
+/usr/sbin/sshd -G -f "$tmp" >/dev/null
+{{ template "sudo-notice" "make sshd accept public keys only" }}
+sudo install -m 0644 -o root -g wheel "$tmp" "$CONF"
+{{ end -}}
