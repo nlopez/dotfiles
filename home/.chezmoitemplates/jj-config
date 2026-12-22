@@ -20,6 +20,11 @@ backends.ssh.allowed-signers = "{{ $home }}/.config/git/allowed_signers"
 
 [revsets]
 git-sign-on-push = "~signed()"
+
+# core.autocrlf = input: jj reads no .gitattributes, so the files git checks out
+# with CRLF (*.ps1, *.cmd) would show as modified.
+[working-copy]
+eol-conversion = "input"
 {{- if eq .chezmoi.os "windows" }}
 
 [user]
