@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
-import { hostname } from "node:os";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { hostname, tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, it } from "node:test";
 import {
   fetchGoogleUltraQuota,
@@ -14,23 +17,77 @@ const plain = (s: string): string => s.replace(ANSI, "");
 const NOW = 1_800_000_000_000;
 
 describe("statusline CLI", () => {
-  it("renders one line for Claude and Antigravity payloads", () => {
-    const claudeLines = runCli(JSON.stringify({ cwd: "/tmp", session_id: "s1", model: { display_name: "Sonnet" } }), [
-      "node",
-      "statusline.ts",
-      "--no-prs",
-    ]);
+  it("renders one line for Claude and Antigravity payloads", async () => {
+    const claudeLines = await runCli(
+      JSON.stringify({ cwd: "/tmp", session_id: "s1", model: { display_name: "Sonnet" } }),
+      ["node", "statusline.ts", "--no-prs"],
+    );
     assert.equal(claudeLines.length, 1);
     assert.ok(claudeLines[0].includes("Sonnet"));
     assert.equal(plain(claudeLines[0]).split(" | ")[0], hostname().split(".")[0]);
 
-    const agyLines = runCli(JSON.stringify({ cwd: "/tmp", conversation_id: "c1", model: { display_name: "Gemini" } }), [
-      "node",
-      "statusline.ts",
-      "--no-prs",
-    ]);
+    const agyLines = await runCli(
+      JSON.stringify({ cwd: "/tmp", conversation_id: "c1", model: { display_name: "Gemini" } }),
+      ["node", "statusline.ts", "--no-prs"],
+    );
     assert.equal(agyLines.length, 1);
     assert.ok(agyLines[0].includes("Gemini"));
+  });
+});
+
+describe("jj workspaces", () => {
+  it("shows each workspace's push state, unsnapshotted edits included", async (t) => {
+    try {
+      execFileSync("jj", ["--version"], { stdio: "ignore" });
+    } catch {
+      t.skip("jj is not installed");
+      return;
+    }
+    const tmp = realpathSync(mkdtempSync(join(tmpdir(), "statusline-jj-")));
+    try {
+      const repo = join(tmp, "proj");
+      const ws = (slot: string): string => join(tmp, "proj-wt-agent-" + slot);
+      const env = { ...process.env, JJ_CONFIG: join(tmp, "jj.toml") };
+      writeFileSync(env.JJ_CONFIG, '[user]\nname = "T"\nemail = "t@example.com"\n');
+      const jj = (cwd: string, ...args: string[]) => execFileSync("jj", args, { cwd, env, stdio: "pipe" });
+      const git = (...args: string[]) => execFileSync("git", args, { cwd: tmp, stdio: "pipe" });
+      const line = async (cwd: string): Promise<string> =>
+        plain((await runCli(JSON.stringify({ cwd, model: { display_name: "M" } })))[0])
+          .split(" | ")
+          .slice(1, -1)
+          .join(" | ");
+
+      git("init", "--bare", "-b", "main", "origin.git");
+      jj(tmp, "git", "init", "--colocate", "proj");
+      writeFileSync(join(repo, "a"), "a\n");
+      jj(repo, "commit", "-m", "init");
+      jj(repo, "bookmark", "create", "main", "-r", "@-");
+      jj(repo, "git", "remote", "add", "origin", join(tmp, "origin.git"));
+      jj(repo, "bookmark", "track", "main@origin");
+      jj(repo, "git", "push", "--bookmark", "main");
+      jj(repo, "config", "set", "--repo", "revset-aliases.'trunk()'", "main@origin");
+      assert.equal(await line(repo), "proj default");
+
+      jj(repo, "workspace", "add", "-r", "main", ws("one"));
+      jj(repo, "workspace", "add", "-r", "main", ws("two"));
+      assert.equal(await line(repo), "proj default | ws one · two");
+
+      writeFileSync(join(ws("one"), "b"), "b\n");
+      assert.equal(await line(repo), "proj default | ws one ↑1 · two");
+      jj(ws("one"), "commit", "-m", "b");
+      writeFileSync(join(ws("one"), "a"), "changed\n");
+      assert.equal(await line(ws("one")), "proj one ↑2 | ws two");
+
+      jj(ws("one"), "describe", "-m", "a");
+      jj(ws("one"), "bookmark", "create", "agent/one", "-r", "@");
+      jj(ws("one"), "bookmark", "track", "agent/one@origin");
+      jj(ws("one"), "git", "push", "--bookmark", "agent/one");
+      assert.equal(await line(ws("two")), "proj two | ws one ✓");
+      writeFileSync(join(ws("one"), "a"), "changed again\n");
+      assert.equal(await line(ws("two")), "proj two | ws one ↑1");
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });
 

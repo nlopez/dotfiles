@@ -3,6 +3,10 @@
  *   <host> | <repo>[/<subpath>][·<wt>] <branch>[*] | <model>[ · <effort>][ · <mode>]
  *     | ctx <pct>% | <5h/7d quota or $cost>[ | <PRs or statuses>]
  *
+ * In a jj workspace the location is <repo>[/<subpath>] <workspace>[ <state>], followed by
+ * a segment for the repo's other workspaces: ws <workspace>[ <state>] · ...
+ * State: ↑<n> = n changes not on a remote, ✓ = all changes pushed, none = no changes over trunk.
+ *
  * - Pi loads this file in-process as an extension (`export default`).
  * - Claude Code and Antigravity run it directly (`node ~/.pi/agent/extensions/statusline.ts`),
  *   piping their session JSON on stdin and rendering stdout below the prompt box.
@@ -243,6 +247,133 @@ function readHeadBranch(cwd: string, gitDir: string, fallbackBranch: string | nu
   return head.slice(0, 7);
 }
 
+export type JjWorkspace = {
+  name: string;
+  current: boolean;
+  /** Non-empty changes over trunk that no remote bookmark contains, unsnapshotted edits included. */
+  unpushed: number;
+  /** Has changes over trunk and all of them are on a remote. */
+  pushed: boolean;
+};
+
+const JJ_LIST_TEMPLATE = 'name ++ "\\t" ++ target.commit_id() ++ "\\t" ++ root ++ "\\n"';
+const JJ_LOG_TEMPLATE =
+  'commit_id ++ "\\t" ++ parents.map(|p| p.commit_id()).join(",") ++ "\\t" ++ if(empty, "1", "0") ++ "\\t" ++ if(self.contained_in("::remote_bookmarks()"), "1", "0") ++ "\\n"';
+
+/** Resolves stdout, or null when the command fails. */
+function run(cmd: string, args: string[]): Promise<string | null> {
+  return new Promise((done) => {
+    execFile(cmd, args, { encoding: "utf8", timeout: 1500, maxBuffer: 16 * 1024 * 1024 }, (err, stdout) =>
+      done(err ? null : stdout),
+    );
+  });
+}
+
+/** The nearest checkout root at or above cwd, when it is a jj workspace. */
+function findJjRoot(cwd: string): string | null {
+  let d = existingRealpath(cwd);
+  while (d !== null) {
+    if (existsSync(join(d, ".jj"))) return d;
+    if (existsSync(join(d, ".git"))) return null;
+    const parent = dirname(d);
+    d = parent === d ? null : parent;
+  }
+  return null;
+}
+
+/** Whether root's files differ from commit, its last snapshot. */
+async function hasUnsnapshottedEdits(root: string, commit: string): Promise<boolean> {
+  if (!existsSync(join(root, ".git"))) return false;
+  const git = ["-C", root, "--no-optional-locks"];
+  const [changed, untracked] = await Promise.all([
+    run("git", [...git, "diff", "--name-only", commit, "--"]),
+    run("git", [...git, "ls-files", "--others", "--exclude-standard"]),
+  ]);
+  return Boolean(changed || untracked);
+}
+
+/**
+ * Every workspace of cwd's jj repo, or null outside one. Reads with --ignore-working-copy:
+ * rendering a statusline must not snapshot files or record jj operations.
+ */
+export async function loadJjWorkspaces(cwd: string): Promise<JjWorkspace[] | null> {
+  const root = findJjRoot(cwd);
+  if (!root) return null;
+  const jj = ["-R", root, "--ignore-working-copy", "--no-pager", "--color=never"];
+  const [list, log] = await Promise.all([
+    run("jj", [...jj, "workspace", "list", "-T", JJ_LIST_TEMPLATE]),
+    run("jj", [...jj, "log", "--no-graph", "-r", "trunk()..working_copies()", "-T", JJ_LOG_TEMPLATE]),
+  ]);
+  if (list === null || log === null) return null;
+
+  const commits = new Map<string, { parents: string[]; empty: boolean; pushed: boolean }>();
+  for (const line of log.split("\n").filter(Boolean)) {
+    const [id, parents, empty, pushed] = line.split("\t");
+    commits.set(id, { parents: parents.split(","), empty: empty === "1", pushed: pushed === "1" });
+  }
+
+  return Promise.all(
+    list
+      .split("\n")
+      .filter(Boolean)
+      .map(async (line) => {
+        const [name, target, wsRoot] = line.split("\t");
+        let unpushed = 0;
+        let onRemote = 0;
+        const seen = new Set<string>();
+        const queue = [target];
+        for (let id = queue.pop(); id !== undefined; id = queue.pop()) {
+          const commit = commits.get(id);
+          if (!commit || seen.has(id)) continue;
+          seen.add(id);
+          queue.push(...commit.parents);
+          if (commit.empty) continue;
+          if (commit.pushed) onRemote++;
+          else unpushed++;
+        }
+        const wc = commits.get(target);
+        const counted = wc !== undefined && !wc.empty && !wc.pushed;
+        if (!counted && (await hasUnsnapshottedEdits(wsRoot, target))) unpushed++;
+        return { name, current: wsRoot === root, unpushed, pushed: unpushed === 0 && onRemote > 0 };
+      }),
+  );
+}
+
+function jjWorkspaceText(ws: JjWorkspace, repo: string, nameColor: string): string {
+  let name = ws.name;
+  for (const prefix of [repo + "-wt-agent-", repo + "-"]) {
+    if (name.startsWith(prefix) && name.length > prefix.length) {
+      name = name.slice(prefix.length);
+      break;
+    }
+  }
+  const state = ws.unpushed > 0 ? c(YELLOW, " ↑" + ws.unpushed) : ws.pushed ? c(GREEN, " ✓") : "";
+  return c(nameColor, name) + state;
+}
+
+/** The location and other-workspaces segments for a jj repo. */
+export function jjSegments(cwd: string, workspaces: JjWorkspace[]): string[] {
+  const root = findJjRoot(cwd);
+  if (!root) return [];
+  // A secondary workspace's .jj/repo is a file holding the path to the main one's.
+  let main = root;
+  const repoLink = join(root, ".jj", "repo");
+  try {
+    if (statSync(repoLink).isFile()) main = dirname(dirname(resolve(join(root, ".jj"), firstLine(repoLink))));
+  } catch {}
+  const repo = basename(main);
+  const rel = relative(root, existingRealpath(cwd) ?? root).replaceAll("\\", "/");
+  const label = rel ? repo + "/" + rel : repo;
+  const current = workspaces.find((w) => w.current);
+  // An idle default workspace is the main checkout, which every repo has.
+  const others = workspaces.filter((w) => !w.current && (w.name !== "default" || w.unpushed > 0 || w.pushed));
+  const segments = [current ? label + " " + jjWorkspaceText(current, repo, GREEN) : label];
+  if (others.length > 0) {
+    segments.push(c(DIM, "ws ") + others.map((w) => jjWorkspaceText(w, repo, BLUE)).join(c(DIM, " · ")));
+  }
+  return segments;
+}
+
 export function hostSegment(): string {
   return c(MAGENTA, hostname().split(".")[0]);
 }
@@ -407,7 +538,7 @@ export function formatQuotaOrCost(data: Record<string, any>): string {
   return isNumber(usd) && usd > 0 ? c(YELLOW, `$${usd.toFixed(2)}`) : "";
 }
 
-export function runCli(rawInput?: string, argv = process.argv): string[] {
+export async function runCli(rawInput?: string, argv = process.argv): Promise<string[]> {
   let raw = rawInput ?? "";
   if (rawInput === undefined) {
     try {
@@ -425,7 +556,8 @@ export function runCli(rawInput?: string, argv = process.argv): string[] {
 
   const ws = asRecord(data.workspace);
   const cwd = String(ws.current_dir || data.cwd || process.cwd());
-  const loc = locationInfo(cwd, undefined, undefined, ws);
+  const jj = await loadJjWorkspaces(cwd);
+  const location = jj ? jjSegments(cwd, jj) : [locationInfo(cwd, undefined, undefined, ws).text];
 
   const modelObj = asRecord(data.model);
   const effortObj = asRecord(data.effort);
@@ -445,7 +577,7 @@ export function runCli(rawInput?: string, argv = process.argv): string[] {
     ctxPct = ((Number(ctxObj.total_input_tokens) || 0) / ctxObj.context_window_size) * 100;
   }
 
-  const segments = [hostSegment(), loc.text, modelSeg, formatCtxSegment(ctxPct), formatQuotaOrCost(data)].filter(
+  const segments = [hostSegment(), ...location, modelSeg, formatCtxSegment(ctxPct), formatQuotaOrCost(data)].filter(
     Boolean,
   );
 
@@ -471,6 +603,7 @@ function sanitizeStatus(text: string): string {
 
 export default function (pi: ExtensionAPI) {
   const dirtyByCwd = new Map<string, boolean>();
+  const jjByCwd = new Map<string, JjWorkspace[] | null>();
   let dirtyTimer: ReturnType<typeof setTimeout> | undefined;
   let requestRender: (() => void) | undefined;
   let activeCwd = process.cwd();
@@ -551,6 +684,11 @@ export default function (pi: ExtensionAPI) {
     if (dirtyTimer) clearTimeout(dirtyTimer);
     dirtyTimer = setTimeout(() => {
       dirtyTimer = undefined;
+      void loadJjWorkspaces(cwd).then((next) => {
+        if (JSON.stringify(jjByCwd.get(cwd) ?? null) === JSON.stringify(next)) return;
+        jjByCwd.set(cwd, next);
+        requestRender?.();
+      });
       if (!resolveGit(cwd)) return;
       execFile(
         "git",
@@ -590,13 +728,16 @@ export default function (pi: ExtensionAPI) {
           try {
             const cwd = ctx.cwd;
             activeCwd = cwd;
-            const loc = locationInfo(cwd, dirtyByCwd.get(cwd) ?? false, footerData.getGitBranch());
+            const jj = jjByCwd.get(cwd);
+            const location = jj
+              ? jjSegments(cwd, jj)
+              : [locationInfo(cwd, dirtyByCwd.get(cwd) ?? false, footerData.getGitBranch()).text];
             const modelSeg = formatModelSegment({
               rawName: ctx.model?.name || ctx.model?.id || "",
               effort: ctx.model?.reasoning ? ctx.thinkingLevel || "off" : undefined,
             });
 
-            const segments = [hostSegment(), loc.text, modelSeg];
+            const segments = [hostSegment(), ...location, modelSeg];
 
             const ctxUsage = ctx.getContextUsage();
             if (ctxUsage) {
@@ -642,5 +783,5 @@ export default function (pi: ExtensionAPI) {
 }
 
 if (basename(process.argv[1] ?? "") === "statusline.ts") {
-  runCli();
+  void runCli();
 }
