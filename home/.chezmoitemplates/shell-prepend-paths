@@ -12,6 +12,7 @@
   setopt localoptions nonomatch
 {{- end }}
   for _d in \
+    /nix/var/nix/profiles/default/bin \
     "$GOPATH/bin" \
     "$CARGO_HOME/bin" \
     "$PNPM_HOME/bin" \
