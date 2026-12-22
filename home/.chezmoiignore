@@ -5,6 +5,8 @@
 # ── Windows: an allowlist. Everything else in the tree is for macOS and Linux. ─
 # .omp is omp's settings and MCP servers, and .config/atuin atuin's config,
 # both shared with macOS and Linux. Documents holds the PowerShell profile.
+# .agents/AGENTS.md is the global agent rules; ~/.claude/CLAUDE.md, a symlink
+# elsewhere, imports it here (.chezmoiscripts/windows/run_after_41-claude-md.ps1).
 # .gemini/antigravity-cli/settings.json, .gemini/config/mcp_config.json,
 # .gemini/config/hooks.json with its atuin-hook.py and rex-resume-hook.py,
 # .pi/agent/settings.json, .pi/agent/mcp.json,
@@ -18,6 +20,9 @@
 !AppData/**
 !Documents
 !Documents/**
+!.agents
+.agents/*
+!.agents/AGENTS.md
 !.omp
 !.omp/**
 !.config

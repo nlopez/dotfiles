@@ -152,6 +152,28 @@ CASES = [
     (GUARD, "gh pr checkout --help", False),
     (GUARD, "git switch -h", False),
     (GUARD, "wt switch pr:12", False),
+    (GUARD, "jj --config signing.behavior=drop git push", True),
+    (GUARD, "jj git push --config 'revsets.git-sign-on-push=none()'", True),
+    (GUARD, "jj config set --user signing.backend none", True),
+    (GUARD, "jj config unset --user revsets.git-sign-on-push", True),
+    (GUARD, "jj unsign -r @", True),
+    (GUARD, "JJ_CONFIG=/dev/null jj git push", True),
+    (GUARD, "jj config get signing.backend", False),
+    (GUARD, "jj config set --repo user.name x", False),
+    (GUARD, 'jj describe -m "stop: jj unsign"', False),
+    (GUARD, "jj bookmark set main -r @", True),
+    (GUARD, "jj b s main", True),
+    (GUARD, "jj bookmark move --to @ main", True),
+    (GUARD, "jj bookmark set agent/1/x -r main", False),
+    (GUARD, "jj bookmark create fix --revision main", False),
+    (GUARD, "jj bookmark track main@origin", False),
+    (GUARD, "jj git push --bookmark main", True),
+    (GUARD, "jj git push -b=main", True),
+    (GUARD, "jj git push -bmain", True),
+    (GUARD, "jj git push --named main=@", True),
+    (GUARD, "jj git push --bookmark agent/1/x", False),
+    (GUARD, "jj git push", False),
+    (GUARD, "jj new main", False),
 ]
 
 
@@ -320,6 +342,18 @@ def main():
         except OSError:
             link_to_plain = None
         (other_repo / ".git").mkdir(parents=True)
+        # A colocated jj repo with a workspace, which is a linked git worktree too, and one that isn't colocated.
+        jj_repo, jj_ws = Path(tmp, "jj"), Path(tmp, "jj-wt-agent-1")
+        (jj_repo / ".jj/repo").mkdir(parents=True)
+        (jj_repo / ".git/worktrees/jj-wt-agent-1").mkdir(parents=True)
+        (jj_repo / ".git/worktrees/jj-wt-agent-1/commondir").write_text("../..\n")
+        (jj_ws / ".jj").mkdir(parents=True)
+        (jj_ws / ".jj/repo").write_text("../../jj/.jj/repo")
+        (jj_ws / ".git").write_text("gitdir: ../jj/.git/worktrees/jj-wt-agent-1\n")
+        bare_jj, bare_ws = Path(tmp, "bare-jj"), Path(tmp, "bare-jj/ws")
+        (bare_jj / ".jj/repo").mkdir(parents=True)
+        (bare_ws / ".jj").mkdir(parents=True)
+        (bare_ws / ".jj/repo").write_text("../../.jj/repo")
 
         # (tool, cwd, input_dict, blocked)
         worktree_cases = [
@@ -348,6 +382,27 @@ def main():
             ("Bash", linked, {"command": f"(W={sh(main_repo)}); cd $W && git commit -m x"}, False),
             ("Bash", main_repo, {"command": 'cd "$AGENT_GUARD_UNSET" && git commit -m x'}, False),
             ("Bash", linked, {"command": "git -C $AGENT_GUARD_UNSET/sub commit -m x"}, False),
+            # jj: a repo is converted and given workspaces from its main checkout; work happens in a workspace
+            ("Bash", plain, {"command": "jj git init --colocate && jj bookmark track main@origin"}, False),
+            ("Bash", jj_repo, {"command": "jj workspace add ../jj-wt-agent-2"}, False),
+            ("Bash", jj_repo, {"command": "jj git fetch && jj log && jj st"}, False),
+            ("Bash", jj_repo, {"command": "jj new main"}, True),
+            ("Bash", jj_repo, {"command": "jj new --help"}, False),
+            ("Bash", jj_repo, {"command": "jj --no-pager describe -m x"}, True),
+            ("Bash", jj_repo, {"command": "jj bookmark set agent/1/x"}, True),
+            ("Bash", jj_repo, {"command": "jj op restore abc"}, True),
+            ("Bash", jj_repo, {"command": "jj op log"}, False),
+            ("Bash", jj_ws, {"command": f"jj -R {sh(jj_repo)} squash"}, True),
+            ("Bash", jj_ws, {"command": f"jj squash --repository={sh(jj_repo)}"}, True),
+            ("Bash", jj_repo, {"command": f"jj -R {sh(jj_ws)} commit -m x"}, False),
+            ("Bash", jj_repo, {"command": f"cd {sh(jj_ws)} && jj new main"}, False),
+            ("Bash", jj_ws, {"command": "jj new main && jj commit -m x && jj bookmark set agent/1/x"}, False),
+            ("Bash", jj_ws, {"command": "jj git push --bookmark agent/1/x"}, False),
+            ("Bash", jj_ws, {"command": f"trash {sh(jj_ws)}"}, True),
+            ("Edit", tmp, {"file_path": str(jj_repo / "a.py")}, True),
+            ("Edit", tmp, {"file_path": str(jj_ws / "a.py")}, False),
+            ("Edit", tmp, {"file_path": str(bare_jj / "a.py")}, True),
+            ("Edit", tmp, {"file_path": str(bare_ws / "a.py")}, False),
             # Main checkout with NO linked worktrees (also blocked)
             ("Bash", plain, {"command": "git commit -m x"}, True),
             ("Edit", tmp, {"file_path": str(plain / "a.py")}, True),
@@ -403,6 +458,13 @@ def main():
             payload = {"tool_name": tool, "cwd": str(cwd), "tool_input": tool_input}
             if run(GUARD, payload) != want:
                 failures.append(f"{GUARD.name}: {tool} {tool_input!r} should be {'blocked' if want else 'allowed'}")
+
+        # The block says how to get a workspace, converting the repo first when it has no .jj.
+        for repo, converts in ((plain, True), (jj_repo, False)):
+            payload = {"tool_name": "Bash", "cwd": str(repo), "tool_input": {"command": "git commit -m x"}}
+            message = invoke(payload).stderr
+            if "jj workspace add" not in message or ("jj git init" in message) != converts:
+                failures.append(f"{GUARD.name}: wrong block message in {repo.name}: {message!r}")
 
         # trash, mv and `git worktree move` delete the session's worktree as surely as remove does.
         moved_cases = [
@@ -661,6 +723,8 @@ def chezmoi_repo_cases():
             ("Bash", wt, {"command": "git push --force-with-lease origin +HEAD:main"}, True),
             ("Bash", other, {"command": f"git -C {sh(wt)} push origin HEAD:main"}, True),
             ("Bash", main, {"command": "git push --all origin"}, True),
+            ("Bash", wt, {"command": "jj git push -b main"}, True),
+            ("Bash", wt, {"command": "jj git push --all"}, True),
             ("Bash", wt, {"command": "git push -u origin feat"}, False),
             ("Bash", wt, {"command": "git push origin main-fix"}, False),
             ("Bash", other, {"command": "git push origin HEAD:main"}, False),

@@ -1,0 +1,75 @@
+{{- /* jj's user config, shared by ~/.config/jj/config.toml (macOS, Linux) and
+     AppData/Roaming/jj/config.toml (Windows). Identities follow git's
+     (dot_config/git/config.tmpl, config_agent; on Windows ~/.gitconfig), but jj
+     picks them by repo path only, not by remote URL: a repo elsewhere has no
+     identity until `jj config set --repo` gives it one, and jj won't push its
+     commits. jj runs no git hooks, so commits are signed when they are pushed,
+     which also asks 1Password once per push rather than on every snapshot. */ -}}
+{{- $home := .chezmoi.homeDir | replace "\\" "/" -}}
+[signing]
+behavior = "drop"
+backend = "ssh"
+{{- if eq .chezmoi.os "windows" }}
+key = {{ .signingkey | quote }}
+backends.ssh.program = "C:/Windows/System32/OpenSSH/ssh-keygen.exe"
+backends.ssh.allowed-signers = "{{ $home }}/AppData/Local/git-ssh/allowed_signers"
+{{- else }}
+backends.ssh.program = "{{ $home }}/.config/git/ssh-sign"
+backends.ssh.allowed-signers = "{{ $home }}/.config/git/allowed_signers"
+{{- end }}
+
+[revsets]
+git-sign-on-push = "~signed()"
+{{- if eq .chezmoi.os "windows" }}
+
+[user]
+name = "Nick Lopez"
+email = "20211302+nlopez@users.noreply.github.com"
+{{- else }}
+{{- $nlopez := list "~/src/github.com/nlopez" "~/Projects/github.com/nlopez" "~/.local/share/chezmoi" }}
+{{- range ((includeTemplate "private-data" . | fromYaml).git | default dict).nlopez_gitdirs }}
+{{-   $nlopez = append $nlopez (. | trimSuffix "**" | trimSuffix "/") }}
+{{- end }}
+{{- $silentshout42 := list "~/src/github.com/silentshout42" "~/Projects/github.com/silentshout42" "~/src/github.com/kamotimestamps" "~/Projects/github.com/kamotimestamps" }}
+{{- $agentLinux := eq .kind "agent-linux" }}
+{{- if not $agentLinux }}
+
+[[--scope]]
+--when.repositories = {{ $nlopez | toJson }}
+[--scope.user]
+name = "Nick Lopez"
+email = "20211302+nlopez@users.noreply.github.com"
+[--scope.signing]
+key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEvDNgTluafxfN++WnyRNqyVO7LfbvpTY5M6N24Kr9dI"
+{{- end }}
+
+[[--scope]]
+--when.repositories = {{ $silentshout42 | toJson }}
+[--scope.user]
+name = "Silent Shout"
+email = "161982876+SilentShout42@users.noreply.github.com"
+[--scope.signing]
+key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGdsuL9gfvu+aqCFhs12VeEv+uUkbtUskZ1Ny8T7ZkxZ"
+{{- if and .agents.github.enabled (ne .kind "outpost-admin") }}
+
+# Coding agents, as in ~/.config/git/config_agent.
+[[--scope]]
+--when.repositories = {{ $nlopez | toJson }}
+{{- if not $agentLinux }}
+--when.environments = {{ .agents.env_vars | toJson }}
+{{- end }}
+[--scope.user]
+name = {{ .agents.github.login | quote }}
+email = "{{ .agents.github.id }}+{{ .agents.github.login }}@users.noreply.github.com"
+[--scope.signing]
+key = "{{ $home }}/.config/git/nlopez-agent-transit.pub"
+{{- if .agents.silentshout42.signing_key }}
+
+[[--scope]]
+--when.repositories = {{ $silentshout42 | toJson }}
+--when.environments = {{ .agents.env_vars | toJson }}
+[--scope.signing]
+key = "{{ $home }}/.ssh/{{ .agents.silentshout42.name }}.pub"
+{{- end }}
+{{- end }}
+{{- end }}

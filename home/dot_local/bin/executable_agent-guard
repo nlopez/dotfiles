@@ -2,11 +2,12 @@
 """Single PreToolUse guard for agent tool calls.
 
 Shell commands are refused when they:
-- skip git hooks, disable commit signing, or rebase-merge a PR on GitHub;
+- skip git hooks, disable commit signing (git's or jj's), or rebase-merge a PR on GitHub;
 - delete files permanently (`rm`, `find -delete`);
 - stage every change in the work tree (`git add -A`, `git commit -a`) outside a linked worktree;
 - switch the branch of an existing checkout;
-- mutate a repo's main checkout, or remove the worktree holding the session's cwd or
+- move or push jj's main bookmark;
+- mutate a repo's main checkout with git or jj, or remove the worktree holding the session's cwd or
   the one a Claude Code session started in ($CLAUDE_PROJECT_DIR), which the session's
   launcher (claude-freehand, or Claude Code for `claude -w`) cleans up when it locked it;
 - use a cloud profile whose name does not end in `read-only`;
@@ -17,6 +18,8 @@ Shell commands are refused when they:
 File edits are refused in a main checkout, when the added text has comments that
 narrate the edit or the chat, when HCL files name a non-read-only profile, and,
 from a chezmoi source repo, on dot files in ~ that chezmoi renders.
+
+A jj workspace counts as a linked worktree: in a colocated repo it is one.
 
 Heredoc bodies and quoted commit/PR message arguments are ignored.
 
@@ -130,6 +133,11 @@ BYPASSES = [
     re.compile(r"\bhook\.(?:require-signed-\w+|reject-ai-attribution)\."),
     re.compile(r"\bGIT_CONFIG_(?:NOSYSTEM|COUNT|PARAMETERS|KEY_\d+|VALUE_\d+)\s*="),
     re.compile(r"\bGIT_CONFIG_GLOBAL\s*=(?!" + AGENT_GIT_CONFIG + ")"),
+    # jj signs on push (~/.config/jj/config.toml): overriding that, or its whole config, or unsigning.
+    re.compile(r"\bjj\b[^;&|\n]*\s--config(?:=|\s+)['\"]?(?:signing\b|revsets\.['\"]?git-sign-on-push)"),
+    re.compile(r"\bjj\b[^;&|\n]*\sconfig\s+(?:set|unset)\s[^;&|\n]*(?:\bsigning\b|\bgit-sign-on-push\b)"),
+    re.compile(r"\bjj\s+(?:-\S+\s+)*unsign\b"),
+    re.compile(r"\bJJ_CONFIG\s*="),
     # GitHub rebase merges rewrite the PR's commits on the server, unsigned.
     re.compile(r"\bgh\s+pr\s+merge\b[^;&|]*\s(?:--rebase\b|-[a-zA-Z]*r[a-zA-Z]*\b)"),
     re.compile(r"""\bmerge_?method\b['"]?\s*[=:]\s*['"]?rebase\b""", re.I),
@@ -212,8 +220,8 @@ def rm_to_trash(command: str) -> str | None:
 
 STAGE_REASON = (
     "Blocked: this stages every change in a work tree that may hold other "
-    "sessions' unfinished edits. Blanket staging is allowed only in a linked worktree "
-    "the guard can locate (a literal `git -C <worktree>`, `cd <worktree>`, or the session's cwd). "
+    "sessions' unfinished edits. Blanket staging is allowed only in a jj workspace "
+    "or linked worktree the guard can locate (a literal `git -C <worktree>`, `cd <worktree>`, or the session's cwd). "
     "Elsewhere, stage only the files you changed: `git add <path>...` (check with "
     "`git status --short` first), then commit without -a."
 )
@@ -272,9 +280,9 @@ def stage_block(text: str, command: str, cwd: str) -> str | None:
 BRANCH_REASON = (
     "Blocked: this changes the branch of an existing checkout, which the user and "
     "other sessions share. Leave every checkout on the branch you found it on. Do "
-    "branch work in a worktree of your own: `git worktree add -b <branch> <path> <start>` "
-    "(or `git worktree add <path> <branch>` for an existing branch). For a PR: "
-    "`gh pr checkout <n> --worktree <path>`. To restore "
+    "branch work in a jj workspace of your own (`jj workspace add ../<repo>-wt-agent-<slot>`): `jj new main` "
+    "starts a change, and `jj git fetch` then `jj new <branch>@origin` continues a branch or PR. Where the "
+    "repo's AGENTS.md prescribes git, use `git worktree add -b <branch> <path> <start>`. To restore "
     "files, use `git restore <path>` or `git checkout <rev> -- <path>`."
 )
 
@@ -297,11 +305,24 @@ def branch_block(text: str) -> str | None:
 
 # --- main checkouts and worktree self-deletion --------------------------------
 
-WORKTREE_REASON = (
-    "Blocked: {top} is a main checkout, not a linked worktree. Keep work streams "
-    "separate by doing all edits and commits in your own worktree: run "
-    "`git -C {top} worktree add -b <branch> ~/src/.worktrees/<owner>/<repo>.<branch> origin/main`, "
-    "then edit and run git commands there."
+WORKSPACE_REASON = (
+    "Blocked: {top} is a main checkout, not a jj workspace. Keep work streams separate by doing all "
+    "edits and commits in your own workspace: run `{setup}`, then edit and run jj commands there, "
+    "starting with `jj new main`."
+)
+CHEZMOI_MAIN_REASON = (
+    "Blocked: {top} is a main checkout, not a linked worktree. This repo keeps a git workflow: run "
+    "`scripts/dotfiles.sh start <branch>`, then edit and run git commands in the worktree it creates."
+)
+JJ_MAIN_REASON = (
+    "Blocked: the main bookmark is integrator-only. Put your work on a bookmark of your own "
+    "(`jj bookmark set agent/<slot>/<task-id> -r @`) and push that "
+    "(`jj git push --bookmark agent/<slot>/<task-id>`)."
+)
+JJ_SELF_DELETE_REASON = (
+    "Blocked: removing or moving {wt} would delete this session's working directory and break "
+    "all subsequent shell commands. Leave removal to the user (`jj -R {main} workspace forget "
+    "<workspace>`, then `trash {wt}`)."
 )
 SELF_DELETE_REASON = (
     "Blocked: removing or moving {wt} would delete this session's working directory and break "
@@ -340,6 +361,59 @@ MUTATING = {
     "stash",
     "switch",
 }
+# jj subcommands that change commits, bookmarks, or the working copy. Converting a repo
+# (`git init`, `bookmark track`), `git fetch`, and `workspace` stay usable in a main checkout.
+JJ_MUTATING = {
+    "abandon",
+    "absorb",
+    "ci",
+    "commit",
+    "desc",
+    "describe",
+    "diffedit",
+    "duplicate",
+    "edit",
+    "fix",
+    "metaedit",
+    "new",
+    "next",
+    "parallelize",
+    "prev",
+    "rebase",
+    "redo",
+    "resolve",
+    "restore",
+    "revert",
+    "sign",
+    "simplify-parents",
+    "split",
+    "squash",
+    "undo",
+}
+JJ_MUTATING_NESTED = {
+    "file": {"chmod", "track", "untrack"},
+    "op": {"abandon", "restore", "revert"},
+    "operation": {"abandon", "restore", "revert"},
+    "sparse": {"edit", "reset", "set"},
+}
+JJ_BOOKMARK_WRITES = {
+    "advance",
+    "a",
+    "create",
+    "c",
+    "delete",
+    "d",
+    "forget",
+    "f",
+    "move",
+    "m",
+    "rename",
+    "r",
+    "set",
+    "s",
+}
+JJ_GLOBAL_VALUE_FLAGS = {"-R", "--repository", "--at-operation", "--at-op", "--color", "--config", "--config-file"}
+JJ_BOOKMARK_VALUE_FLAGS = {"-r", "--revision", "-t", "--to", "-f", "--from"}
 SHELL_TOOLS = {"Bash", "bash", "run_command"}
 SEPARATORS = {";", "&&", "||", "|", "&", "{", "}"}
 HELP_FLAGS = {"-h", "--help"}
@@ -410,11 +484,23 @@ def main_checkout_root(path: str) -> str | None:
             if is_linked_worktree_gitfile(dotgit):
                 return None
             # Submodule `.git` file: keep walking up to check the superproject.
-        elif os.path.isdir(dotgit):
+        elif os.path.isfile(os.path.join(d, ".jj", "repo")):
+            return None  # an added workspace of a jj repo that isn't colocated
+        elif os.path.isdir(dotgit) or os.path.isdir(os.path.join(d, ".jj", "repo")):
             return d
         parent = os.path.dirname(d)
         d = None if parent == d else parent
     return None
+
+
+def main_checkout_message(top: str) -> str:
+    """How to get a workspace for the repo whose main checkout is top."""
+    if chezmoi_checkout(top):
+        return CHEZMOI_MAIN_REASON.format(top=top)
+    setup = f"cd {top} && jj workspace add ../{os.path.basename(top)}-wt-agent-<slot>"
+    if not os.path.isdir(os.path.join(top, ".jj")):
+        setup = setup.replace("&& ", "&& jj git init --colocate && jj bookmark track main@origin && ", 1)
+    return WORKSPACE_REASON.format(top=top, setup=setup)
 
 
 def linked_worktree_info(path: str) -> tuple[str, str, str | None] | None:
@@ -660,6 +746,8 @@ def self_delete_message(session_wt: tuple[str, str, str | None]) -> str:
     if claude_session_worktree(session_root):
         return CLAUDE_WORKTREE_REASON.format(wt=session_root)
     main = os.path.dirname(session_common) if os.path.basename(session_common) == ".git" else session_common
+    if os.path.isdir(os.path.join(session_root, ".jj")):
+        return JJ_SELF_DELETE_REASON.format(wt=session_root, main=main)
     return SELF_DELETE_REASON.format(wt=session_root, main=main, branch=session_branch or "<branch>")
 
 
@@ -667,6 +755,69 @@ def mutates_git(sub: str | None, rest: list[str]) -> bool:
     if sub not in MUTATING or any(arg in HELP_FLAGS for arg in rest):
         return False
     return not (sub == "stash" and rest and rest[0] in ("list", "show"))
+
+
+def jj_target(words: list[str], cwd: str | None, env: Mapping[str, str] | None = None) -> tuple[str | None, list[str]]:
+    """Return (directory, [subcommand, args...]) for a `jj ...` word list, without its global options."""
+    rest: list[str] = []
+    i = 1
+    while i < len(words):
+        name, eq, value = words[i].partition("=")
+        if words[i].startswith("-R") and len(words[i]) > 2:
+            name, eq, value = "-R", "=", words[i][2:].removeprefix("=")
+        if name in JJ_GLOBAL_VALUE_FLAGS:
+            if not eq:
+                i += 1
+                value = words[i] if i < len(words) else ""
+            if name in ("-R", "--repository"):
+                cwd = resolve(cwd, value, env)
+        else:
+            rest.append(words[i])
+        i += 1
+    while rest and rest[0].startswith("-"):
+        rest.pop(0)
+    return cwd, rest
+
+
+def jj_pushed_bookmarks(args: list[str]) -> list[str]:
+    """The bookmarks `jj git push <args>` names, with --named's as their name alone."""
+    names: list[str] = []
+    for i, arg in enumerate(args):
+        name, eq, value = arg.partition("=")
+        if name in ("-b", "--bookmark", "--named"):
+            value = value if eq else "".join(args[i + 1 : i + 2])
+        elif arg.startswith("-b"):
+            name, value = "-b", arg[2:]
+        else:
+            continue
+        names.append(value.split("=")[0] if name == "--named" else value)
+    return names
+
+
+def jj_block(words: list[str], cwd: str | None, env: Mapping[str, str] | None = None) -> str | None:
+    where, rest = jj_target(words, cwd, env)
+    if not rest or any(arg in HELP_FLAGS for arg in rest):
+        return None
+    sub, nested, args = rest[0], rest[1] if len(rest) > 1 else "", rest[2:]
+    bookmark_write = sub in ("bookmark", "b") and nested in JJ_BOOKMARK_WRITES
+    if bookmark_write:
+        names = [
+            arg
+            for i, arg in enumerate(args)
+            if not arg.startswith("-") and (i == 0 or args[i - 1] not in JJ_BOOKMARK_VALUE_FLAGS)
+        ]
+        if "main" in names:
+            return JJ_MAIN_REASON
+    if sub == "git" and nested == "push":
+        to_main = "main" in jj_pushed_bookmarks(args)
+        if where and chezmoi_checkout(where) and (to_main or "--all" in args):
+            return SHIP_REASON
+        if to_main:
+            return JJ_MAIN_REASON
+    mutates = bookmark_write or sub in JJ_MUTATING or nested in JJ_MUTATING_NESTED.get(sub, ())
+    if mutates and where and (top := main_checkout_root(where)):
+        return main_checkout_message(top)
+    return None
 
 
 def simple_commands(command: str, cwd: str) -> Iterator[tuple[list[str], str | None, dict[str, str]]]:
@@ -741,7 +892,7 @@ def bash_block(command: str, cwd: str) -> str | None:
         if words[0] == "git" or os.path.basename(words[0]) == "git":
             where, sub, rest = git_target(words, here, env)
             if where is not None and mutates_git(sub, rest) and (top := main_checkout_root(where)):
-                return WORKTREE_REASON.format(top=top)
+                return main_checkout_message(top)
             if sub == "push" and where is not None and chezmoi_checkout(where) and pushes_main(rest):
                 return SHIP_REASON
             if (
@@ -755,6 +906,9 @@ def bash_block(command: str, cwd: str) -> str | None:
             for session_wt in session_wts:
                 if git_worktree_remove_blocks_self(where, sub, rest, session_wt):
                     return self_delete_message(session_wt)
+        elif os.path.basename(words[0]) == "jj":
+            if reason := jj_block(words, here, env):
+                return reason
         elif os.path.basename(words[0]) == "gh" and (reason := gh_pr_create_block(words, here)):
             return reason
         elif (hit := session_worktree_taken(words, here, env, session_wts)) is not None:
@@ -1070,7 +1224,7 @@ def edit_block(args: dict, cwd: str) -> str | None:
     )
     full = resolve(cwd, path) if path else None
     if full and (top := main_checkout_root(full)):
-        return WORKTREE_REASON.format(top=top)
+        return main_checkout_message(top)
     if full and chezmoi_checkout(cwd) and (target := home_target(full)):
         return HOME_EDIT_REASON.format(target=target)
     added = added_text(args)

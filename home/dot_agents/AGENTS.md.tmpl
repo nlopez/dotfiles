@@ -1,6 +1,6 @@
 ## Rules
 
-`agent-guard` and git hooks enforce the mechanical rules (worktrees, `trash`, staging, signing,
+`agent-guard` and git hooks enforce the mechanical rules (workspaces, `trash`, staging, signing,
 read-only cloud profiles, no AI attribution in commits); follow a block's instructions.
 
 - Search online before inventing workarounds for surprising issues.
@@ -16,17 +16,23 @@ read-only cloud profiles, no AI attribution in commits); follow a block's instru
 
 ## Version Control (`jj`) Rules
 
-`jj` is the default for repos agents work in.
+`jj` is the default for repos agents work in. Only a repo whose own AGENTS.md prescribes a git workflow keeps git.
 
+- **Convert git-only repos:** If the repo has no `.jj`, convert it once from its main checkout, then work in a workspace. These are the only `jj` commands to run in `repo-root/`. Never run `jj git init` in a linked git worktree, even one the session started in: it makes a separate repo.
+  ```bash
+  jj git init --colocate && jj bookmark track main@origin
+  jj workspace add ../<repo>-wt-agent-<slot>   # no slot assigned: use the task ID
+  ```
 - **Stay in your assigned workspace:** Only edit, build, and run commands inside your own sibling workspace directory (`../repo-wt-agent-<slot>`). Do not inspect, modify, or run `jj` commands in `repo-root/` or any other agent's workspace.
 - **Start clean from `main`:** At the beginning of each task, start a fresh anonymous commit off the current `main` bookmark:
   ```bash
   jj new main
   ```
-- **Never move `main` or shared bookmarks:** `main` is integrator-only. Do not run `jj bookmark set main`, `jj bookmark move main`, `jj git push`, or modify any bookmark you do not own.
+- **Never move `main` or shared bookmarks:** `main` is integrator-only. Do not run `jj bookmark set main`, `jj bookmark move main`, or modify any bookmark you do not own.
 - **Use anonymous `@` for WIP; bookmark only at handoff:** Iterate on your unbookmarked `@` commit until tests pass locally. When ready for review, set a single task-scoped bookmark matching your slot:
   ```bash
   jj bookmark set agent/<slot>/<task-id> -r @
   ```
+- **Push your own bookmark:** `jj git push --bookmark agent/<slot>/<task-id>` signs its commits. `jj` runs no git hooks, so first run the repo's `pre-commit` hooks on the files you changed, if it has any.
 - **Report conflicts instead of forcing resolution:** Do not rebase other agents' work or force-override conflicted bookmarks/divergent operations. If `jj status` shows conflicts or divergent ops you didn't expect, stop and report the exact commit/op IDs in your handoff summary.
 - **Keep artifacts and ports isolated:** Write build outputs, temp files, and test DBs to workspace-local paths, and use only your assigned port offset when starting local services.
