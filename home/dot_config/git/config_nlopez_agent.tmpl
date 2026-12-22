@@ -1,15 +1,15 @@
-{{- $login := .agents.github.login -}}
-; {{ $login }} GitHub identity: the machine user coding agents act as on repos
-; that would otherwise use the nlopez identity (config_agent, or config itself
-; on an agent-linux account). Signs with OpenBao's transit key
+; nlopez GitHub identity for coding agents (config_agent, or config itself on an
+; agent-linux account). {{ if eq .kind "home-mac" }}Signs with config_nlopez's key, in 1Password.{{ else }}Signs with OpenBao's transit key
 ; (agents.github.transit_signing_key, through ssh-sign), whose public half is
-; ~/.config/git/nlopez-agent-transit.pub, and pushes over HTTPS with its gh
-; token (git-agent-https).
+; ~/.config/git/nlopez-agent-transit.pub.{{ end }} Pushes over HTTPS with
+; agent-broker's tokens (git-agent-https).
 
 [user]
-  name = {{ $login }}
-  email = {{ .agents.github.id }}+{{ $login }}@users.noreply.github.com
+  name = Nick Lopez
+  email = {{ .agents.github.id }}+{{ .agents.github.login }}@users.noreply.github.com
+{{- if ne .kind "home-mac" }}
   signingkey = {{ .chezmoi.homeDir }}/.config/git/nlopez-agent-transit.pub
+{{- end }}
 
 [commit]
   gpgsign = true
@@ -18,4 +18,4 @@
   gpgsign = true
 
 [credential "https://github.com"]
-  username = {{ $login }}
+  username = {{ .agents.github.login }}

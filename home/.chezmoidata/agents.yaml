@@ -12,28 +12,24 @@ agents:
   - CURSOR_AGENT
   # Pi
   - PI_CODING_AGENT
-  # GitHub machine user that coding agents act as: gh uses its token for every
-  # repo, and git uses it (commit author, signing key) in repos that would
-  # otherwise use the nlopez identity, pushing over HTTPS with the token
-  # (.chezmoitemplates/git-agent-https). It signs with OpenBao's transit key
-  # (below), registered on the account by hand as a signing key only, so the
-  # token needs no key-management scope, and a stolen token can't add a key of
-  # its own to make Verified commits.
+  # Coding agents' identity in repos that use the nlopez identity: they commit
+  # as nlopez, signed on a Mac with the human's 1Password key, which asks for
+  # approval, and on Linux, which has no 1Password, with OpenBao's transit key
+  # (below). They push over HTTPS (.chezmoitemplates/git-agent-https). gh
+  # and git get GitHub App tokens from agent-broker (gh-broker-token), limited
+  # to the repositories the machine's tailnet grant names, never nlopez's login.
   #
-  # On an agent-linux account (kinds.yaml) this is the account's own identity,
-  # with the token in ~/.config/gh, installed by whatever provisions it. On
-  # other home machines, where agents share the human's account,
-  # run_after_42-agent-gh-login reads the token from 1Password (`token_ref`, an
-  # op:// reference into homelab-operator) into its own gh config dir,
-  # ~/.local/state/gh/<login>, and `enabled` makes ~/.config/shell/env point
-  # agents' GH_CONFIG_DIR there and GIT_CONFIG_GLOBAL at
-  # ~/.config/git/config_agent; until then agents there act as nlopez.
+  # An agent-linux account (kinds.yaml) has only this identity. On other home
+  # machines, where agents share the human's account, ~/.config/shell/env points
+  # agents' GIT_CONFIG_GLOBAL at ~/.config/git/config_agent and GH_CONFIG_DIR at
+  # ~/.local/state/gh/<name>, which tells the gh shim that an agent is calling.
   github:
-    login: nlopez-agent
-    id: 364711560
-    token_ref: op://eirjdyavzyx7tegpglsc2udq3a/6h6uxbwyguyv2u6ycrk6auk4fy/credential
-    # The account's signing key: OpenBao's transit key nlopez-agent-git, whose
-    # private half never leaves OpenBao (homelab ACCESS.md). git-ssh-sign-openbao
+    login: nlopez
+    id: 20211302
+    name: nlopez-agent
+    # Registered on the account by hand, as a signing key only: OpenBao's
+    # transit key nlopez-agent-git, whose private half never leaves OpenBao
+    # (homelab ACCESS.md). git-ssh-sign-openbao
     # signs with it, with an OpenBao token for the machine's tailnet identity
     # from agent-broker. These dotfiles install it and the public half
     # (~/.local/bin, ~/.config/git/nlopez-agent-transit.pub) on every home
@@ -41,7 +37,7 @@ agents:
     transit_signing_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGsAt5FHGco6NHssLp/9LpqRb+Ud8+Bs+yr8QCUO/p8w
     enabled: true
   # SilentShout42 (config_silentshout42): in its repos, coding agents on home
-  # machines act as it instead of the machine user, with credentials of their
+  # machines act as it instead of nlopez, with credentials of their
   # own rather than the human's. `token_ref` is a fine-grained token limited to
   # SilentShout42's repos (Contents, Pull requests, Issues; no Workflows), which
   # run_after_42-agent-gh-login logs into ~/.local/state/gh/<name> and the gh
@@ -49,7 +45,7 @@ agents:
   # account by hand as a signing key only, and `signing_key_ref` is its private
   # half, which run_after_51-agent-signing-key installs as ~/.ssh/<name>;
   # config_silentshout42_agent signs with it. Until they are set, agents there
-  # push and use gh as the machine user.
+  # sign with the human's key, and gh uses agent-broker's tokens.
   silentshout42:
     login: SilentShout42
     name: silentshout42-agent

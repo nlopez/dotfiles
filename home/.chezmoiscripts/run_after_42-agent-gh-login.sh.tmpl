@@ -2,20 +2,16 @@
 {{- if ne .kind "outpost-admin" -}}
 #!/bin/bash
 
-# Log gh into the accounts coding agents act as, each in its own config dir:
-# the {{ .agents.github.login }} machine user in ~/.local/state/gh/{{ .agents.github.login }}, which
-# ~/.config/shell/env gives coding agents{{ if .agents.silentshout42.token_ref }}, and SilentShout42's agent token in
-# ~/.local/state/gh/{{ .agents.silentshout42.name }}, which the gh shim uses for its repos{{ end }}. The
-# tokens are outside-service credentials, so they live in homelab-operator,
+# Log gh into the account coding agents act as in SilentShout42's repos, in
+# ~/.local/state/gh/{{ .agents.silentshout42.name }}, which the gh shim uses there. Elsewhere
+# agents use agent-broker's tokens (gh-broker-token) and need no login. The
+# token is an outside-service credential, so it lives in homelab-operator,
 # which only the operator reads: `op read` asks for approval, once per machine
-# (agents.github.token_ref, agents.silentshout42.token_ref). Without a
-# reference or a working `op`, put the token in that dir's hosts.yml by hand,
-# in the format below. Separate dirs keep them out of the personal login's
-# account list, so `gh auth switch` and the default account never land on an
-# agent's account.
+# (agents.silentshout42.token_ref). Without a working `op`, put the token in
+# that dir's hosts.yml by hand, in the format below. A separate dir keeps it out
+# of the personal login's account list, so `gh auth switch` and the default
+# account never land on it.
 #
-# The machine user's token needs only read:packages, for GHCR: the gh shim
-# gives agents agent-broker's App tokens for the repositories they push to.
 # `gh auth login` refuses a token without repo and read:org, so this writes
 # hosts.yml, in the form `gh auth login --insecure-storage` would, readable by
 # this user only.
@@ -60,7 +56,6 @@ EOF
   )
 }
 
-log_in {{ .agents.github.login | quote }} {{ .agents.github.login | quote }} {{ .agents.github.token_ref | quote }}
 {{- with .agents.silentshout42 }}
 {{- if .token_ref }}
 log_in {{ .login | quote }} {{ .name | quote }} {{ .token_ref | quote }}

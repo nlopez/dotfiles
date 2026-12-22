@@ -10,7 +10,7 @@ kinds:
   home-server: {os: linux, headless: true}
   # An OS account only coding agents use, holding no personal credentials: the
   # agent user on NixOS outposts (homelab outpost/outposts). git and gh act as
-  # the agents.github machine user directly, with no wrapper env vars.
+  # the agents.github identity directly, with no wrapper env vars.
   agent-linux: {os: linux, headless: true, explicit: true}
   # The administrator account on NixOS outposts (nlopez there), whose agents
   # run as agent-linux instead: it gets no agent identity, keys, or logins.

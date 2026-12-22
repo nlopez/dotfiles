@@ -1,7 +1,7 @@
 #!/bin/bash
 # core.sshCommand for nlopez repos: id_nlopez.pub through the 1Password agent.
-# Coding agents don't come here: their GitHub traffic goes over HTTPS as the
-# {{ .agents.github.login }} machine user (.chezmoitemplates/git-agent-https).
+# Coding agents don't come here: their GitHub traffic goes over HTTPS with
+# agent-broker's tokens (.chezmoitemplates/git-agent-https).
 set -euo pipefail
 
 # id_nlopez.pub only names a key for the 1Password agent to sign with. Without

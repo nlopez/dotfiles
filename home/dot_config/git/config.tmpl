@@ -156,8 +156,8 @@
 {{/* Primary: gitdir-based (covers all URL variants for a given clone).   */}}
 {{/* `ghq` clones under ~/src (ghq.root above).                          */}}
 
-{{- /* An agent-linux account has only the machine user's credentials: repos   */}}
-{{- /* that would use nlopez use it directly, over HTTPS (git-agent-https).    */}}
+{{- /* An agent-linux account has only the coding agents' credentials: repos  */}}
+{{- /* of the nlopez identity use its agent config directly (git-agent-https). */}}
 {{- $nlopez := "config_nlopez" }}
 {{- if eq .kind "agent-linux" }}
 {{-   $nlopez = "config_nlopez_agent" }}

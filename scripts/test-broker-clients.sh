@@ -147,12 +147,13 @@ for kind in "${agent_kinds[@]}"; do
   sign="$(rendered "${kind}" dot_config/git/executable_ssh-sign.tmpl 2>&1)"
   contains "${kind}'s ssh-sign matches ~/.config/git's transit key" 'transit="$HOME/.config/git/nlopez-agent-transit.pub"' "${sign}"
   contains "${kind}'s ssh-sign sends it to ~/.local/bin/git-ssh-sign-openbao" 'signer="$HOME/.local/bin/git-ssh-sign-openbao"' "${sign}"
-  contains "${kind}'s machine-user git config signs with ~/.config/git's transit key" \
+  [ "${kind}" = home-mac ] ||
+    contains "${kind}'s agent git config signs with ~/.config/git's transit key" \
     "signingkey = ${home}/.config/git/nlopez-agent-transit.pub" \
     "$(rendered "${kind}" dot_config/git/config_nlopez_agent.tmpl 2>&1)"
 done
-contains "agent-linux's gh shim falls back to the kernel keyring's classic token" "outpost-secret get github-token" \
-  "$(rendered agent-linux dot_local/bin/shims/executable_gh.tmpl 2>&1)"
+expect "home-mac's agent git config leaves the key to config_nlopez" "0" \
+  "$(rendered home-mac dot_config/git/config_nlopez_agent.tmpl 2>&1 | grep -c signingkey)"
 contains "the clients run the dotfiles profile's python3" "#!${profile}/bin/python3 -I" \
   "$(rendered home-mac dot_local/bin/executable_gh-broker-token.tmpl 2>&1 | head -1)"
 
@@ -397,6 +398,33 @@ expect "git-credential-agent-broker keeps the cache when git erases another toke
 expect "git-credential-agent-broker's store does nothing" "" \
   "$(printf 'protocol=https\nhost=github.com\nusername=x\npassword=y\n\n' | gcab store)"
 
+# The gh shim gives coding agents agent-broker's tokens, and never the login gh
+# has stored: this gh prints the token it was given.
+mkdir -p "${work}/realgh" "${work}/credhome/.local/bin/shims"
+printf '#!/bin/sh\necho "token=${GH_TOKEN:-stored login}"\n' >"${work}/realgh/gh"
+chmod +x "${work}/realgh/gh"
+rendered home-mac dot_local/bin/shims/executable_gh.tmpl >"${work}/credhome/.local/bin/shims/gh"
+chmod +x "${work}/credhome/.local/bin/shims/gh"
+agent_gh() {
+  (cd "${work}" && abenv HOME="${work}/credhome" GH_CONFIG_DIR="${work}/credhome/.local/state/gh/nlopez-agent" \
+    PATH="${work}/credhome/.local/bin/shims:${work}/realgh:${ab}/tools:/usr/bin:/bin" \
+    "${work}/credhome/.local/bin/shims/gh" "$@" 2>&1)
+}
+broker_reset
+expect "an agent's gh gets a token for the target repository" "token=ghs_1" "$(agent_gh pr list -R nlopez/homelab)"
+contains "an agent's gh asks for that repository alone" '{"repos": ["nlopez/homelab"]}' "$(broker_log)"
+expect "an agent's gh gets the all-repository token for other repositories" "token=ghs_3" "$(agent_gh pr list -R x/outside)"
+contains "an agent's gh without SilentShout42's token uses agent-broker's" "token=ghs_4" "$(agent_gh pr list -R SilentShout42/x 2>&1 | tail -1)"
+broker_reset
+echo "no github capability" >"${ab}/state/fail"
+contains "an agent's gh without a broker token doesn't use the stored login" "token=no-agent-broker-token" "$(agent_gh pr list -R nlopez/homelab)"
+out="$(
+  agent_gh auth token
+  echo "exit=$?"
+)"
+contains "an agent's gh auth token fails without a broker token" "exit=1" "${out}"
+broker_reset
+
 # git-ssh-sign-openbao builds signatures that the real ssh-keygen and git verify.
 sign="${bin}/git-ssh-sign-openbao"
 pub="$(FAKE_BAO_LOG=/dev/null "${ab}/bin/bao" pubkey)"
@@ -512,24 +540,25 @@ gsgit tag -s -m signed v1 >/dev/null
 contains "git verifies a tag git-ssh-sign-openbao signed" 'Good "git" signature for agent@example.com' "$(gsgit verify-tag v1)"
 
 # The gh shim for a coding agent, in front of a fake gh that knows one personal
-# login (made-up account "hobby") and the agents' own logins, and prints the
-# token it would use.
+# login (made-up account "hobby") and SilentShout42's agent login, and prints the
+# token it would use. A fake gh-broker-token names the repository it was asked for.
 gs="${work}/gh-shim"
-mkdir -p "${gs}/shims" "${gs}/bin" "${gs}/home/.config/gh" "${gs}/home/.local/state/gh/silentshout42-agent"
+mkdir -p "${gs}/shims" "${gs}/bin" "${gs}/home/.config/gh" "${gs}/home/.local/state/gh/silentshout42-agent" "${gs}/home/.local/bin"
 rendered home-mac dot_local/bin/shims/executable_gh.tmpl >"${gs}/shims/gh"
 cat >"${gs}/bin/gh" <<'EOF'
 #!/bin/sh
 if [ "$1 $2" = "auth token" ]; then
   for u in "$@"; do :; done
   case "${GH_CONFIG_DIR:-personal}:$u" in
-    personal:hobby|*/nlopez-agent:nlopez-agent|*/silentshout42-agent:SilentShout42) echo "token-$u" ;;
+    personal:hobby|*/silentshout42-agent:SilentShout42) echo "token-$u" ;;
     *) exit 1 ;;
   esac
   exit
 fi
 echo "${GH_TOKEN:-none}"
 EOF
-chmod +x "${gs}/shims/gh" "${gs}/bin/gh"
+printf '#!/bin/sh\necho "broker-${2:-all}"\n' >"${gs}/home/.local/bin/gh-broker-token"
+chmod +x "${gs}/shims/gh" "${gs}/bin/gh" "${gs}/home/.local/bin/gh-broker-token"
 touch "${gs}/home/.local/state/gh/silentshout42-agent/hosts.yml"
 printf '%s\n' "hobbyorg hobby" "nologin missing" "kamotimestamps SilentShout42" >"${gs}/home/.config/gh/owner-accounts"
 agentgh() { # agentgh <arg>...: the shim as a coding agent runs it, outside any repo
@@ -538,12 +567,12 @@ agentgh() { # agentgh <arg>...: the shim as a coding agent runs it, outside any 
 }
 expect "an agent's gh uses the routed account's login for its owner" "token-hobby" "$(agentgh pr list -R HobbyOrg/repo)"
 expect "an agent's gh api uses the routed account's login for its owner" "token-hobby" "$(agentgh api repos/hobbyorg/repo/pulls)"
-expect "an agent's gh stays the machine user for other owners" "token-nlopez-agent" "$(agentgh pr list -R someone/repo)"
-expect "an agent's gh stays the machine user for owners routed to SilentShout42" "token-nlopez-agent" "$(agentgh pr list -R kamotimestamps/repo)"
+expect "an agent's gh uses agent-broker's token for other owners" "broker-someone/repo" "$(agentgh pr list -R someone/repo)"
+expect "an agent's gh uses agent-broker's token for owners routed to SilentShout42" "broker-kamotimestamps/repo" "$(agentgh pr list -R kamotimestamps/repo)"
 expect "an agent's gh uses SilentShout42's agent token in its repos" "token-SilentShout42" "$(agentgh pr list -R silentshout42/repo)"
 out="$(agentgh pr list -R nologin/repo)"
 contains "an agent's gh warns when the routed account has no login" "which has no stored gh token" "${out}"
-contains "and falls back to the machine user" "token-nlopez-agent" "${out}"
+contains "and falls back to agent-broker's token" "broker-nologin/repo" "${out}"
 
 # With a real bao on PATH, sign through a dev server's transit engine, so the
 # reply format is OpenBao's own.

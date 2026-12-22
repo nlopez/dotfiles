@@ -64,10 +64,12 @@ key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGdsuL9gfvu+aqCFhs12VeEv+uUkbtUskZ1Ny
 --when.environments = {{ .agents.env_vars | toJson }}
 {{- end }}
 [--scope.user]
-name = {{ .agents.github.login | quote }}
+name = "Nick Lopez"
 email = "{{ .agents.github.id }}+{{ .agents.github.login }}@users.noreply.github.com"
+{{- if ne .kind "home-mac" }}
 [--scope.signing]
 key = "{{ $home }}/.config/git/nlopez-agent-transit.pub"
+{{- end }}
 {{- if .agents.silentshout42.signing_key }}
 
 [[--scope]]

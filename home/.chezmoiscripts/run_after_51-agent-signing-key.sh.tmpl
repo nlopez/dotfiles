@@ -6,8 +6,8 @@
 # Install SilentShout42's coding agent key, ~/.ssh/{{ .name }}
 # (agents.silentshout42), from 1Password. It is registered on the account by
 # hand as a signing key only; agents push over HTTPS with a token
-# (git-agent-https). The {{ $.agents.github.login }} machine user has no key file: it signs with
-# OpenBao's transit key (git-ssh-sign-openbao, agents.yaml).
+# (git-agent-https). In nlopez's repos agents have no key file: they sign with
+# 1Password or OpenBao's transit key (agents.yaml).
 
 set -euo pipefail
 

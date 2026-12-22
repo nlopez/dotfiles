@@ -136,7 +136,7 @@ nix:
     home-mac:
     - ffmpeg
     - mediainfo
-    # bao: git-ssh-sign-openbao signs the machine user's commits through it
+    # bao: git-ssh-sign-openbao signs coding agents' commits through it
     # (agents.yaml).
     - openbao
     # mpv.app is copied into ~/Applications/Nix Apps by
