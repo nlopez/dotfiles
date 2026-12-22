@@ -1,5 +1,5 @@
-{{- /* Windows counterpart of the env keys, autoUpdatesChannel and atuin hooks in
-   dot_claude/modify_settings.json.tmpl, which .chezmoiignore keeps off Windows.
+{{- /* Windows counterpart of the env keys, autoUpdatesChannel, statusLine and atuin
+   hooks in dot_claude/modify_settings.json.tmpl, which .chezmoiignore keeps off Windows.
    Sets them in ~/.claude/settings.json and leaves every other key and hook
    alone. Renders empty (chezmoi skips it) when they are already set. */ -}}
 {{- $want := dict "CLAUDE_CODE_USE_POWERSHELL_TOOL" "1" "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE" "1" -}}
@@ -35,8 +35,12 @@
 {{-   if not $found }}{{ $hooksSet = false }}{{ end -}}
 {{- end -}}
 {{- $channelSet := eq (get $settings "autoUpdatesChannel") "latest" -}}
+{{- /* The statusline.ts that statusline-cmd runs elsewhere, by a path with forward
+   slashes: Claude Code runs this command through Git Bash too. */ -}}
+{{- $statusLine := dict "type" "command" "command" (printf "node \"%s/.pi/agent/extensions/statusline.ts\" --no-prs" (.chezmoi.homeDir | replace "\\" "/")) -}}
+{{- $statusLineSet := eq (get $settings "statusLine" | toJson) ($statusLine | toJson) -}}
 {{- $autoupdaterOff := hasKey $have "DISABLE_AUTOUPDATER" -}}
-{{- if or $set (not $hooksSet) (not $channelSet) $autoupdaterOff -}}
+{{- if or $set (not $hooksSet) (not $channelSet) (not $statusLineSet) $autoupdaterOff -}}
 #!/usr/bin/env python3
 # Sets Claude Code's settings on Windows:
 #   env CLAUDE_CODE_USE_POWERSHELL_TOOL=1 gives Claude the PowerShell tool
@@ -51,6 +55,8 @@
 #   pwsh, the PowerShell tool's shell, puts its own paths back in front.
 #   autoUpdatesChannel latest: the native install (run_after_03-claude-code)
 #   updates itself to each release as it ships; DISABLE_AUTOUPDATER is dropped.
+#   statusLine: the status bar shared with macOS, Linux, Pi and Antigravity
+#   (~/.pi/agent/extensions/statusline.ts).
 #   hooks: atuin's (the `atuin hook install claude-code` equivalent), which
 #   records Claude's Bash and PowerShell commands in atuin history. Earlier
 #   atuin hooks are replaced; other hooks, such as Rex's, are kept.
@@ -73,6 +79,10 @@ changed.append("DISABLE_AUTOUPDATER removed")
 {{- if not $channelSet }}
 settings["autoUpdatesChannel"] = "latest"
 changed.append("autoUpdatesChannel")
+{{- end }}
+{{- if not $statusLineSet }}
+settings["statusLine"] = json.loads({{ $statusLine | toJson | quote }})
+changed.append("statusLine")
 {{- end }}
 
 atuin_entry = {
