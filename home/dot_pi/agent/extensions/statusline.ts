@@ -256,7 +256,8 @@ export type JjWorkspace = {
   pushed: boolean;
 };
 
-const JJ_LIST_TEMPLATE = 'name ++ "\\t" ++ target.commit_id() ++ "\\t" ++ root ++ "\\n"';
+const JJ_LIST_TEMPLATE =
+  'name ++ "\\t" ++ target.commit_id() ++ "\\t" ++ target.parents().map(|p| p.commit_id()).join(",") ++ "\\t" ++ root ++ "\\n"';
 const JJ_LOG_TEMPLATE =
   'commit_id ++ "\\t" ++ parents.map(|p| p.commit_id()).join(",") ++ "\\t" ++ if(empty, "1", "0") ++ "\\t" ++ if(self.contained_in("::remote_bookmarks()"), "1", "0") ++ "\\n"';
 
@@ -281,12 +282,18 @@ function findJjRoot(cwd: string): string | null {
   return null;
 }
 
-/** Whether root's files differ from commit, its last snapshot. */
-async function hasUnsnapshottedEdits(root: string, commit: string): Promise<boolean> {
+/**
+ * Whether root's files differ from its working-copy commit. jj keeps git's HEAD at a parent of
+ * that commit; when git has since moved HEAD (a fast-forward of the main checkout), the commit
+ * is out of date and the files are compared with HEAD.
+ */
+async function hasUnsnapshottedEdits(root: string, commit: string, parents: string[]): Promise<boolean> {
   if (!existsSync(join(root, ".git"))) return false;
   const git = ["-C", root, "--no-optional-locks"];
+  const head = (await run("git", [...git, "rev-parse", "HEAD"]))?.trim();
+  const base = head && !parents.includes(head) ? head : commit;
   const [changed, untracked] = await Promise.all([
-    run("git", [...git, "diff", "--name-only", commit, "--"]),
+    run("git", [...git, "diff", "--name-only", base, "--"]),
     run("git", [...git, "ls-files", "--others", "--exclude-standard"]),
   ]);
   return Boolean(changed || untracked);
@@ -317,7 +324,7 @@ export async function loadJjWorkspaces(cwd: string): Promise<JjWorkspace[] | nul
       .split("\n")
       .filter(Boolean)
       .map(async (line) => {
-        const [name, target, wsRoot] = line.split("\t");
+        const [name, target, parents, wsRoot] = line.split("\t");
         let unpushed = 0;
         let onRemote = 0;
         const seen = new Set<string>();
@@ -333,7 +340,7 @@ export async function loadJjWorkspaces(cwd: string): Promise<JjWorkspace[] | nul
         }
         const wc = commits.get(target);
         const counted = wc !== undefined && !wc.empty && !wc.pushed;
-        if (!counted && (await hasUnsnapshottedEdits(wsRoot, target))) unpushed++;
+        if (!counted && (await hasUnsnapshottedEdits(wsRoot, target, parents.split(",")))) unpushed++;
         return { name, current: wsRoot === root, unpushed, pushed: unpushed === 0 && onRemote > 0 };
       }),
   );

@@ -85,6 +85,12 @@ describe("jj workspaces", () => {
       assert.equal(await line(ws("two")), "proj two | ws one ✓");
       writeFileSync(join(ws("one"), "a"), "changed again\n");
       assert.equal(await line(ws("two")), "proj two | ws one ↑1");
+
+      // git fast-forwards the main checkout without jj seeing it.
+      execFileSync("git", ["merge", "--ff-only", "origin/agent/one"], { cwd: repo, stdio: "pipe" });
+      assert.equal(await line(repo), "proj default | ws one ↑1 · two");
+      writeFileSync(join(repo, "a"), "edited\n");
+      assert.equal(await line(repo), "proj default ↑1 | ws one ↑1 · two");
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }
