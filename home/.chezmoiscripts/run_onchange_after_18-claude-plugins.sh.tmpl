@@ -2,7 +2,7 @@
 {{- $private := not .headless -}}
 #!/bin/bash
 
-# Installs the Claude Code plugins in .chezmoidata/claude.yaml at user scope,
+# Installs the Claude Code plugins in .chezmoitemplates/claude-plugins at user scope,
 # plus the private ones (claude.plugins in the private data) on home
 # machines.
 # Re-runs when the plugin lists change. User-scope MCP servers are reconciled
@@ -16,7 +16,7 @@ command -v claude >/dev/null 2>&1 || { echo "claude not found, skipping" >&2; ex
 
 marketplaces="$(claude plugin marketplace list 2>/dev/null || true)"
 plugins="$(claude plugin list 2>/dev/null || true)"
-{{- range .claude.plugins }}
+{{- range includeTemplate "claude-plugins" . | fromJson }}
 {{- $marketplace := splitList "@" .name | last }}
 
 if ! grep -qE {{ printf "^\\s*❯ %s\\s*$" $marketplace | squote }} <<<"$marketplaces"; then

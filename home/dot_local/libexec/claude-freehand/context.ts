@@ -21,11 +21,19 @@ import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "n
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
+/** The path with forward slashes: Bash on Windows (Git Bash) reads a backslash as an escape, and Claude Code keys
+ * trust this way. */
+const slashes = (path: string): string => (process.platform === "win32" ? path.replaceAll("\\", "/") : path);
+
 const get = (o: unknown, k: string): unknown => (typeof o === "object" && o !== null ? Reflect.get(o, k) : undefined);
 
 function git(cwd: string, ...args: string[]): string | undefined {
   try {
-    return execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    return execFileSync("git", ["-C", cwd, ...args], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      windowsHide: true,
+    }).trim();
   } catch {
     return undefined;
   }
@@ -49,7 +57,12 @@ function trusted(cwd: string): boolean {
   } else {
     keys.push(realpathSync(dirname(common)));
   }
-  return keys.some((k) => get(get(projects, k), "hasTrustDialogAccepted") === true);
+  // Windows paths differ in case only, such as in the drive letter.
+  const same = (path: string) => (process.platform === "win32" ? slashes(path).toLowerCase() : path);
+  const wanted = new Set(keys.map(same));
+  return Object.entries(projects ?? {}).some(
+    ([path, project]) => wanted.has(same(path)) && get(project, "hasTrustDialogAccepted") === true,
+  );
 }
 
 /** The `key: value` lines between the two `---` lines that open a SKILL.md; a value may be quoted, or run over
@@ -99,7 +112,7 @@ function skills(projectDirs: readonly string[]): string[] {
         continue;
       }
       const description = (meta.get("description") ?? "").split(/\s+/).join(" ").trim().slice(0, 500);
-      found.set(name, `- ${name}: ${description} (${path})`);
+      found.set(name, `- ${name}: ${description} (${slashes(path)})`);
     }
   }
   return [...found.values()];
@@ -119,7 +132,7 @@ function context(cwd: string): string {
     for (const dir of chain) {
       const file = join(dir, "AGENTS.md");
       if (existsSync(file) && !existsSync(join(dir, "CLAUDE.md"))) {
-        parts.push(`Instructions from ${file}:\n\n${readFileSync(file, "utf8").trim()}`);
+        parts.push(`Instructions from ${slashes(file)}:\n\n${readFileSync(file, "utf8").trim()}`);
       }
     }
     project.push(root, cwd);

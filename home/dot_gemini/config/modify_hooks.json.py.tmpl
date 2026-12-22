@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Managed by chezmoi — source: home/dot_gemini/config/modify_hooks.json.py.tmpl
-# ⚠️  DO NOT EDIT ~/.gemini/config/hooks.json for `agent-guards`, `atuin`, or
-#     `rex-session-start`; they are reset on every `chezmoi apply`. Other
+# ⚠️  DO NOT EDIT ~/.gemini/config/hooks.json for `agent-guards`, `agent-plugins`,
+#     `atuin`, `rex-resume`, or `rex-session-start`; they are reset on every `chezmoi apply`. Other
 #     top-level hooks are left untouched.
 #
 # Receives the current hooks.json on stdin, writes the replacement to stdout.
@@ -9,7 +9,8 @@
 # Configures: agent-guards (PreToolUse guard shared with Claude Code),
 #             atuin (PreToolUse/PostToolUse command history recording),
 #             rex-session-start (SessionStart Rex context injection),
-#             rex-resume (SessionStart/PreInvocation Rex Program Resume report).
+#             rex-resume (SessionStart/PreInvocation Rex Program Resume report),
+#             agent-plugins (i-have-adhd and context-mode).
 # Windows doesn't get rex-session-start, a POSIX script in ~/.local/bin.
 #
 # The .py suffix runs this with python3 (chezmoi's interpreter for .py, which
@@ -34,7 +35,7 @@ agent_guard = (python + " " + agent_guard).replace("\\", "/")
 current["agent-guards"] = {
     "PreToolUse": [
         {
-            "matcher": "run_command|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content",
+            "matcher": "run_command|call_mcp_tool|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content",
             "hooks": [{"type": "command", "command": agent_guard}],
         },
     ],
@@ -70,6 +71,26 @@ rex_resume_handler = {"type": "command", "command": rex_resume_command, "timeout
 current["rex-resume"] = {
     "SessionStart": [rex_resume_handler],
     "PreInvocation": [rex_resume_handler],
+}
+
+# i-have-adhd and context-mode, from the plugins Claude Code installed.
+plugins_handler = {
+    "type": "command",
+    "command": "{{ includeTemplate "node-bin" . | trim }} --no-warnings "
+    + os.path.expanduser("~/.local/libexec/agent-plugins/agy.ts").replace("\\", "/")
+    + " hook",
+    "timeout": 5,
+}
+current["agent-plugins"] = {
+    "SessionStart": [plugins_handler],
+    "PreInvocation": [plugins_handler],
+    "PreToolUse": [
+        {
+            "matcher": "run_command|read_file|view_file|grep_search|web_fetch|read_url_content",
+            "hooks": [plugins_handler],
+        },
+    ],
+    "PostToolUse": [{"matcher": "", "hooks": [plugins_handler]}],
 }
 {{- if ne .chezmoi.os "windows" }}
 

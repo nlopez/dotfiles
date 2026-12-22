@@ -1,24 +1,35 @@
 /**
  * PostToolUse hook for claude-freehand: append Freehand's one-line status footer after every tool call.
  *
- *   [harness] turn <t> | total in <i> (cached <k>) out <o> | $<d> | <m> min elapsed
+ *   [harness] turn <t> | total in <i> (cached <k>) out <o> | $<d>, $<r> to read the context again each turn | <m> min elapsed
  *
- * It leaves the context size out: the session compacts on its own.
+ * It leaves the context size out: the session compacts on its own. The price of reading it again is there because each
+ * turn pays it.
  *
  * It reads the session transcript Claude Code names in the hook input and sums usage over the distinct assistant
  * messages (one message is written as several JSONL lines, one per content block, with the same id and usage).
- * The cost is at Claude Opus 5.5 API list prices per million tokens, and is left out when any message came from
- * another model. A subscription is not charged per token, but the figure still shows what each turn reads again.
+ * The cost is at API list prices (PRICES), and is left out when any message came from a model without one. A
+ * subscription is not charged per token, but the figure still shows what each turn reads again.
  * The footer reports state only; it never says what to do. In Code Mode it follows each piece of code (the REPL
  * tool), not each tool call that code makes: those calls have tool_use_id values that start with `repl_` or
  * `toolu_cc_`, and their footers would repeat the same transcript totals.
  *
- * Adapted from https://github.com/dolphin278/freehand-ports (MIT, Copyright (c) 2026 Boris Egorov).
+ * A time in milliseconds as its argument leaves out what the transcript recorded before it: a resumed session's
+ * earlier runs, or the conversation a fork copied.
+ *
+ * Adapted from https://github.com/dolphin278/freehand-ports (MIT, Copyright (c) 2026 Boris Egorov) and
+ * https://github.com/vladsh18/claude-freehand (MIT).
  */
 import { readFileSync } from "node:fs";
 
-const PRICED_MODEL = "claude-opus-5-5";
-const PRICE = { input: 4, cacheRead: 0.2, cacheWrite1h: 8, cacheWrite5m: 5, output: 20 } as const;
+/** Dollars per million tokens. A cache write costs 1.25 times the input for 5 minutes, twice for 1 hour. */
+type Price = { readonly input: number; readonly output: number; readonly cacheRead: number };
+const PRICES: Readonly<Record<string, Price>> = {
+  "claude-opus-5-6": { input: 4, output: 20, cacheRead: 0.2 },
+  "claude-opus-5-5": { input: 4, output: 20, cacheRead: 0.2 },
+  "claude-fable-5-2": { input: 8, output: 40, cacheRead: 0.2 },
+  "claude-fable-5-1": { input: 10, output: 50, cacheRead: 0.25 },
+};
 
 type Usage = {
   readonly input: number;
@@ -28,12 +39,16 @@ type Usage = {
   readonly output: number;
 };
 
+type Message = { readonly usage: Usage; readonly price: Price | undefined };
+
 type Stats = {
   readonly turns: number;
   readonly input: number;
   readonly cached: number;
   readonly output: number;
   readonly cost: number;
+  /** What reading the context again costs, by the last message. */
+  readonly again: number;
   readonly priced: boolean;
   readonly minutes: number;
 };
@@ -56,11 +71,16 @@ function parseUsage(u: unknown): Usage {
   };
 }
 
-/** Usage totals of a session transcript. */
-function readStats(transcriptPath: string, now: number): Stats {
-  const byId = new Map<string, Usage>();
+/** The price of a model, whose id may carry a date or a `[1m]` suffix. */
+const priceOf = (model: string): Price | undefined =>
+  Object.entries(PRICES).find(
+    ([name]) => model === name || model.startsWith(`${name}-`) || model.startsWith(`${name}[`),
+  )?.[1];
+
+/** Usage totals of a session transcript, from the time `since` on. */
+function readStats(transcriptPath: string, now: number, since: number): Stats {
+  const byId = new Map<string, Message>();
   let first = Number.NaN;
-  let priced = true;
   for (const line of readFileSync(transcriptPath, "utf8").split("\n")) {
     if (line === "") continue;
     let e: unknown;
@@ -70,6 +90,7 @@ function readStats(transcriptPath: string, now: number): Stats {
       continue;
     }
     const ts = Date.parse(String(get(e, "timestamp") ?? ""));
+    if (ts < since) continue;
     if (Number.isNaN(first) && !Number.isNaN(ts)) first = ts;
     // Code Mode records each tool call that code makes as a virtual assistant message with no usage.
     if (get(e, "type") !== "assistant" || get(e, "isVirtual") === true) continue;
@@ -77,32 +98,35 @@ function readStats(transcriptPath: string, now: number): Stats {
     const id = String(get(msg, "id") ?? "");
     const usage = get(msg, "usage");
     if (id === "" || usage === undefined) continue;
-    if (get(msg, "model") !== PRICED_MODEL) priced = false;
-    const u = parseUsage(usage);
-    byId.set(id, u); // later lines of the same message carry the final output count
+    // Later lines of the same message carry the final output count.
+    byId.set(id, { usage: parseUsage(usage), price: priceOf(String(get(msg, "model") ?? "")) });
   }
   let input = 0;
   let cached = 0;
   let output = 0;
   let cost = 0;
-  for (const u of byId.values()) {
+  let again = 0;
+  let priced = true;
+  for (const { usage: u, price } of byId.values()) {
     input += u.input + u.cacheRead + u.cacheWrite1h + u.cacheWrite5m;
     cached += u.cacheRead;
     output += u.output;
-    cost +=
-      (u.input * PRICE.input +
-        u.cacheRead * PRICE.cacheRead +
-        u.cacheWrite1h * PRICE.cacheWrite1h +
-        u.cacheWrite5m * PRICE.cacheWrite5m +
-        u.output * PRICE.output) /
-      1e6;
+    if (price === undefined) {
+      priced = false;
+      continue;
+    }
+    const written = u.cacheWrite1h * 2 + u.cacheWrite5m * 1.25;
+    cost += ((u.input + written) * price.input + u.cacheRead * price.cacheRead + u.output * price.output) / 1e6;
+    again = ((u.input + u.cacheRead + u.cacheWrite1h + u.cacheWrite5m + u.output) * price.cacheRead) / 1e6;
   }
   const minutes = Number.isNaN(first) ? 0 : (now - first) / 60_000;
-  return { turns: byId.size, input, cached, output, cost, priced, minutes };
+  return { turns: byId.size, input, cached, output, cost, again, priced, minutes };
 }
 
 function footer(s: Stats): string {
-  const dollars = s.priced ? ` | $${s.cost.toFixed(2)}` : "";
+  const dollars = s.priced
+    ? ` | $${s.cost.toFixed(2)}, $${s.again.toFixed(3)} to read the context again each turn`
+    : "";
   return (
     `[harness] turn ${s.turns} | total in ${s.input} (cached ${s.cached}) ` +
     `out ${s.output}${dollars} | ${s.minutes.toFixed(1)} min elapsed`
@@ -114,9 +138,11 @@ const path = get(hookInput, "transcript_path");
 const toolUseId = String(get(hookInput, "tool_use_id") ?? "");
 const fromCode = toolUseId.startsWith("repl_") || toolUseId.startsWith("toolu_cc_");
 if (typeof path === "string" && !fromCode) {
-  process.stdout.write(
-    JSON.stringify({
-      hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: footer(readStats(path, Date.now())) },
-    }),
-  );
+  const stats = readStats(path, Date.now(), Number(process.argv[2] ?? 0));
+  // Claude Code writes the transcript asynchronously, so the first message may not be there yet.
+  if (stats.turns > 0) {
+    process.stdout.write(
+      JSON.stringify({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: footer(stats) } }),
+    );
+  }
 }

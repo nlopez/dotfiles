@@ -1,0 +1,6 @@
+{{- /* JSON list of the public Claude Code plugins this machine installs at user
+     scope: agents.plugins (.chezmoidata/agents.yaml), and off Windows also
+     claude.plugins (.chezmoidata/claude.yaml). */ -}}
+{{- $plugins := .agents.plugins -}}
+{{- if ne .chezmoi.os "windows" }}{{ $plugins = concat $plugins .claude.plugins }}{{ end -}}
+{{- $plugins | toJson -}}

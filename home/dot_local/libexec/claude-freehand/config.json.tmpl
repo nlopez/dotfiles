@@ -1,0 +1,8 @@
+{{- /* What launch.ts takes from the chezmoi data: the MCP servers every harness gets
+     (agents.mcp in .chezmoidata/agents.yaml), their read-only tools, allowed without asking, and the plugins every
+     harness gets (agents.plugins). */ -}}
+{{- $allow := list -}}
+{{- range $server, $tools := .agents.mcp }}{{ range $tools }}{{ $allow = append $allow (printf "mcp__%s__%s" $server .) }}{{ end }}{{ end -}}
+{{- $plugins := list -}}
+{{- range .agents.plugins }}{{ $plugins = append $plugins .name }}{{ end -}}
+{{ dict "mcpServers" (includeTemplate "agent-mcp-servers" . | fromJson) "allow" $allow "plugins" $plugins | toPrettyJson }}

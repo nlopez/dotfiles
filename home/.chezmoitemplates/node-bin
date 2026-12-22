@@ -1,0 +1,3 @@
+{{- /* The node that hooks and MCP servers run with: the Nix profile's, or PATH's on
+     Windows. Harnesses started outside a shell lack its PATH. */ -}}
+{{- if eq .chezmoi.os "windows" }}node{{ else }}{{ includeTemplate "nix-profile" . }}/bin/node{{ end -}}

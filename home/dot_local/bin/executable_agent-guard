@@ -23,7 +23,8 @@ A jj workspace counts as a linked worktree: in a colocated repo it is one.
 
 Heredoc bodies and quoted commit/PR message arguments are ignored.
 
-PowerShell commands get the same checks, after from_powershell rewrites them in shell terms.
+PowerShell commands get the same checks, after from_powershell rewrites them in shell terms, and so do
+the shell commands context-mode's ctx_execute and ctx_batch run.
 
 Used by Claude Code and Pi (stdin {"tool_name", "tool_input", "cwd"}; exit 2 with
 the reason on stderr blocks) and Antigravity (stdin {"hookEventName": "PreToolUse",
@@ -1285,12 +1286,38 @@ def shell_block(command: str, cwd: str) -> str | None:
     )
 
 
+def unwrap_mcp(tool: str, args: dict) -> tuple[str, dict] | None:
+    """An MCP call as the shell call it makes: context-mode's ctx_execute and ctx_batch. None for another MCP call."""
+    if tool == "call_mcp_tool":  # Antigravity's one tool for every MCP server
+        tool = args.get("ToolName") or ""
+        args = args.get("Arguments") or {}
+        if isinstance(args, str):
+            try:
+                args = json.loads(args)
+            except ValueError:
+                args = {}
+        if not isinstance(args, dict):
+            args = {}
+    if tool.endswith("ctx_execute"):
+        shell = {"shell": "Bash", "bash": "Bash", "sh": "Bash", "powershell": "PowerShell"}.get(args.get("language"))
+        return (shell, {"command": str(args.get("code") or "")}) if shell else None
+    if tool.endswith("ctx_batch"):
+        commands = args.get("commands")
+        return "Bash", {"command": "\n".join(map(str, commands if isinstance(commands, list) else []))}
+    return None
+
+
 def main() -> None:
     parsed = parse_payload()
     if parsed is None:
         sys.exit(0)
     is_agy, tool, args, cwd, is_claude = parsed
     cwd = native_path(cwd)
+    if tool == "call_mcp_tool" or tool.startswith("mcp__"):
+        call = unwrap_mcp(tool, args)
+        if call is None:
+            respond(is_agy, None)
+        tool, args = call
     if tool in SHELL_TOOLS:
         command = args.get("command") or args.get("CommandLine") or ""
         reason = None

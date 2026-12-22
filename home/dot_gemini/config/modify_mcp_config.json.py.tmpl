@@ -8,7 +8,8 @@
 #
 # Configures: public MCP servers (.chezmoitemplates/public-mcp-servers) and
 #             private MCP servers (.chezmoitemplates/private-mcp-servers),
-#             matching Claude Code. HTTP servers sign in with OAuth through
+#             matching Claude Code, and context-mode, from the plugin
+#             Claude Code installed (agents.plugins). HTTP servers sign in with OAuth through
 #             /mcp > Authenticate.
 #
 # The .py suffix runs this with python3 (chezmoi's interpreter for .py, which
@@ -18,6 +19,8 @@ import base64
 {{ template "json-settings-emit.py" }}
 
 {{- $servers := merge (includeTemplate "public-mcp-servers" . | fromJson) (includeTemplate "private-mcp-servers" . | fromJson) }}
+{{- $agyPlugins := joinPath .chezmoi.homeDir ".local/libexec/agent-plugins/agy.ts" }}
+{{- $_ := set $servers "context-mode" (dict "command" (includeTemplate "node-bin" . | trim) "args" (list "--no-warnings" $agyPlugins "server")) }}
 
 MANAGED = json.loads(base64.b64decode("{{ $servers | toJson | b64enc }}").decode())
 DROP = set(json.loads(base64.b64decode("{{ includeTemplate "mcp-retired" . | b64enc }}").decode()))

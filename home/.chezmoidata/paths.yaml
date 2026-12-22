@@ -36,6 +36,9 @@ paths:
     windows:
     - .local/bin/trash
     - .local/bin/trash.ps1
+    # PowerShell and cmd.exe run these; other shells run claude-freehand.
+    - .local/bin/claude-freehand.cmd
+    - .local/bin/claude-freehand.ps1
     gui:
     - .config/ghostty
     - .config/ghostty/**

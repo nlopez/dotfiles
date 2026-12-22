@@ -74,7 +74,7 @@ current["hooks"] = {
 # profiles, and file edits in main checkouts or with chat-narrating comments
 # (rules in ~/.local/bin/agent-guard, shared with agy).
 current["hooks"]["PreToolUse"] = atuin_hook + [{
-    "matcher": "Bash|Edit|Write|MultiEdit|NotebookEdit",
+    "matcher": {{ .agents.guard_matcher | quote }},
     "hooks": [{
         "type": "command",
         "command": os.path.expanduser("~/.local/bin/agent-guard"),

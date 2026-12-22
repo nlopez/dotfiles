@@ -52,6 +52,20 @@ agents:
     token_ref: op://eirjdyavzyx7tegpglsc2udq3a/glrp4an7juabpb6i7dwga572kq/credential
     signing_key: ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAACAQDrBBuOIROP6xB4BNRZQDc+TC83rjmyKwneRzcl9iy9lBpGRqpdOb86qKRi/PLwKusI3dQYOdXCpujZ9X85HRIfdziU5taShbFA8rtQj689jpvaW/drPlkDDFDsAS+T5DMoBJ03ojs/y/P+ammlgKPCgtZUxFMAuKFLT5tVTlR70OIJEQ/BGtMHFJYfAt9ZOZ4V6ghA8PDmprNFo3h1BrfBcUHrvOkb4/VC5yy08xxnq+9JgfjKjKTHoZBBSMxdowVv94Cz9N/ZVKGt6fgm7rix2lHEgycPYNauUEl96wDJf0wVXBvqJHt/cBHkr8H/gW5GqPrlvOoRJkKBeq8tPjg2NPauvFRjXruP8wDVFLbAIVYdxVjzvsHd+FSi1PyWEP6ZMtDnJqo9KlMlgpa8BPXhckJOetk9qiZPzPSgDZqFtNemeGI9zodr1hflv6OWCIjzstjIUwiZXJ2AFv1tlHcrcSIyAU02lDvFSjF+aBrO+lNxKxhqk8it+9MuwZwj9UXiKR7a3DDjDETXHgwzbDrzMYXE+idbBlNicCgmo+jiZAAqVExS6t2gxK2bGusJFeyRIuDDRiEGDWXwVyQkCKfDNhX3WeuxnV08N7plHJbjBNXPYPnD53YObib8Z4P1hl1ezWDRu0Fu7X7KkGpF5shBBkqQG9S943Hq4t7BEakyHQ==
     signing_key_ref: op://eirjdyavzyx7tegpglsc2udq3a/5ud2ahnlnekbn2y454idg7ezyu/private key?ssh-format=openssh
+  # Plugins that Claude Code, claude-freehand and Antigravity get alike on every
+  # platform: `<plugin>@<marketplace>` plus the GitHub repo that hosts the
+  # marketplace. Claude Code installs them (.chezmoitemplates/claude-plugins),
+  # and the others run that copy: claude-freehand through its launch.ts,
+  # Antigravity through ~/.local/libexec/agent-plugins/agy.ts, which knows each
+  # plugin by name.
+  plugins:
+  - name: i-have-adhd@i-have-adhd
+    repo: ayghri/i-have-adhd
+  - name: context-mode@context-mode
+    repo: mksglu/context-mode
+  # Claude Code tools agent-guard checks: shells, edits, and context-mode's
+  # tools that run shell commands.
+  guard_matcher: ^(Bash|PowerShell|Edit|Write|MultiEdit|NotebookEdit|mcp__plugin_context-mode_context-mode__ctx_(execute|batch))$
   # MCP servers (defined in .chezmoitemplates/public-mcp-servers) that every
   # harness gets alike: Claude Code, claude-freehand, Pi, omp and Antigravity
   # (.chezmoitemplates/agent-mcp-servers). Each lists its read-only tools,

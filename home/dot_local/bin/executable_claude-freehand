@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# claude-freehand [claude flags]: starts Claude Code the Freehand way; see ../libexec/claude-freehand/launch.ts.
+# PowerShell runs claude-freehand.ps1 next to this instead, and cmd.exe claude-freehand.cmd.
+set -euo pipefail
+exec node --no-warnings "$(cd "$(dirname "$0")/../libexec/claude-freehand" && pwd)/launch.ts" "$@"

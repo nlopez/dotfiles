@@ -1,6 +1,6 @@
-{{- /* Windows counterpart of run_onchange_after_18-claude-plugins.sh.tmpl, for the
-   .chezmoidata/claude.yaml plugins with `windows: true`. Renders empty (chezmoi
-   skips it) when each is installed at user scope. */ -}}
+{{- /* Windows counterpart of run_onchange_after_18-claude-plugins.sh.tmpl. Renders
+   empty (chezmoi skips it) when each plugin of .chezmoitemplates/claude-plugins
+   is installed at user scope. */ -}}
 {{- $installedJson := joinPath .chezmoi.homeDir ".claude" "plugins" "installed_plugins.json" -}}
 {{- $knownJson := joinPath .chezmoi.homeDir ".claude" "plugins" "known_marketplaces.json" -}}
 {{- $installed := dict -}}
@@ -8,12 +8,10 @@
 {{- $known := dict -}}
 {{- if stat $knownJson }}{{ $known = include $knownJson | fromJson }}{{ end -}}
 {{- $missing := list -}}
-{{- range .claude.plugins -}}
-{{-   if get . "windows" -}}
-{{-     $user := false -}}
-{{-     range get $installed .name | default list }}{{ if eq (get . "scope") "user" }}{{ $user = true }}{{ end }}{{ end -}}
-{{-     if not $user }}{{ $missing = append $missing . }}{{ end -}}
-{{-   end -}}
+{{- range includeTemplate "claude-plugins" . | fromJson -}}
+{{-   $user := false -}}
+{{-   range get $installed .name | default list }}{{ if eq (get . "scope") "user" }}{{ $user = true }}{{ end }}{{ end -}}
+{{-   if not $user }}{{ $missing = append $missing . }}{{ end -}}
 {{- end -}}
 {{- if $missing -}}
 # Installs Claude Code plugins at user scope.

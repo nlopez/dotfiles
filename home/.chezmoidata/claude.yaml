@@ -1,22 +1,16 @@
-# Claude Code plugins installed at user scope by
-# .chezmoiscripts/run_onchange_after_18-claude-plugins.sh.tmpl. Each entry is
-# `<plugin>@<marketplace>` plus the GitHub repo that hosts the marketplace.
-# Anything else at user scope is uninstalled on apply by
-# .chezmoiscripts/run_after_20-claude-plugins-prune.sh.tmpl.
+# Claude Code plugins for macOS and Linux only, besides the ones every harness
+# gets on every platform (agents.plugins in agents.yaml, same form).
+# .chezmoiscripts/run_onchange_after_18-claude-plugins.sh.tmpl installs both at
+# user scope, and .chezmoiscripts/run_after_20-claude-plugins-prune.sh.tmpl
+# uninstalls anything else at user scope on apply. Windows installs
+# agents.plugins (.chezmoiscripts/windows/run_after_19-claude-plugins.ps1.tmpl)
+# and uninstalls nothing.
 # Private plugins live in the encrypted private data (claude.plugins).
-# Windows installs only the entries with `windows: true`, through
-# .chezmoiscripts/windows/run_after_19-claude-plugins.ps1.tmpl, and uninstalls
-# nothing.
 claude:
   plugins:
-  - name: i-have-adhd@i-have-adhd
-    repo: ayghri/i-have-adhd
   - name: cache-miss-detector@cache-miss-detector
     repo: Moishe/claude-cache-miss-detector
   - name: claude-md-management@claude-plugins-official
     repo: anthropics/claude-plugins-official
   - name: pstack@cursor-plugins
     repo: cursor/plugins
-  - name: context-mode@context-mode
-    repo: mksglu/context-mode
-    windows: true

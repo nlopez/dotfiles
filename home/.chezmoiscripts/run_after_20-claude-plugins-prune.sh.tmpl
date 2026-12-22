@@ -1,13 +1,13 @@
 {{- /* Renders empty (chezmoi skips it) when every user-scope plugin and known
    marketplace is declared. Otherwise the plan shows in `chezmoi diff`.
-   Declared: .chezmoidata/claude.yaml (plugins) and the private claude.plugins,
+   Declared: .chezmoitemplates/claude-plugins and the private claude.plugins,
    plus the
    marketplaces they come from, the official one, and any that back a plugin
    installed outside user scope (such as a managed one). */ -}}
 {{- $p := includeTemplate "private-data" . | fromYaml -}}
 {{- $private := not .headless -}}
 {{- $keep := list -}}
-{{- range .claude.plugins }}{{ $keep = append $keep .name }}{{ end -}}
+{{- range includeTemplate "claude-plugins" . | fromJson }}{{ $keep = append $keep .name }}{{ end -}}
 {{- if $private }}{{ range ($p.claude.plugins | default list) }}{{ $keep = append $keep . }}{{ end }}{{ end -}}
 {{- $keepMarketplaces := list "claude-plugins-official" -}}
 {{- range $keep }}{{ $keepMarketplaces = append $keepMarketplaces (splitList "@" . | last) }}{{ end -}}
@@ -33,7 +33,8 @@
 #!/bin/bash
 
 # Uninstalls every user-scope Claude Code plugin and removes every marketplace
-# that isn't declared. Declare a plugin in .chezmoidata/claude.yaml to keep it.
+# that isn't declared. Declare a plugin in .chezmoidata/claude.yaml, or for every
+# harness in agents.yaml, to keep it.
 #
 # Pending changes:
 {{- range $plugins }}

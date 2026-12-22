@@ -37,7 +37,7 @@
 {{- /* Windows can't run agent-guard by its shebang, so name the interpreter. */ -}}
 {{- $python := lookPath "python3" | default "python3" | replace "\\" "/" -}}
 {{- $guardCmd := printf "%s %s/.local/bin/agent-guard" $python (.chezmoi.homeDir | replace "\\" "/") -}}
-{{- $guardMatcher := "Bash|PowerShell|Edit|Write|MultiEdit|NotebookEdit" -}}
+{{- $guardMatcher := .agents.guard_matcher -}}
 {{- $wantGuard := list (dict "type" "command" "command" $guardCmd) | toJson -}}
 {{- $guardSet := false -}}
 {{- range $entry := get $hooks "PreToolUse" | default list -}}

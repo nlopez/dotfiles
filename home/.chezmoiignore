@@ -8,7 +8,9 @@
 # .agents/AGENTS.md is the global agent rules; ~/.claude/CLAUDE.md, a symlink
 # elsewhere, imports it here (.chezmoiscripts/windows/run_after_41-claude-md.ps1).
 # .local/bin/agent-guard is the agents' tool-call guard, and trash the command it
-# sends them to instead of rm.
+# sends them to instead of rm. claude-freehand and its libexec start Claude Code
+# the Freehand way; libexec's agent-plugins gives it and agy Claude Code's plugins,
+# and .claude/.i-have-adhd-always turns i-have-adhd on in every session.
 # .gemini/antigravity-cli/settings.json, .gemini/config/mcp_config.json,
 # .gemini/config/hooks.json with its atuin-hook.py and rex-resume-hook.py,
 # .pi/agent/settings.json, .pi/agent/mcp.json,
@@ -25,6 +27,9 @@
 !.agents
 .agents/*
 !.agents/AGENTS.md
+!.claude
+.claude/*
+!.claude/.i-have-adhd-always
 !.omp
 !.omp/**
 !.local
@@ -34,6 +39,15 @@
 !.local/bin/agent-guard
 !.local/bin/trash
 !.local/bin/trash.ps1
+!.local/bin/claude-freehand
+!.local/bin/claude-freehand.cmd
+!.local/bin/claude-freehand.ps1
+!.local/libexec
+.local/libexec/*
+!.local/libexec/agent-plugins
+!.local/libexec/agent-plugins/**
+!.local/libexec/claude-freehand
+!.local/libexec/claude-freehand/**
 !.config
 .config/*
 !.config/atuin

@@ -311,6 +311,32 @@ def main():
         if run_agy(guard, payload) != want:
             failures.append(f"{guard.name} (agy): {command!r} should be {'blocked' if want else 'allowed'}")
 
+    # context-mode's tools that run shell commands, as Claude Code and Antigravity call them.
+    ctx = "mcp__plugin_context-mode_context-mode__"
+    mcp_cases = [
+        ("ctx_execute", {"language": "shell", "code": "rm -rf build"}, True),
+        ("ctx_execute", {"language": "shell", "code": "ls build"}, False),
+        ("ctx_execute", {"language": "powershell", "code": "Remove-Item build"}, True),
+        ("ctx_execute", {"language": "javascript", "code": "console.log('rm x')"}, False),
+        ("ctx_batch", {"commands": ["ls", "git commit --no-verify -m x"], "queries": ["x"]}, True),
+        ("ctx_batch", {"commands": ["ls", "git status"], "queries": ["x"]}, False),
+        ("ctx_search", {"queries": ["rm -rf build"]}, False),
+        ("ctx_index", {"path": str(HOME / "x.md")}, False),
+    ]
+    for tool, args, want in mcp_cases:
+        verdict = "blocked" if want else "allowed"
+        if run(GUARD, {"tool_name": ctx + tool, "cwd": "/tmp", "tool_input": args}) != want:
+            failures.append(f"{GUARD.name}: {tool} {args!r} should be {verdict}")
+        for arguments in (args, json.dumps(args)):
+            call = {"ServerName": "context-mode", "ToolName": tool, "Arguments": arguments}
+            payload = {
+                "hookEventName": "PreToolUse",
+                "cwd": "/tmp",
+                "toolCall": {"id": "t1", "name": "call_mcp_tool", "args": call},
+            }
+            if run_agy(GUARD, payload) != want:
+                failures.append(f"{GUARD.name} (agy): {tool} {arguments!r} should be {verdict}")
+
     with tempfile.TemporaryDirectory() as tmp:
         main_repo = Path(tmp, "main")
         linked = Path(tmp, "linked")
