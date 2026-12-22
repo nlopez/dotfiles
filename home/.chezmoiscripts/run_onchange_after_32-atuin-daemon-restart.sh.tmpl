@@ -1,0 +1,16 @@
+{{- /* Where the user lingers, linux/run_onchange_after_31-atuin-daemon.sh restarts
+   the systemd unit instead. */ -}}
+{{- if not (stat (joinPath "/var/lib/systemd/linger" .chezmoi.username)) -}}
+#!/bin/bash
+
+# Restart atuin's daemon when a setting it doesn't reload by itself changes
+# (.chezmoitemplates/atuin-daemon-settings).
+# {{ includeTemplate "atuin-daemon-settings" . | sha256sum }}
+
+set -eufo pipefail
+
+atuin="{{ includeTemplate "atuin-bin" . }}"
+[ -x "$atuin" ] || exit 0
+
+"$atuin" daemon restart
+{{ end -}}

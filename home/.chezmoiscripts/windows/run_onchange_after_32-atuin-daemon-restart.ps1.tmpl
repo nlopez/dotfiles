@@ -1,0 +1,18 @@
+# Restart atuin's daemon when a setting it doesn't reload by itself changes
+# (.chezmoitemplates/atuin-daemon-settings).
+# {{ includeTemplate "atuin-daemon-settings" . | sha256sum }}
+
+$atuin = '{{ includeTemplate "atuin-bin" . }}'
+if (-not (Test-Path $atuin)) { exit 0 }
+
+# Through the shell, so the new daemon doesn't inherit this script's output
+# handles: it would hold a pipe open, and whatever reads the apply's output
+# would wait for as long as the daemon runs. -Wait would wait for the daemon too.
+$p = Start-Process $atuin 'daemon', 'restart' -WindowStyle Hidden -PassThru
+$null = $p.Handle # keeps ExitCode readable
+$p.WaitForExit()
+if ($p.ExitCode -ne 0) {
+  Write-Error "atuin daemon restart failed ($($p.ExitCode))"
+  exit 1
+}
+'atuin: restarted the daemon'

@@ -1,0 +1,9 @@
+{{- /* The atuin settings (dot_config/atuin/config.toml.tmpl) whose changes need a
+   daemon restart, as JSON. The daemon reloads the rest when config.toml changes.
+   It reads these only at startup, except daemon.sync_frequency and
+   threads.enabled: a new interval would wait out the old one, and the tables
+   are compared whole. A restart can drop the history entries of commands still
+   running, so settings the daemon reloads stay out.
+   Use: includeTemplate "atuin-daemon-settings" . */ -}}
+{{- $config := includeTemplate "dot_config/atuin/config.toml.tmpl" . | fromToml -}}
+{{- pick $config "data_dir" "db_path" "key_path" "record_store_path" "local_timeout" "history_filter" "cwd_filter" "secrets_filter" "daemon" "kv" "logs" "output" "scripts" "security" "threads" | toJson -}}

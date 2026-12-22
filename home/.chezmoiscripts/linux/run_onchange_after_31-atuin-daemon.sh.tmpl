@@ -7,9 +7,11 @@
 # cgroup of whichever terminal first needed it, which kills it when that
 # terminal closes (atuinsh/atuin#3561). Reruns when the unit changes, when
 # the atuin release in .chezmoitemplates/mise/base.toml changes (the running
-# daemon keeps the old binary until it restarts), or when lingering starts or stops.
+# daemon keeps the old binary until it restarts), when a setting the daemon doesn't
+# reload by itself changes, or when lingering starts or stops.
 # {{ include "dot_config/systemd/user/atuin-daemon.service" | sha256sum }}
 # atuin: {{ $atuin }}
+# settings: {{ includeTemplate "atuin-daemon-settings" . | sha256sum }}
 # lingering: {{ if $lingering }}yes{{ else }}no{{ end }}
 
 set -eufo pipefail
