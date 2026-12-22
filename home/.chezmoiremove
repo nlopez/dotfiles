@@ -8,9 +8,6 @@
 # Login bash would read it instead of ~/.profile, which this repo manages
 .bash_profile
 
-# Home machines authorize no key for sshd; SSH to them, where enabled, is Tailscale SSH
-.ssh/authorized_keys
-
 # macOS Terminal.app session files — disabled via SHELL_SESSIONS_DISABLE=1
 .zsh_sessions/
 

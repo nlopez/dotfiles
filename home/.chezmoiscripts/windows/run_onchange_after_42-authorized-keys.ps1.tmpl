@@ -1,0 +1,26 @@
+{{- /* Renders empty (chezmoi skips it) until OpenSSH Server has created its folder. */ -}}
+{{- if stat "C:/ProgramData/ssh" -}}
+# Authorizes the keys in .chezmoitemplates/authorized-keys. For accounts in the
+# Administrators group, sshd reads only this file, not ~/.ssh/authorized_keys,
+# and ignores it unless access is limited to Administrators and SYSTEM.
+$ErrorActionPreference = 'Stop'
+$elevated = @'
+$ErrorActionPreference = 'Stop'
+$file = 'C:\ProgramData\ssh\administrators_authorized_keys'
+$keys = @(
+{{- range includeTemplate "authorized-keys" . | trim | splitList "\n" }}
+  '{{ . }}'
+{{- end }}
+)
+[IO.File]::WriteAllText($file, (($keys -join [char]10) + [char]10))
+# S-1-5-32-544 is Administrators and S-1-5-18 is SYSTEM, in any display language.
+icacls.exe $file /inheritance:r /grant:r '*S-1-5-32-544:F' '*S-1-5-18:F'
+exit $LASTEXITCODE
+'@
+'ssh: updating administrators_authorized_keys (UAC prompt)'
+$encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($elevated))
+$p = Start-Process powershell.exe -Verb RunAs -Wait -PassThru -ArgumentList '-NoProfile', '-EncodedCommand', $encoded
+if ($p.ExitCode -ne 0) {
+  throw "ssh: writing administrators_authorized_keys failed (exit $($p.ExitCode))"
+}
+{{ end -}}

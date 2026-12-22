@@ -1,0 +1,6 @@
+{{- /* Macs only. Renders empty on Linux, so chezmoi removes the file there: SSH to
+   those machines is Tailscale SSH. Windows reads a different file
+   (.chezmoiscripts/windows/run_onchange_after_42-authorized-keys.ps1.tmpl). */ -}}
+{{- if eq .chezmoi.os "darwin" -}}
+{{ includeTemplate "authorized-keys" . | trim }}
+{{ end -}}
