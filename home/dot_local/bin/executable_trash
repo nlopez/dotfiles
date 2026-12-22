@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# trash <path>...: moves files to the Recycle Bin from Git Bash, through trash.ps1
+# next to it, which PowerShell runs as `trash` itself.
+set -euo pipefail
+
+paths=()
+for arg in "$@"; do
+  [[ "$arg" == -* ]] || paths+=("$(cygpath -w -- "$arg")")
+done
+if ((${#paths[@]} == 0)); then
+  echo "usage: trash <path>..." >&2
+  exit 2
+fi
+# Without PSModulePath, Windows PowerShell finds its own modules, not PowerShell 7's.
+exec env -u PSModulePath powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass \
+  -File "$(cygpath -w -- "$(dirname -- "$0")/trash.ps1")" "${paths[@]}"

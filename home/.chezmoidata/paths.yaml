@@ -32,6 +32,10 @@ paths:
     - .chezmoiscripts/linux/**
     - .config/systemd
     - .config/systemd/**
+    # trash comes from nix elsewhere (nix.yaml).
+    windows:
+    - .local/bin/trash
+    - .local/bin/trash.ps1
     gui:
     - .config/ghostty
     - .config/ghostty/**

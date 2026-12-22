@@ -7,6 +7,8 @@
 # both shared with macOS and Linux. Documents holds the PowerShell profile.
 # .agents/AGENTS.md is the global agent rules; ~/.claude/CLAUDE.md, a symlink
 # elsewhere, imports it here (.chezmoiscripts/windows/run_after_41-claude-md.ps1).
+# .local/bin/agent-guard is the agents' tool-call guard, and trash the command it
+# sends them to instead of rm.
 # .gemini/antigravity-cli/settings.json, .gemini/config/mcp_config.json,
 # .gemini/config/hooks.json with its atuin-hook.py and rex-resume-hook.py,
 # .pi/agent/settings.json, .pi/agent/mcp.json,
@@ -25,6 +27,13 @@
 !.agents/AGENTS.md
 !.omp
 !.omp/**
+!.local
+.local/*
+!.local/bin
+.local/bin/*
+!.local/bin/agent-guard
+!.local/bin/trash
+!.local/bin/trash.ps1
 !.config
 .config/*
 !.config/atuin

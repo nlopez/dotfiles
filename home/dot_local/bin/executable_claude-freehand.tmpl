@@ -24,23 +24,18 @@
 #
 # Adapted from https://github.com/dolphin278/freehand-ports and https://github.com/VladShumlin/claude-freehand (MIT).
 #
-# An interactive session started in a repository's main checkout runs in a linked worktree of its own instead:
-# `agent-worktree create` makes one from origin's default branch at ~/src/.worktrees/<owner>/<repo>.<branch>,
-# this script locks it ("agent session ...") while the session runs, and `agent-worktree finish` removes it at
-# exit when it holds no changes and no commits missing from origin. Print mode, --resume, --continue, -w (Claude
-# Code's own worktree, which the WorktreeCreate hook also hands to agent-worktree), a linked worktree or a
-# directory outside git run where they are, as does CLAUDE_FREEHAND_WORKTREE=0.
+# A session runs in the directory it is started in; agents make their own jj workspaces (AGENTS.md). With -w, Claude
+# Code's own worktree comes from agent-worktree through the WorktreeCreate hook.
 #
 # usage: claude-freehand [claude flags]      e.g. claude-freehand -p "fix the failing test"
 set -euo pipefail
 
 lib="$(cd "$(dirname "$0")/../libexec/claude-freehand" && pwd)"
 
-print=0; model=0; mode=0; stay=0
+print=0; model=0; mode=0
 for a in "$@"; do
   case "$a" in
     -p|--print) print=1 ;;
-    -w|--worktree|--worktree=*|-r|--resume|--resume=*|-c|--continue|--from-pr|--from-pr=*) stay=1 ;;
     --model|--model=*) model=1 ;;
     --permission-mode|--permission-mode=*|--dangerously-skip-permissions) mode=1 ;;
     # Claude Code reads only the last --settings, so one of yours would drop the meter and the guard.
@@ -107,18 +102,6 @@ fi
 
 export CLAUDE_CODE_DISABLE_BUNDLED_SKILLS=1
 
-worktree=""
-if [ "$print" = 0 ] && [ "$stay" = 0 ] && [ "${CLAUDE_FREEHAND_WORKTREE:-1}" != 0 ] &&
-  git rev-parse --is-inside-work-tree > /dev/null 2>&1 &&
-  [ "$(git rev-parse --path-format=absolute --git-dir)" = "$(git rev-parse --path-format=absolute --git-common-dir)" ] &&
-  git remote get-url origin > /dev/null 2>&1; then
-  prefix="$(git rev-parse --show-prefix)"
-  worktree="$("$HOME/.local/bin/agent-worktree" create)"
-  git -C "$worktree" worktree lock --reason "agent session $(git -C "$worktree" branch --show-current) (pid $$)" "$worktree"
-  cd "$worktree/$prefix" 2> /dev/null || cd "$worktree"
-  echo "claude-freehand: session worktree $worktree" >&2
-fi
-
 args=(
   --system-prompt "$prompt"
   --tools "Bash,REPL"
@@ -129,11 +112,4 @@ args=(
   ${defaults[@]+"${defaults[@]}"}
   "$@"
 )
-[ -n "$worktree" ] || exec claude "${args[@]}"
-# Ctrl-C belongs to Claude Code: a handler (not an ignored signal, which claude would inherit) keeps this
-# shell alive to clean up after it.
-trap ':' INT
-status=0
-claude "${args[@]}" || status=$?
-"$HOME/.local/bin/agent-worktree" finish "$worktree" || true
-exit "$status"
+exec claude "${args[@]}"

@@ -4,7 +4,6 @@
 import importlib.machinery
 import importlib.util
 import io
-import itertools
 import json
 import os
 import subprocess
@@ -466,6 +465,36 @@ def main():
             if "jj workspace add" not in message or ("jj git init" in message) != converts:
                 failures.append(f"{GUARD.name}: wrong block message in {repo.name}: {message!r}")
 
+        powershell_cases = [
+            (tmp, "Remove-Item -Recurse -Force build", True),
+            (tmp, "Get-ChildItem *.tmp | ForEach-Object { del $_ }", True),
+            (tmp, "rm x", True),
+            (tmp, "Remove-Item Env:FOO; Remove-Item -Path function:foo", False),
+            (tmp, "trash build", False),
+            (tmp, 'git commit -m "stop using; del x"', False),
+            (tmp, "git commit -m @'\nsay; rm x\n'@", False),
+            (tmp, "git commit --no-verify -m x", True),
+            (tmp, "$env:JJ_CONFIG = 'x'; jj git push", True),
+            (tmp, "$env:AWS_PROFILE = 'admin'; aws s3 ls", True),
+            (tmp, f"git -C {main_repo} commit -m x", True),
+            (tmp, f"git -C {linked} commit -m x", False),
+            (tmp, f"Set-Location {main_repo}; git commit -m x", True),
+            (tmp, f"$env:W = '{main_repo}'; git -C $env:W commit `\n  -m x", True),
+            (jj_repo, "jj new main", True),
+            (jj_ws, "jj new main", False),
+        ]
+        for cwd, command, want in powershell_cases:
+            payload = {"tool_name": "PowerShell", "cwd": str(cwd), "tool_input": {"command": command}}
+            if run(GUARD, payload) != want:
+                failures.append(f"{GUARD.name}: PowerShell {command!r} should be {'blocked' if want else 'allowed'}")
+
+        if os.name == "nt":
+            # Git Bash spells C:/x as /c/x.
+            msys = f"/{main_repo.drive[0].lower()}{sh(main_repo)[2:]}"
+            for command in (f"cd {msys} && git commit -m x", f"git -C {msys} commit -m x"):
+                if not run(GUARD, {"tool_name": "Bash", "cwd": tmp, "tool_input": {"command": command}}):
+                    failures.append(f"{GUARD.name}: {command!r} should be blocked")
+
         # trash, mv and `git worktree move` delete the session's worktree as surely as remove does.
         moved_cases = [
             (linked, f"trash {sh(linked)}", True),
@@ -499,18 +528,15 @@ def main():
                     f"{GUARD.name}: {command!r} started in {started} should be {'blocked' if want else 'allowed'}"
                 )
 
-        # A launcher's session worktree (claude-freehand, `claude -w`) is the launcher's to clean up:
+        # A worktree Claude Code made for the session (`claude -w`) is its own to clean up:
         # the block names no removal command.
         lock = main_repo / ".git/worktrees/feat/locked"
-        for (cwd, command, claude_owned), reason in itertools.product(
-            (
-                (nested_wt, f"git worktree remove {sh(nested_wt)}", True),
-                (nested_wt, f"trash {sh(nested_wt)}", True),
-                (linked, f"git worktree remove {sh(linked)}", False),
-            ),
-            ("claude session feat (pid 1 start 2)\n", "agent session feat (pid 1)\n"),
+        lock.write_text("claude session feat (pid 1 start 2)\n")
+        for cwd, command, claude_owned in (
+            (nested_wt, f"git worktree remove {sh(nested_wt)}", True),
+            (nested_wt, f"trash {sh(nested_wt)}", True),
+            (linked, f"git worktree remove {sh(linked)}", False),
         ):
-            lock.write_text(reason)
             payload = {"tool_name": "Bash", "cwd": str(cwd), "tool_input": {"command": command}}
             result = invoke(payload, bare_env)
             names_removal = "worktree remove" in result.stderr

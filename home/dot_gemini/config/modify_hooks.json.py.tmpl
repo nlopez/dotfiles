@@ -10,8 +10,7 @@
 #             atuin (PreToolUse/PostToolUse command history recording),
 #             rex-session-start (SessionStart Rex context injection),
 #             rex-resume (SessionStart/PreInvocation Rex Program Resume report).
-# On Windows only atuin and rex-resume: agent-guard and rex-session-start are
-# POSIX scripts in ~/.local/bin, which Windows doesn't get.
+# Windows doesn't get rex-session-start, a POSIX script in ~/.local/bin.
 #
 # The .py suffix runs this with python3 (chezmoi's interpreter for .py, which
 # it drops from the target name): Windows can't run a script by its shebang.
@@ -21,27 +20,29 @@ import os
 
 current_raw = sys.stdin.read()
 current = load_settings(current_raw)
-{{- if ne .chezmoi.os "windows" }}
 
 bin_dir = os.path.expanduser("~/.local/bin")
-current["agent-guards"] = {
-    "PreToolUse": [
-        {
-            "matcher": "run_command|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content",
-            "hooks": [{"type": "command", "command": os.path.join(bin_dir, "agent-guard")}],
-        },
-    ],
-}
-{{- end }}
-
-atuin_hook = os.path.expanduser("~/.gemini/config/atuin-hook.py")
-rex_resume_hook = os.path.expanduser("~/.gemini/config/rex-resume-hook.py")
+agent_guard = os.path.join(bin_dir, "agent-guard")
 {{- if eq .chezmoi.os "windows" }}
-# Windows can't run the hook by its shebang either, so name the interpreter.
+# Windows can't run a hook by its shebang, so name the interpreter.
 # Forward slashes and no quotes pass through cmd.exe and PowerShell unchanged.
 import shutil
 
 python = shutil.which("python3") or "python3"
+agent_guard = (python + " " + agent_guard).replace("\\", "/")
+{{- end }}
+current["agent-guards"] = {
+    "PreToolUse": [
+        {
+            "matcher": "run_command|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content",
+            "hooks": [{"type": "command", "command": agent_guard}],
+        },
+    ],
+}
+
+atuin_hook = os.path.expanduser("~/.gemini/config/atuin-hook.py")
+rex_resume_hook = os.path.expanduser("~/.gemini/config/rex-resume-hook.py")
+{{- if eq .chezmoi.os "windows" }}
 atuin_command = (python + " " + atuin_hook).replace("\\", "/")
 rex_resume_command = (python + " " + rex_resume_hook).replace("\\", "/")
 {{- else }}

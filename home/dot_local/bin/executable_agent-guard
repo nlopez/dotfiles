@@ -8,8 +8,8 @@ Shell commands are refused when they:
 - switch the branch of an existing checkout;
 - move or push jj's main bookmark;
 - mutate a repo's main checkout with git or jj, or remove the worktree holding the session's cwd or
-  the one a Claude Code session started in ($CLAUDE_PROJECT_DIR), which the session's
-  launcher (claude-freehand, or Claude Code for `claude -w`) cleans up when it locked it;
+  the one a Claude Code session started in ($CLAUDE_PROJECT_DIR), which Claude Code
+  cleans up itself when it made it (`claude -w`);
 - use a cloud profile whose name does not end in `read-only`;
 - in a chezmoi source repo (.chezmoiroot): install or remove packages by hand,
   `chezmoi apply` from a worktree, run chezmoi in a worktree without `-S`, write
@@ -22,6 +22,8 @@ from a chezmoi source repo, on dot files in ~ that chezmoi renders.
 A jj workspace counts as a linked worktree: in a colocated repo it is one.
 
 Heredoc bodies and quoted commit/PR message arguments are ignored.
+
+PowerShell commands get the same checks, after from_powershell rewrites them in shell terms.
 
 Used by Claude Code and Pi (stdin {"tool_name", "tool_input", "cwd"}; exit 2 with
 the reason on stderr blocks) and Antigravity (stdin {"hookEventName": "PreToolUse",
@@ -216,6 +218,34 @@ def rm_to_trash(command: str) -> str | None:
     return RM_PLAIN.sub(lambda m: m["pre"] + "trash --" + m["args"] + m["redirects"], command)
 
 
+# --- PowerShell ---------------------------------------------------------------
+
+PS_REMOVE_REASON = (
+    "Blocked: Remove-Item and its aliases delete permanently. Run `trash <path>...` instead; it moves "
+    "files to the Recycle Bin."
+)
+PS_START = r"(?P<start>(?:^|[;&|(){}\n])\s*)"
+# Remove-Item on a drive that isn't files (Env:, Function:, ...) deletes nothing on disk.
+PS_REMOVE = re.compile(
+    PS_START + r"(?:Remove-Item|rm|ri|rmdir|rd|del|erase)(?=\s|$)"
+    r"(?!\s+(?:-\w+\s+)*['\"]?(?:env|variable|function|alias):)",
+    re.I,
+)
+PS_HERE_STRING = re.compile(r"@(['\"])[ \t]*\r?\n.*?\n\1@", re.S)
+PS_SET_ENV = re.compile(r"\$env:(\w+)\s*=\s*", re.I)
+PS_ENV = re.compile(r"\$env:(\w+)", re.I)
+PS_CD = re.compile(PS_START + r"(?:Set-Location|Push-Location|sl|chdir)(?:\s+-(?:Literal)?Path)?(?=\s)", re.I)
+
+
+def from_powershell(command: str) -> str:
+    """A PowerShell command in the shell terms the checks read: forward slashes, joined lines,
+    `export` for $env: assignments, `cd` for Set-Location, and no here-string bodies."""
+    command = PS_HERE_STRING.sub("''", command)
+    command = re.sub(r"`\r?\n", " ", command).replace("\\", "/")
+    command = PS_ENV.sub(r"$\1", PS_SET_ENV.sub(r"export \1=", command))
+    return PS_CD.sub(r"\g<start>cd", command)
+
+
 # --- blanket staging ----------------------------------------------------------
 
 STAGE_REASON = (
@@ -281,8 +311,7 @@ BRANCH_REASON = (
     "Blocked: this changes the branch of an existing checkout, which the user and "
     "other sessions share. Leave every checkout on the branch you found it on. Do "
     "branch work in a jj workspace of your own (`jj workspace add ../<repo>-wt-agent-<slot>`): `jj new main` "
-    "starts a change, and `jj git fetch` then `jj new <branch>@origin` continues a branch or PR. Where the "
-    "repo's AGENTS.md prescribes git, use `git worktree add -b <branch> <path> <start>`. To restore "
+    "starts a change, and `jj git fetch` then `jj new <branch>@origin` continues a branch or PR. To restore "
     "files, use `git restore <path>` or `git checkout <rev> -- <path>`."
 )
 
@@ -311,8 +340,8 @@ WORKSPACE_REASON = (
     "starting with `jj new main`."
 )
 CHEZMOI_MAIN_REASON = (
-    "Blocked: {top} is a main checkout, not a linked worktree. This repo keeps a git workflow: run "
-    "`scripts/dotfiles.sh start <branch>`, then edit and run git commands in the worktree it creates."
+    "Blocked: {top} is a main checkout, not a jj workspace. Run `scripts/dotfiles.sh start <slot>`, "
+    "then edit and run jj commands in the workspace it creates."
 )
 JJ_MAIN_REASON = (
     "Blocked: the main bookmark is integrator-only. Put your work on a bookmark of your own "
@@ -331,8 +360,8 @@ SELF_DELETE_REASON = (
     "checkout instead."
 )
 CLAUDE_WORKTREE_REASON = (
-    "Blocked: {wt} is this session's worktree, and the launcher that made it (claude-freehand, or "
-    "Claude Code for `claude -w`) cleans it up when the session exits. Leave it in place; don't hand "
+    "Blocked: {wt} is this session's worktree, and Claude Code, which made it for `claude -w`, "
+    "cleans it up when the session exits. Leave it in place; don't hand "
     "the user a command to remove it."
 )
 
@@ -414,7 +443,7 @@ JJ_BOOKMARK_WRITES = {
 }
 JJ_GLOBAL_VALUE_FLAGS = {"-R", "--repository", "--at-operation", "--at-op", "--color", "--config", "--config-file"}
 JJ_BOOKMARK_VALUE_FLAGS = {"-r", "--revision", "-t", "--to", "-f", "--from"}
-SHELL_TOOLS = {"Bash", "bash", "run_command"}
+SHELL_TOOLS = {"Bash", "bash", "run_command", "PowerShell"}
 SEPARATORS = {";", "&&", "||", "|", "&", "{", "}"}
 HELP_FLAGS = {"-h", "--help"}
 
@@ -540,12 +569,23 @@ SHELL_VAR = re.compile(r"\$(?:\{(\w+)\}|(\w+))")
 ASSIGN = re.compile(r"(\w+)=(.*)", re.S)
 
 
+# Git Bash's spelling of a Windows path: /c/Users for C:/Users.
+MSYS_PATH = re.compile(r"/([a-zA-Z])(?:/(.*))?", re.S)
+
+
+def native_path(path: str) -> str:
+    """path as this OS spells it: on Windows, C:/x for Git Bash's /c/x."""
+    if os.name == "nt" and (m := MSYS_PATH.fullmatch(path)):
+        return f"{m[1].upper()}:/{m[2] or ''}"
+    return path
+
+
 def expand(arg: str, env: Mapping[str, str] | None = None) -> str | None:
     """arg with ~ and $NAME expanded, or None when it needs a variable or substitution the guard can't see."""
     env = os.environ if env is None else env
     if re.search(r"[$`]", SHELL_VAR.sub("", arg)) or any((a or b) not in env for a, b in SHELL_VAR.findall(arg)):
         return None
-    return os.path.expanduser(SHELL_VAR.sub(lambda m: env[m[1] or m[2]], arg))
+    return native_path(os.path.expanduser(SHELL_VAR.sub(lambda m: env[m[1] or m[2]], arg)))
 
 
 def resolve(base: str | None, arg: str, env: Mapping[str, str] | None = None) -> str | None:
@@ -649,7 +689,7 @@ def session_worktrees(cwd: str) -> list[tuple[str, str, str | None]]:
     directory that no longer exists."""
     found: list[tuple[str, str, str | None]] = []
     for path in (cwd, os.environ.get("CLAUDE_PROJECT_DIR")):
-        if path and (info := linked_worktree_info(path)) is not None and info not in found:
+        if path and (info := linked_worktree_info(native_path(path))) is not None and info not in found:
             found.append(info)
     return found
 
@@ -732,12 +772,11 @@ def git_worktree_remove_blocks_self(
 
 
 def claude_session_worktree(worktree_root: str) -> bool:
-    """True when a launcher locked the worktree for the session it runs, and cleans it up at exit:
-    claude-freehand's lock reason reads `agent session <branch> (pid <pid>)`, Claude Code's for
-    `claude -w` `claude session <name> (pid <pid> start <ticks>)`."""
+    """True when Claude Code made the worktree for this session (`claude -w`) and cleans it up at exit:
+    its lock reason reads `claude session <name> (pid <pid> start <ticks>)`."""
     gitdir = read_worktree_gitdir(os.path.join(worktree_root, ".git"))
     reason = _first_line(os.path.join(gitdir, "locked")) if gitdir else None
-    return bool(reason and reason.startswith(("agent session ", "claude session ")))
+    return bool(reason and reason.startswith("claude session "))
 
 
 def self_delete_message(session_wt: tuple[str, str, str | None]) -> str:
@@ -947,17 +986,17 @@ CHEZMOI_SOURCE_REASON = (
 SHIP_REASON = (
     "Blocked: in a chezmoi source repo, changes land on main only through "
     "`scripts/dotfiles.sh land <worktree>`, which rebases the branch, validates it, pushes it to main, "
-    "and applies it to ~. Commit on your worktree branch (check it with `scripts/dotfiles.sh check <worktree>`), "
+    "and applies it to ~. Describe your changes (check them with `scripts/dotfiles.sh check <worktree>`), "
     "and land it only after the user confirms the change works."
 )
 CHEZMOI_PULL_REASON = (
     "Blocked: this chezmoi main checkout is the live source; `scripts/dotfiles.sh` updates it. "
-    "Run `scripts/dotfiles.sh start <branch>`, which syncs it and ~ with origin/main and creates "
-    "~/src/.worktrees/nlopez/chezmoi.<branch>, or `scripts/dotfiles.sh sync` from a worktree you already have."
+    "Run `scripts/dotfiles.sh start <slot>`, which syncs it and ~ with origin/main and creates a jj "
+    "workspace, or `scripts/dotfiles.sh sync` from a workspace you already have."
 )
 NO_PR_REASON = (
     "Blocked: nlopez/dotfiles takes no PRs; changes land directly on main. Apply your worktree with "
-    "`scripts/dotfiles.sh apply <worktree>`, commit on its branch, and once the user confirms the change "
+    "`scripts/dotfiles.sh apply <worktree>`, describe the changes, and once the user confirms the change "
     "works, land it with `scripts/dotfiles.sh land <worktree>`."
 )
 DOTFILES_REPO = re.compile(r"(?:(?:https?://)?github\.com/)?nlopez/dotfiles(?:\.git)?/?", re.I)
@@ -1251,9 +1290,16 @@ def main() -> None:
     if parsed is None:
         sys.exit(0)
     is_agy, tool, args, cwd, is_claude = parsed
+    cwd = native_path(cwd)
     if tool in SHELL_TOOLS:
         command = args.get("command") or args.get("CommandLine") or ""
-        reason = shell_block(command, cwd)
+        reason = None
+        # Antigravity's run_command is PowerShell on Windows.
+        if tool == "PowerShell" or (tool == "run_command" and os.name == "nt"):
+            command = from_powershell(command)
+            if PS_REMOVE.search(strip_data_args(strip_messages(command))):
+                reason = PS_REMOVE_REASON
+        reason = reason or shell_block(command, cwd)
         # Claude Code can run a rewritten command, which saves the agent a turn.
         if reason == RM_REASON and is_claude and (new := rm_to_trash(command)) and shell_block(new, cwd) is None:
             output = {"hookEventName": "PreToolUse", "updatedInput": {**args, "command": new}}

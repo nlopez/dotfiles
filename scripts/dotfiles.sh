@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
-# The dotfiles workflow: work in a linked worktree, apply it to ~ while iterating,
+# The dotfiles workflow: work in a jj workspace, apply it to ~ while iterating,
 # and land it on main (no PRs) once the user confirms it works.
 #
-#   scripts/dotfiles.sh start <branch>     full sync, then create a worktree for <branch>
-#   scripts/dotfiles.sh sync               full sync without creating a worktree
+#   scripts/dotfiles.sh start <slot>       full sync, then create a jj workspace for <slot>
+#   scripts/dotfiles.sh sync               full sync without creating a workspace
 #   scripts/dotfiles.sh apply [<worktree>] apply the worktree (uncommitted edits too) to ~
-#   scripts/dotfiles.sh check [<worktree>] rebase and validate the committed branch
-#   scripts/dotfiles.sh land  [<worktree>] check, push HEAD to main, update ~, remove the worktree
-#   scripts/dotfiles.sh abort [<worktree>] restore ~ from main and remove the worktree
+#   scripts/dotfiles.sh check [<worktree>] rebase and validate the described changes
+#   scripts/dotfiles.sh land  [<worktree>] check, push to main, update ~, remove the workspace
+#   scripts/dotfiles.sh abort [<worktree>] restore ~ from main and remove the workspace
 #
-# <worktree> defaults to the checkout this script lives in.
+# <worktree> is a jj workspace, or a git worktree on a branch of its own; it
+# defaults to the checkout this script lives in. A workspace's directory name
+# stands in for the branch name below.
 #
 # A full sync requires the main checkout (the source chezmoi applies, usually
 # ~/.local/share/chezmoi) to be on a clean main with no commits over origin/main,
@@ -17,8 +19,9 @@
 # ahead, chezmoi apply when only ~ differs. A target changed since chezmoi last
 # wrote it stops a sync, land, or abort before it writes ~; apply skips that
 # check's render, so chezmoi stops at that target with the targets before it
-# written, and apply names it. start creates the worktree at
-# $DOTFILES_WORKTREE_DIR/chezmoi.<branch> (default ~/src/.worktrees/nlopez).
+# written, and apply names it. start creates the workspace next to the main
+# checkout, or in $DOTFILES_WORKTREE_DIR, as <main checkout>-wt-agent-<slot>, and
+# makes the main checkout a colocated jj repo the first time.
 #
 # ~ holds main merged with each worktree's last apply, so sessions apply side by
 # side without undoing each other. apply snapshots the worktree, uncommitted and
@@ -55,7 +58,7 @@ SNAPSHOTS=refs/dotfiles/applied
 # The merge ~ holds, while it holds any snapshot.
 HOME_REF=refs/dotfiles/home
 
-# Windows deploys no ~/.local/bin, so it has no chezmoi-fast; this does what
+# Windows gets no chezmoi-fast; this does what
 # home/dot_local/bin/executable_chezmoi-fast does.
 if ! command -v chezmoi-fast >/dev/null; then
 	chezmoi-fast() { CHEZMOI_SKIP_SECRETS=1 chezmoi "$@"; }
@@ -147,12 +150,22 @@ run_hooks() {
 	(cd "$WT" && pre-commit run --files ${files[@]+"${files[@]}"}) || die "pre-commit failed in $WT"
 }
 
+# jj moves main when a fetch in any workspace does, and detaches the main checkout's HEAD at the
+# commit it has checked out; ff_main puts it back on main.
+require_on_main() {
+	local branch
+	branch="$(git -C "$MAIN" branch --show-current)"
+	[[ $branch == main ]] && return 0
+	[[ -z $branch && -d $MAIN/.jj ]] && git -C "$MAIN" merge-base --is-ancestor HEAD main && return 0
+	die "$MAIN must be on main"
+}
+
 # Brings the main checkout to origin/main, and ~ to origin/main merged with the
 # worktrees applied to it.
 do_sync() {
 	local ahead
 	check_source
-	[[ "$(git -C "$MAIN" branch --show-current)" == main ]] || die "$MAIN must be on main"
+	require_on_main
 	[[ -z "$(git -C "$MAIN" status --porcelain)" ]] ||
 		die "$MAIN has uncommitted changes; move them to a worktree or drop them (git -C $MAIN status)"
 	git -C "$MAIN" fetch --quiet origin || die "git fetch failed in $MAIN"
@@ -166,29 +179,79 @@ do_sync() {
 load_worktree() {
 	local dir=${1:-$SCRIPT_REPO}
 	WT="$(cd "$dir" 2>/dev/null && git rev-parse --show-toplevel)" || die "$dir is not a git checkout"
-	[[ -f $WT/.git ]] || die "$WT is not a linked worktree (create one with scripts/dotfiles.sh start <branch>)"
-	BRANCH="$(git -C "$WT" branch --show-current)"
-	[[ -n $BRANCH && $BRANCH != main ]] || die "$WT must be on a branch other than main"
+	[[ -f $WT/.git ]] || die "$WT is not a jj workspace or linked worktree (create one with scripts/dotfiles.sh start <slot>)"
+	if is_jj; then
+		[[ -f $WT/.jj/repo ]] || die "$WT holds a jj repo of its own, not a workspace of the main checkout's"
+		BRANCH="$(basename "$WT")"
+	else
+		BRANCH="$(git -C "$WT" branch --show-current)"
+		[[ -n $BRANCH && $BRANCH != main ]] || die "$WT must be on a branch other than main"
+	fi
 	set_main "$WT"
 }
 
+# Whether $WT is a jj workspace. Its edits are the commit @, and git sees HEAD
+# detached at @'s parent.
+is_jj() {
+	[[ -d $WT/.jj ]]
+}
+
+jj_wt() {
+	jj --quiet -R "$WT" "$@"
+}
+
+# Sets TIP, the commit to land: HEAD, or in a jj workspace @, or its parent when
+# @ is empty and has no description.
+set_tip() {
+	if is_jj; then
+		TIP="$(jj_wt log --no-graph -T 'commit_id ++ "\n"' \
+			-r 'heads((main@origin..@) ~ (@ & empty() & description(exact:"")))')" || die "jj log failed in $WT"
+		[[ $TIP != *$'\n'* ]] || die "$WT has several heads to land; rebase them into one line"
+	else
+		TIP="$(git -C "$WT" rev-parse HEAD)"
+	fi
+}
+
+# jj commits a conflicted rebase; its files hold conflict markers until resolved.
+require_no_conflicts() {
+	local commits
+	! is_jj || {
+		commits="$(jj_wt log --no-graph -T 'change_id.short() ++ " "' -r '(main@origin..@) & conflicts()')" ||
+			die "jj log failed in $WT"
+		[[ -z $commits ]] || die "these changes in $WT have conflicts: ${commits% }; resolve them (jj resolve) and re-run"
+	}
+}
+
 require_clean() {
+	local changes
+	if is_jj; then
+		changes="$(jj_wt log --no-graph -T 'change_id.short() ++ " "' \
+			-r '((main@origin..@) & description(exact:"")) ~ (@ & empty())')" || die "jj log failed in $WT"
+		[[ -z $changes ]] || die "describe these changes in $WT first (jj describe <change>): ${changes% }"
+		return 0
+	fi
 	[[ -z "$(git -C "$WT" status --porcelain)" ]] || die "commit or drop the changes in $WT first (git -C $WT status)"
 }
 
 rebase() {
 	git -C "$WT" fetch --quiet origin || die "git fetch failed in $WT"
-	if ! git -C "$WT" rebase --quiet --autosquash origin/main; then
+	if is_jj; then
+		jj_wt rebase -b @ -d main@origin || die "jj rebase failed in $WT"
+		require_no_conflicts
+	elif ! git -C "$WT" rebase --quiet --autosquash origin/main; then
 		git -C "$WT" rebase --abort
 		die "rebase on origin/main conflicts; resolve it in $WT and re-run"
 	fi
-	(($(git -C "$WT" rev-list --count origin/main..HEAD))) || die "nothing to land: $BRANCH has no commits over origin/main"
+	set_tip
+	if [[ -z $TIP || "$(git -C "$WT" rev-list --count "origin/main..$TIP")" == 0 ]]; then
+		die "nothing to land: $BRANCH has no commits over origin/main"
+	fi
 }
 
 # diff renders every target and script, so a template that breaks apply fails it.
 validate() {
 	run_hooks
-	if grep -qE "$NIX_PATHS" < <(git -C "$WT" diff --name-only origin/main..HEAD); then
+	if grep -qE "$NIX_PATHS" < <(git -C "$WT" diff --name-only "origin/main..$TIP"); then
 		"$WT/scripts/verify-dotfiles.sh" nix-build || die "the Nix profile does not build"
 	fi
 	"$CHEZMOI" -S "$WT" diff --no-pager || die "$CHEZMOI diff failed"
@@ -245,8 +308,11 @@ checkout_tree() {
 
 # Fast-forwards main in the main checkout to <commit>.
 ff_main() {
+	require_on_main
+	if [[ -z "$(git -C "$MAIN" branch --show-current)" ]]; then
+		git -C "$MAIN" checkout --quiet main || die "can't check main out in $MAIN"
+	fi
 	[[ "$(git -C "$MAIN" rev-parse main)" != "$1" ]] || return 0
-	[[ "$(git -C "$MAIN" branch --show-current)" == main ]] || die "$MAIN must be on main"
 	git -C "$MAIN" merge --quiet --ff-only "$1" || die "git merge --ff-only $1 failed in $MAIN"
 }
 
@@ -263,9 +329,12 @@ write_home() {
 	local names=() commits=() files=() src=() init=()
 	take_lock
 	base="$(git -C "$MAIN" rev-parse --verify --quiet "$1^{commit}")" || die "$1 names no commit in $MAIN"
-	held="$(git -C "$MAIN" rev-parse --verify --quiet "$HOME_REF" || git -C "$MAIN" rev-parse main)"
+	held="$(git -C "$MAIN" rev-parse --verify --quiet "$HOME_REF" || git -C "$MAIN" rev-parse HEAD)"
 	map="$(git -C "$MAIN" worktree list --porcelain |
 		awk '/^worktree /{wt = substr($0, 10)} /^branch refs\/heads\//{print substr($0, 19) " " wt}')"
+	while IFS= read -r wt; do
+		[[ ! -f $wt/.jj/repo ]] || map+=$'\n'"$(basename "$wt") $wt"
+	done < <(git -C "$MAIN" worktree list --porcelain | awk '/^worktree /{wt = substr($0, 10)} /^detached$/{print wt}')
 	while IFS= read -r ref; do
 		[[ -n $ref ]] || continue
 		name=${ref#"$SNAPSHOTS/"}
@@ -368,23 +437,55 @@ here() {
 	esac
 }
 
-# A session launcher locks its session's worktree and removes it when the session exits:
-# claude-freehand with the reason "agent session ...", Claude Code (`claude -w`) with "claude session ...".
+# Claude Code (`claude -w`) locks its session's worktree with the reason "claude session ..." and
+# removes it when the session exits.
 lock_reason() {
 	head -n1 "$(git -C "$WT" rev-parse --path-format=absolute --git-path locked)" 2>/dev/null || true
 }
 
+# Prints the commands that remove $WT, for a shell inside it to run from elsewhere.
+#   removal_hint [--force]
+removal_hint() {
+	if is_jj; then
+		echo "  jj --ignore-working-copy -R $MAIN workspace forget $BRANCH && trash $WT"
+	elif [[ -n ${1:-} ]]; then
+		echo "  git -C $MAIN worktree remove --force $WT && git -C $MAIN branch -D $BRANCH"
+	else
+		echo "  git -C $MAIN worktree remove $WT && git -C $MAIN branch -d $BRANCH"
+	fi
+}
+
+# Removes $WT, and a git worktree's branch. jj keeps what a workspace held in its
+# operation log.
+#   remove_worktree [--force]
+remove_worktree() {
+	if is_jj; then
+		jj_wt status >/dev/null || die "jj status failed in $WT"
+		jj --quiet --ignore-working-copy -R "$MAIN" workspace forget "$BRANCH" || die "jj workspace forget $BRANCH failed"
+		rm -rf "$WT"
+	else
+		git -C "$MAIN" worktree remove "$@" "$WT"
+		git -C "$MAIN" branch -D "$BRANCH"
+	fi
+}
+
 cmd_start() {
-	BRANCH=${1:-}
-	[[ -n $BRANCH && $BRANCH != main ]] || die "usage: scripts/dotfiles.sh start <branch>, where <branch> is not main"
-	git check-ref-format --branch "$BRANCH" >/dev/null 2>&1 || die "$BRANCH is not a valid branch name"
+	local slot=${1:-}
+	[[ $slot =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ && $slot != main ]] ||
+		die "usage: scripts/dotfiles.sh start <slot>, where <slot> is letters, digits, '.', '_' and '-', and not main"
+	command -v jj >/dev/null || die "jj is not on PATH"
 	set_main "$SCRIPT_REPO"
-	! git -C "$MAIN" show-ref --verify --quiet "refs/heads/$BRANCH" || die "branch $BRANCH already exists"
-	WT="${DOTFILES_WORKTREE_DIR:-$HOME/src/.worktrees/nlopez}/chezmoi.$BRANCH"
+	BRANCH="$(basename "$MAIN")-wt-agent-$slot"
+	WT="${DOTFILES_WORKTREE_DIR:-$(dirname "$MAIN")}/$BRANCH"
 	[[ ! -e $WT ]] || die "$WT already exists"
 	do_sync
-	git -C "$MAIN" worktree add --quiet -b "$BRANCH" "$WT" origin/main || die "git worktree add failed"
-	echo "dotfiles: created worktree $WT on branch $BRANCH from origin/main"
+	if [[ ! -d $MAIN/.jj ]]; then
+		(cd "$MAIN" && jj --quiet git init --colocate && jj --quiet bookmark track main@origin) ||
+			die "can't make $MAIN a jj repo"
+	fi
+	mkdir -p "$(dirname "$WT")"
+	jj --quiet -R "$MAIN" workspace add -r main@origin "$WT" || die "jj workspace add failed"
+	echo "dotfiles: created jj workspace $WT from origin/main"
 }
 
 cmd_sync() {
@@ -396,6 +497,7 @@ cmd_apply() {
 	local snap
 	load_worktree "$@"
 	check_source
+	require_no_conflicts
 	run_hooks
 	snap="$(snapshot)"
 	write_home main "$BRANCH" "$snap"
@@ -407,7 +509,7 @@ cmd_check() {
 	require_clean
 	check_source
 	rebase
-	CHEZMOI="$(pick_chezmoi "$WT" origin/main..HEAD)"
+	CHEZMOI="$(pick_chezmoi "$WT" "origin/main..$TIP")"
 	validate
 	echo "dotfiles: $BRANCH passes pre-commit and renders with $CHEZMOI; not pushed or applied"
 }
@@ -418,33 +520,36 @@ cmd_land() {
 	require_clean
 	check_source
 	rebase
-	CHEZMOI="$(pick_chezmoi "$WT" origin/main..HEAD)"
+	CHEZMOI="$(pick_chezmoi "$WT" "origin/main..$TIP")"
 	validate
 	for attempt in 1 2 3; do
-		if git -C "$WT" push --quiet origin HEAD:main; then
+		if is_jj; then
+			jj_wt sign -r "(main@origin..$TIP) ~ signed()" || die "jj can't sign the commits in $WT"
+			set_tip
+		fi
+		if git -C "$WT" push --quiet origin "$TIP:refs/heads/main"; then
 			break
 		fi
 		((attempt < 3)) || die "push to main rejected three times"
 		echo "dotfiles: origin/main moved; rebasing and re-validating" >&2
 		rebase
-		CHEZMOI="$(pick_chezmoi "$WT" origin/main..HEAD)"
+		CHEZMOI="$(pick_chezmoi "$WT" "origin/main..$TIP")"
 		validate
 	done
 	echo "dotfiles: pushed $BRANCH to main"
-	write_home "$(git -C "$WT" rev-parse HEAD)" "$BRANCH"
-	# The push sent $WT's clean HEAD to origin/main, so branch -D loses nothing
+	write_home "$TIP" "$BRANCH"
+	# The push sent all of $WT's commits to origin/main, so branch -D loses nothing
 	# even when $MAIN's local main hasn't caught up with it.
 	case "$(lock_reason)|$(here)/" in
-	"agent session "* | "claude session "*)
+	"claude session "*)
 		echo "dotfiles: landed. The session's launcher cleans up $WT when the session exits."
 		;;
 	*"|$WT"/*)
 		echo "dotfiles: landed. This shell is inside $WT, so remove it from elsewhere:"
-		echo "  git -C $MAIN worktree remove $WT && git -C $MAIN branch -d $BRANCH"
+		removal_hint
 		;;
 	*)
-		git -C "$MAIN" worktree remove "$WT"
-		git -C "$MAIN" branch -D "$BRANCH"
+		remove_worktree
 		echo "dotfiles: landed $BRANCH on main and removed $WT"
 		;;
 	esac
@@ -466,16 +571,15 @@ cmd_abort() {
 		done <<<"$added"
 	fi
 	case "$(lock_reason)|$(here)/" in
-	"agent session "* | "claude session "*)
+	"claude session "*)
 		echo "dotfiles: aborted. The session's launcher cleans up $WT when the session exits."
 		;;
 	*"|$WT"/*)
 		echo "dotfiles: aborted. This shell is inside $WT, so remove it from elsewhere:"
-		echo "  git -C $MAIN worktree remove --force $WT && git -C $MAIN branch -D $BRANCH"
+		removal_hint --force
 		;;
 	*)
-		git -C "$MAIN" worktree remove --force "$WT"
-		git -C "$MAIN" branch -D "$BRANCH"
+		remove_worktree --force
 		echo "dotfiles: aborted $BRANCH and removed $WT"
 		;;
 	esac
