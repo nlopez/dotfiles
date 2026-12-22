@@ -38,7 +38,7 @@ dir = "{{ .chezmoi.homeDir }}/.local/state/atuin/logs"
      (.chezmoiscripts/linux/run_onchange_after_31-atuin-daemon.sh). */}}
 autostart = {{ not (stat (joinPath "/var/lib/systemd/linger" .chezmoi.username)) }}
 enabled = true
-sync_frequency = "10m"
+sync_frequency = "1m"
 
 [threads]
 capture = true
