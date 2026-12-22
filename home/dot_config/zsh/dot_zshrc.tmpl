@@ -41,6 +41,11 @@ function _cached_init() {
   source $f
 }
 
+# atuin's pty-proxy captures command output ([output] in ~/.config/atuin/config.toml).
+# Outside Rex, which hands atuin the output itself, this re-execs the shell inside
+# the proxy, so it comes before the slow parts of this file, which would run twice.
+_cached_init atuin-pty-proxy atuin pty-proxy init zsh
+
 source "$_zdir/defaults.zsh"   # options, completion styles, key bindings, aliases
 
 autoload -Uz compinit

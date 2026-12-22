@@ -42,3 +42,11 @@ sync_frequency = "1m"
 
 [threads]
 capture = true
+
+# Stores what each command printed, on this machine only (never synced), for
+# atuin_output and the search inspector. The pty-proxy that dot_config/zsh/dot_zshrc.tmpl
+# starts captures it. secrets_filter (on by default) masks the credentials it
+# recognizes; command_filter here can exclude a command's output entirely.
+[output]
+enabled = true
+max_disk_usage = "5GB"
