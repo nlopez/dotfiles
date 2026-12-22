@@ -1,0 +1,48 @@
+{{- /* Windows counterpart of run_onchange_after_18-claude-plugins.sh.tmpl, for the
+   .chezmoidata/claude.yaml plugins with `windows: true`. Renders empty (chezmoi
+   skips it) when each is installed at user scope. */ -}}
+{{- $installedJson := joinPath .chezmoi.homeDir ".claude" "plugins" "installed_plugins.json" -}}
+{{- $knownJson := joinPath .chezmoi.homeDir ".claude" "plugins" "known_marketplaces.json" -}}
+{{- $installed := dict -}}
+{{- if stat $installedJson }}{{ $installed = get (include $installedJson | fromJson) "plugins" | default dict }}{{ end -}}
+{{- $known := dict -}}
+{{- if stat $knownJson }}{{ $known = include $knownJson | fromJson }}{{ end -}}
+{{- $missing := list -}}
+{{- range .claude.plugins -}}
+{{-   if get . "windows" -}}
+{{-     $user := false -}}
+{{-     range get $installed .name | default list }}{{ if eq (get . "scope") "user" }}{{ $user = true }}{{ end }}{{ end -}}
+{{-     if not $user }}{{ $missing = append $missing . }}{{ end -}}
+{{-   end -}}
+{{- end -}}
+{{- if $missing -}}
+# Installs Claude Code plugins at user scope.
+#
+# Pending changes:
+{{- range $missing }}
+#   install plugin {{ .name }}
+{{- end }}
+
+# The native install (run_after_03-claude-code) lives in ~/.local/bin, which this
+# apply's PATH may not hold yet.
+$claude = Join-Path $env:USERPROFILE '.local\bin\claude.exe'
+if (-not (Test-Path $claude)) {
+  $claude = Get-Command claude -CommandType Application -ErrorAction SilentlyContinue |
+    Select-Object -First 1 -ExpandProperty Source
+}
+if (-not $claude) {
+  'claude-plugins: claude not found, skipping'
+  exit 0
+}
+
+$failed = $false
+{{- range $missing }}
+{{-   if not (hasKey $known (splitList "@" .name | last)) }}
+& $claude plugin marketplace add '{{ .repo }}'
+if ($LASTEXITCODE -ne 0) { $failed = $true }
+{{-   end }}
+& $claude plugin install '{{ .name }}' --scope user
+if ($LASTEXITCODE -ne 0) { $failed = $true }
+{{- end }}
+if ($failed) { exit 1 }
+{{ end -}}

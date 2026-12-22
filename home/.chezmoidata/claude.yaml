@@ -4,6 +4,9 @@
 # Anything else at user scope is uninstalled on apply by
 # .chezmoiscripts/run_after_20-claude-plugins-prune.sh.tmpl.
 # Private plugins live in the encrypted private data (claude.plugins).
+# Windows installs only the entries with `windows: true`, through
+# .chezmoiscripts/windows/run_after_19-claude-plugins.ps1.tmpl, and uninstalls
+# nothing.
 claude:
   plugins:
   - name: i-have-adhd@i-have-adhd
@@ -16,3 +19,4 @@ claude:
     repo: cursor/plugins
   - name: context-mode@context-mode
     repo: mksglu/context-mode
+    windows: true
