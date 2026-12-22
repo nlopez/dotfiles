@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { hostname } from "node:os";
 import { describe, it } from "node:test";
 import {
   fetchGoogleUltraQuota,
@@ -21,6 +22,7 @@ describe("statusline CLI", () => {
     ]);
     assert.equal(claudeLines.length, 1);
     assert.ok(claudeLines[0].includes("Sonnet"));
+    assert.equal(plain(claudeLines[0]).split(" | ")[0], hostname().split(".")[0]);
 
     const agyLines = runCli(JSON.stringify({ cwd: "/tmp", conversation_id: "c1", model: { display_name: "Gemini" } }), [
       "node",

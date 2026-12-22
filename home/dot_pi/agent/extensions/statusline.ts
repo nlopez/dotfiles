@@ -1,6 +1,6 @@
 /**
  * Single statusbar implementation shared by Pi, Claude Code, and Antigravity:
- *   <repo>[/<subpath>][·<wt>] <branch>[*] | <model>[ · <effort>][ · <mode>]
+ *   <host> | <repo>[/<subpath>][·<wt>] <branch>[*] | <model>[ · <effort>][ · <mode>]
  *     | ctx <pct>% | <5h/7d quota or $cost>[ | <PRs or statuses>]
  *
  * - Pi loads this file in-process as an extension (`export default`).
@@ -10,7 +10,7 @@
 
 import { execFile, execFileSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, hostname } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
@@ -243,6 +243,10 @@ function readHeadBranch(cwd: string, gitDir: string, fallbackBranch: string | nu
   return head.slice(0, 7);
 }
 
+export function hostSegment(): string {
+  return c(MAGENTA, hostname().split(".")[0]);
+}
+
 export function locationInfo(
   cwd: string,
   dirty: boolean | undefined,
@@ -441,7 +445,9 @@ export function runCli(rawInput?: string, argv = process.argv): string[] {
     ctxPct = ((Number(ctxObj.total_input_tokens) || 0) / ctxObj.context_window_size) * 100;
   }
 
-  const segments = [loc.text, modelSeg, formatCtxSegment(ctxPct), formatQuotaOrCost(data)].filter(Boolean);
+  const segments = [hostSegment(), loc.text, modelSeg, formatCtxSegment(ctxPct), formatQuotaOrCost(data)].filter(
+    Boolean,
+  );
 
   let maxWidth = isNumber(data.terminal_width) ? Math.trunc(data.terminal_width) : 0;
   if (maxWidth <= 0 && process.env.COLUMNS) {
@@ -590,7 +596,7 @@ export default function (pi: ExtensionAPI) {
               effort: ctx.model?.reasoning ? ctx.thinkingLevel || "off" : undefined,
             });
 
-            const segments = [loc.text, modelSeg];
+            const segments = [hostSegment(), loc.text, modelSeg];
 
             const ctxUsage = ctx.getContextUsage();
             if (ctxUsage) {
