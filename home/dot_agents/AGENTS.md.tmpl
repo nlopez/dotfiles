@@ -12,11 +12,21 @@ read-only cloud profiles, no AI attribution in commits); follow a block's instru
 - **Web**: prefer Kagi MCP (`kagi_search_fetch`, `kagi_extract`) over built-in web tools; fall back only if Kagi errors or is unavailable.
 - **Shell history**: user and agent commands sync to atuin — search it before guessing build/test/deploy commands. Prefer the atuin MCP (`atuin_history` with `filter_modes: ["workspace"]`, `atuin_output` for what a command printed, `atuin_threads_search` for earlier agent sessions); without it, use `atuin search --cwd . --exit 0 --limit 20 <query>` (filters: `--author '$all-user'|'$all-agent'`, `--exclude-exit 0`; never `-i`).
 - **TTY commands**: drive interactive/TTY commands (TUI, prompts, REPL) in a Rex pane (`rex split --focus=false --keep-open`, `rex send`, `rex capture`) before asking the user; ask only for human secrets/biometrics, missing `REX_SERVER`, or guard blocks.
-- **Worktrees**: a session started in a linked worktree works there and creates no other. `claude-freehand` starts sessions
-  that way (`agent-worktree` makes it, locked "agent session ..."), and removes it at exit when it holds no changes and no
-  commits missing from origin: never remove it or give the user a command to, and push work you want kept.
-  A session started in a main checkout works in a linked worktree at `~/src/.worktrees/<owner>/<repo>.<branch>`
-  (`agent-worktree create <branch>`, `wt switch --create --no-cd <branch>`, or `gh pr checkout <n> --worktree <path>`)
-  and targets it in every command. After that branch merges, remove it with `wt -C <main> remove <branch>`;
-  never remove, move, or trash the worktree you started in or run in, even after leaving it with `cd`.
 - **Linear**: team `DES` is the shared queue for active work and owner actions. Before starting a task, check `In Progress` issues (and open PRs) so you don't duplicate peer work; claim your issue (`In Progress`, add label `agent-active`, rename your Rex **window** with `rex window rename des-NN-<slug>` rather than the shared session, and comment with `host`, `session/window`, `rex -S <host> focus <block_id>` from `rex whoami --json`, `atuin` thread ID, branch/worktree, and owned paths). Create a `DES` issue for ad-hoc work once it opens a PR or needs the owner. When pausing or blocked on the owner (PR review, manual apply, approval, decision), remove `agent-active`, add `needs-owner`, set `In Review` + `assignee: me`, link `blockedBy` for ordering, and post a handoff comment (`Done`, `Next (for Nick)`, `Context for other agents`). Include `DES-NN` in PR titles/bodies.
+
+## Version Control (`jj`) Rules
+
+`jj` is the default for repos agents work in.
+
+- **Stay in your assigned workspace:** Only edit, build, and run commands inside your own sibling workspace directory (`../repo-wt-agent-<slot>`). Do not inspect, modify, or run `jj` commands in `repo-root/` or any other agent's workspace.
+- **Start clean from `main`:** At the beginning of each task, start a fresh anonymous commit off the current `main` bookmark:
+  ```bash
+  jj new main
+  ```
+- **Never move `main` or shared bookmarks:** `main` is integrator-only. Do not run `jj bookmark set main`, `jj bookmark move main`, `jj git push`, or modify any bookmark you do not own.
+- **Use anonymous `@` for WIP; bookmark only at handoff:** Iterate on your unbookmarked `@` commit until tests pass locally. When ready for review, set a single task-scoped bookmark matching your slot:
+  ```bash
+  jj bookmark set agent/<slot>/<task-id> -r @
+  ```
+- **Report conflicts instead of forcing resolution:** Do not rebase other agents' work or force-override conflicted bookmarks/divergent operations. If `jj status` shows conflicts or divergent ops you didn't expect, stop and report the exact commit/op IDs in your handoff summary.
+- **Keep artifacts and ports isolated:** Write build outputs, temp files, and test DBs to workspace-local paths, and use only your assigned port offset when starting local services.
