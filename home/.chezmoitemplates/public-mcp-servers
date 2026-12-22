@@ -2,7 +2,7 @@
      name, in the form Pi's mcp.json stores them: stdio entries carry "command"
      and "args"; HTTP entries carry "type" and "url". Claude Code's
      claude-mcp-servers adds "type": "stdio" to the stdio entries, and
-     Antigravity's dot_gemini/config/modify_mcp_config.json.py.tmpl translates
+     Antigravity's dot_gemini/config/modify_private_mcp_config.json.py.tmpl translates
      "url" to "serverUrl". Private servers come from private-mcp-servers.
 
      kagi: hosted HTTP server; each machine signs in with OAuth through its
