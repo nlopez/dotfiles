@@ -4,7 +4,7 @@
 # user scope, and .chezmoiscripts/run_after_20-claude-plugins-prune.sh.tmpl
 # uninstalls anything else at user scope on apply. Windows installs
 # agents.plugins (.chezmoiscripts/windows/run_after_19-claude-plugins.ps1.tmpl)
-# and uninstalls nothing.
+# and uninstalls only the retired plugins that script names.
 # Private plugins live in the encrypted private data (claude.plugins).
 claude:
   plugins:

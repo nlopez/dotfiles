@@ -10,7 +10,7 @@
 #             atuin (PreToolUse/PostToolUse command history recording),
 #             rex-session-start (SessionStart Rex context injection),
 #             rex-resume (SessionStart/PreInvocation Rex Program Resume report),
-#             agent-plugins (i-have-adhd and context-mode).
+#             agent-plugins (SessionStart i-have-adhd ruleset).
 # Windows doesn't get rex-session-start, a POSIX script in ~/.local/bin.
 #
 # The .py suffix runs this with python3 (chezmoi's interpreter for .py, which
@@ -35,7 +35,7 @@ agent_guard = (python + " " + agent_guard).replace("\\", "/")
 current["agent-guards"] = {
     "PreToolUse": [
         {
-            "matcher": "run_command|call_mcp_tool|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content",
+            "matcher": "run_command|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content",
             "hooks": [{"type": "command", "command": agent_guard}],
         },
     ],
@@ -73,24 +73,15 @@ current["rex-resume"] = {
     "PreInvocation": [rex_resume_handler],
 }
 
-# i-have-adhd and context-mode, from the plugins Claude Code installed.
+# i-have-adhd, from the plugin Claude Code installed.
 plugins_handler = {
     "type": "command",
     "command": "{{ includeTemplate "node-bin" . | trim }} --no-warnings "
-    + os.path.expanduser("~/.local/libexec/agent-plugins/agy.ts").replace("\\", "/")
-    + " hook",
+    + os.path.expanduser("~/.local/libexec/agent-plugins/agy.ts").replace("\\", "/"),
     "timeout": 5,
 }
 current["agent-plugins"] = {
     "SessionStart": [plugins_handler],
-    "PreInvocation": [plugins_handler],
-    "PreToolUse": [
-        {
-            "matcher": "run_command|read_file|view_file|grep_search|web_fetch|read_url_content",
-            "hooks": [plugins_handler],
-        },
-    ],
-    "PostToolUse": [{"matcher": "", "hooks": [plugins_handler]}],
 }
 {{- if ne .chezmoi.os "windows" }}
 

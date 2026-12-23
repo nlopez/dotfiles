@@ -23,6 +23,7 @@ for key in (
     "showCacheMissNotices",
     "npmCommand",
     "enableSkillCommands",
+    "contextMode",
 ):
     current.pop(key, None)
 
@@ -36,8 +37,6 @@ current["hideThinkingBlock"] = True
 current["skills"] = []
 current["defaultTools"] = ["+codemode"]
 current["codemode"] = {"mode": "on"}
-# context-mode leaves results of these tools as they are instead of indexing them.
-current["contextMode"] = {"excludeTools": ["codemode"]}
 current["showHardwareCursor"] = True
 terminal = dict(current.get("terminal") or {})
 terminal["showTerminalProgress"] = True
@@ -55,8 +54,6 @@ current["packages"] = [
     "npm:@ollama/pi-web-search",
     # Claude Pro/Max OAuth compatibility for /login anthropic.
     "npm:@gotgenes/pi-anthropic-auth",
-    # Context window saver: sandboxed execution and FTS5 search (github.com/mksglu/context-mode).
-    "npm:context-mode",
     # Extensions from github.com/nicknisi/pi-extensions.
     "npm:@nicknisi/pi-answer",
     "npm:@nicknisi/pi-ask-user-question",

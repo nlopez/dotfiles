@@ -4,7 +4,7 @@
 # then append, dropping undeclared non-Scoop entries.
 #
 # %USERPROFILE%\scoop\apps\git\current\cmd is in prepend because Scoop's shim
-# at scoop\shims\git.exe breaks tools like context-mode that resolve Git Bash
+# at scoop\shims\git.exe breaks tools that resolve Git Bash
 # via ..\bin\bash.exe relative to git.exe; putting git\current\cmd ahead of
 # scoop\shims lets them find ...\scoop\apps\git\current\bin\bash.exe.
 # %USERPROFILE%\.local\bin holds Claude Code's native install

@@ -1,7 +1,7 @@
 # Pi's Windows installer drops a standalone Node (pi-node) in %LOCALAPPDATA%
 # and writes ~/.pi/agent/bin/{pi,pi.cmd,pi.ps1} to prefer it over `node` on
 # PATH. `pi update` doesn't update pi-node, so it drifts behind Scoop's
-# nodejs-lts (breaking extensions like context-mode that need a newer Node).
+# nodejs-lts (breaking extensions that need a newer Node).
 # Rewrite those shims to prefer `node` on PATH, keeping pi-node as fallback.
 # Leave pi-node itself alone: Pi's installer owns it, and processes started
 # from it (dev servers, npm) keep it locked.

@@ -1,6 +1,6 @@
 {{- /* Windows counterpart of run_onchange_after_18-claude-plugins.sh.tmpl. Renders
    empty (chezmoi skips it) when each plugin of .chezmoitemplates/claude-plugins
-   is installed at user scope. */ -}}
+   is installed at user scope and no retired one is. */ -}}
 {{- $installedJson := joinPath .chezmoi.homeDir ".claude" "plugins" "installed_plugins.json" -}}
 {{- $knownJson := joinPath .chezmoi.homeDir ".claude" "plugins" "known_marketplaces.json" -}}
 {{- $installed := dict -}}
@@ -13,12 +13,20 @@
 {{-   range get $installed .name | default list }}{{ if eq (get . "scope") "user" }}{{ $user = true }}{{ end }}{{ end -}}
 {{-   if not $user }}{{ $missing = append $missing . }}{{ end -}}
 {{- end -}}
-{{- if $missing -}}
-# Installs Claude Code plugins at user scope.
+{{- $retired := list -}}
+{{- range list "context-mode@context-mode" -}}
+{{-   $name := . -}}
+{{-   range get $installed $name | default list }}{{ if eq (get . "scope") "user" }}{{ $retired = append $retired $name }}{{ end }}{{ end -}}
+{{- end -}}
+{{- if or $missing $retired -}}
+# Installs Claude Code plugins at user scope and uninstalls retired ones.
 #
 # Pending changes:
 {{- range $missing }}
 #   install plugin {{ .name }}
+{{- end }}
+{{- range $retired }}
+#   uninstall plugin {{ . }}
 {{- end }}
 
 # The native install (run_after_03-claude-code) lives in ~/.local/bin, which this
@@ -41,6 +49,14 @@ if ($LASTEXITCODE -ne 0) { $failed = $true }
 {{-   end }}
 & $claude plugin install '{{ .name }}' --scope user
 if ($LASTEXITCODE -ne 0) { $failed = $true }
+{{- end }}
+{{- range $retired }}
+& $claude plugin uninstall '{{ . }}' --scope user
+if ($LASTEXITCODE -ne 0) { $failed = $true }
+{{-   if hasKey $known (splitList "@" . | last) }}
+& $claude plugin marketplace remove '{{ splitList "@" . | last }}'
+if ($LASTEXITCODE -ne 0) { $failed = $true }
+{{-   end }}
 {{- end }}
 if ($failed) { exit 1 }
 {{ end -}}

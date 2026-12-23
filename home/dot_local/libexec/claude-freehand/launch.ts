@@ -1,6 +1,6 @@
 /**
  * claude-freehand: start Claude Code the Freehand way (https://github.com/microsoft/FreeHand): a short system prompt
- * that describes the runtime, Bash, Kagi web search, atuin history, Linear and context-mode as the only tools, and a
+ * that describes the runtime, Bash, Kagi web search, atuin history and Linear as the only tools, and a
  * one-line cost meter after every tool call. It runs on whatever Claude Code login is active, a Claude subscription
  * included, and the same way on macOS, Linux and Windows, where Bash is Git Bash.
  *
@@ -9,7 +9,7 @@
  * Kagi and Linear signed in with the OAuth tokens of the user-scope servers of the same name and config, the empty
  * attribution (no Co-Authored-By trailer or "Generated with Claude Code" line), and what ~/.claude/settings.json holds
  * when the session starts: the atuin, agent-guard and Rex hooks, run as they are, the status line, the plugins every
- * harness gets (config.json: i-have-adhd and context-mode) when they are enabled there, and on Windows the PSModulePath
+ * harness gets (config.json: i-have-adhd) when they are enabled there, and on Windows the PSModulePath
  * that lets powershell.exe find its modules.
  * Left out: the rest of the user settings (every other plugin, output style, permissions) and every other MCP server.
  * Defaults, each replaced by your own flag: the model and the effort /effort saves in ~/.claude/settings.json (else
@@ -120,7 +120,7 @@ function gnuSed(): boolean {
   }
 }
 
-function systemPrompt(print: boolean, codeMode: string, contextMode: boolean): string {
+function systemPrompt(print: boolean, codeMode: string): string {
   const now = new Date();
   const today = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
   const os = windows ? "Windows" : type();
@@ -128,18 +128,11 @@ function systemPrompt(print: boolean, codeMode: string, contextMode: boolean): s
   if (windows) about += " Bash is Git Bash: write paths with forward slashes (C:/Users/...).";
   if (type() === "Darwin" && gnuSed()) about += " GNU sed is on PATH (use sed -i, not sed -i '').";
   const parts = [readFileSync(join(lib, "prompt.md"), "utf8").trim(), about];
-  if (contextMode) {
-    parts.push(
-      "context-mode is there too: ctx_execute runs a script over large data and returns only what it prints, and " +
-        "ctx_search finds what was left out of a tool result cut for its size.",
-    );
-  }
   // Code Mode's REPL tool offers file(), edit() and write() even when --tools leaves out the tools behind them.
   if (["1", "true", "yes", "on"].includes(codeMode.toLowerCase())) {
     parts.push(
-      `Code Mode: your code reaches Bash ($ or Bash()) and the Kagi, atuin${
-        contextMode ? ", Linear and context-mode" : " and Linear"
-      } ` + "tools only; file(), edit() and write() fail, so read and change files through Bash.",
+      "Code Mode: your code reaches Bash ($ or Bash()) and the Kagi, atuin and Linear tools only; file(), edit() and " +
+        "write() fail, so read and change files through Bash.",
     );
   }
   if (!print) {
@@ -212,7 +205,7 @@ function flags(given: readonly string[]): string[] {
   };
   return [
     "--system-prompt",
-    systemPrompt(print, codeMode, Object.keys(servers).includes("plugin_context-mode_context-mode")),
+    systemPrompt(print, codeMode),
     "--tools",
     "Bash,REPL",
     "--setting-sources",

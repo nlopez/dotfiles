@@ -61,11 +61,8 @@ agents:
   plugins:
   - name: i-have-adhd@i-have-adhd
     repo: ayghri/i-have-adhd
-  - name: context-mode@context-mode
-    repo: mksglu/context-mode
-  # Claude Code tools agent-guard checks: shells, edits, and context-mode's
-  # tools that run shell commands.
-  guard_matcher: ^(Bash|PowerShell|Edit|Write|MultiEdit|NotebookEdit|mcp__plugin_context-mode_context-mode__ctx_(execute|batch))$
+  # Claude Code tools agent-guard checks: shells and edits.
+  guard_matcher: ^(Bash|PowerShell|Edit|Write|MultiEdit|NotebookEdit)$
   # MCP servers (defined in .chezmoitemplates/public-mcp-servers) that every
   # harness gets alike: Claude Code, claude-freehand, Pi, omp and Antigravity
   # (.chezmoitemplates/agent-mcp-servers). Each lists its read-only tools,
