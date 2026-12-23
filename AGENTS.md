@@ -9,7 +9,7 @@ The global `jj` rules apply, with `scripts/dotfiles.sh` as the integrator: it cr
 the only thing that pushes `main`.
 
 1. **Start**: `scripts/dotfiles.sh start <slot>` full-syncs `~/.local/share/chezmoi` and `~` with
-   `origin/main` and creates the jj workspace `~/.local/share/chezmoi-wt-agent-<slot>`. If the session is
+   `origin/main` and creates the jj workspace `~/.local/share/chezmoi-ws-agent-<slot>`. If the session is
    already in a workspace, work there: run `scripts/dotfiles.sh sync`, then `jj new main`.
 2. **Iterate**: run every command from the workspace. `scripts/dotfiles.sh apply <workspace>` applies
    its changes, described or not, to `~`: it runs `pre-commit` on the changed files and a Nix profile build

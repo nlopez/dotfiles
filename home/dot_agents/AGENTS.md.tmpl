@@ -12,7 +12,7 @@ read-only cloud profiles, no AI attribution in commits); follow a block's instru
 - **Web**: prefer Kagi MCP (`kagi_search_fetch`, `kagi_extract`) over built-in web tools; fall back only if Kagi errors or is unavailable.
 - **Shell history**: user and agent commands sync to atuin — search it before guessing build/test/deploy commands. Prefer the atuin MCP (`atuin_history` with `filter_modes: ["workspace"]`, `atuin_output` for what a command printed, `atuin_threads_search` for earlier agent sessions); without it, use `atuin search --cwd . --exit 0 --limit 20 <query>` (filters: `--author '$all-user'|'$all-agent'`, `--exclude-exit 0`; never `-i`).
 - **TTY commands**: drive interactive/TTY commands (TUI, prompts, REPL) in a Rex pane (`rex split --focus=false --keep-open`, `rex send`, `rex capture`) before asking the user; ask only for human secrets/biometrics, missing `REX_SERVER`, or guard blocks.
-- **Linear**: team `DES` is the shared queue for active work and owner actions. Before starting a task, check `In Progress` issues (and open PRs) so you don't duplicate peer work; claim your issue (`In Progress`, add label `agent-active`, rename your Rex **window** with `rex window rename des-NN-<slug>` rather than the shared session, and comment with `host`, `session/window`, `rex -S <host> focus <block_id>` from `rex whoami --json`, `atuin` thread ID, branch/worktree, and owned paths). Create a `DES` issue for ad-hoc work once it opens a PR or needs the owner. When pausing or blocked on the owner (PR review, manual apply, approval, decision), remove `agent-active`, add `needs-owner`, set `In Review` + `assignee: me`, link `blockedBy` for ordering, and post a handoff comment (`Done`, `Next (for Nick)`, `Context for other agents`). Include `DES-NN` in PR titles/bodies.
+- **Linear**: team `DES` is the shared queue for active work and owner actions. Before starting a task, check `In Progress` issues (and open PRs) so you don't duplicate peer work; claim your issue (`In Progress`, add label `agent-active`, rename your Rex **window** with `rex window rename des-NN-<slug>` rather than the shared session, and comment with `host`, `session/window`, `rex -S <host> focus <block_id>` from `rex whoami --json`, `atuin` thread ID, bookmark/workspace, and owned paths). Create a `DES` issue for ad-hoc work once it opens a PR or needs the owner. When pausing or blocked on the owner (PR review, manual apply, approval, decision), remove `agent-active`, add `needs-owner`, set `In Review` + `assignee: me`, link `blockedBy` for ordering, and post a handoff comment (`Done`, `Next (for Nick)`, `Context for other agents`). Include `DES-NN` in PR titles/bodies.
 
 ## Version Control (`jj`) Rules
 
@@ -21,9 +21,9 @@ read-only cloud profiles, no AI attribution in commits); follow a block's instru
 - **Convert git-only repos:** If the repo has no `.jj`, convert it once from its main checkout, then work in a workspace. These are the only `jj` commands to run in `repo-root/`. Never run `jj git init` in a linked git worktree, even one the session started in: it makes a separate repo.
   ```bash
   jj git init --colocate && jj bookmark track main@origin
-  jj workspace add ../<repo>-wt-agent-<slot>   # no slot assigned: use the task ID
+  jj workspace add ../<repo>-ws-agent-<slot>   # no slot assigned: use the task ID
   ```
-- **Stay in your assigned workspace:** Only edit, build, and run commands inside your own sibling workspace directory (`../repo-wt-agent-<slot>`). Do not inspect, modify, or run `jj` commands in `repo-root/` or any other agent's workspace.
+- **Stay in your assigned workspace:** Only edit, build, and run commands inside your own sibling workspace directory (`../repo-ws-agent-<slot>`). Do not inspect, modify, or run `jj` commands in `repo-root/` or any other agent's workspace.
 - **Start clean from `main`:** At the beginning of each task, start a fresh anonymous commit off the current `main` bookmark:
   ```bash
   jj new main

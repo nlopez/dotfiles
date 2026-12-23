@@ -216,7 +216,7 @@ def from_powershell(command: str) -> str:
 STAGE_REASON = (
     "Blocked: this stages every change in a work tree that may hold other "
     "sessions' unfinished edits. Blanket staging is allowed only in a jj workspace "
-    "or linked worktree the guard can locate (a literal `git -C <worktree>`, `cd <worktree>`, or the session's cwd). "
+    "or linked worktree the guard can locate (a literal `git -C <workspace>`, `cd <workspace>`, or the session's cwd). "
     "Elsewhere, stage only the files you changed: `git add <path>...` (check with "
     "`git status --short` first), then commit without -a."
 )
@@ -275,7 +275,7 @@ def stage_block(text: str, command: str, cwd: str) -> str | None:
 BRANCH_REASON = (
     "Blocked: this changes the branch of an existing checkout, which the user and "
     "other sessions share. Leave every checkout on the branch you found it on. Do "
-    "branch work in a jj workspace of your own (`jj workspace add ../<repo>-wt-agent-<slot>`): `jj new main` "
+    "branch work in a jj workspace of your own (`jj workspace add ../<repo>-ws-agent-<slot>`): `jj new main` "
     "starts a change, and `jj git fetch` then `jj new <branch>@origin` continues a branch or PR. To restore "
     "files, use `git restore <path>` or `git checkout <rev> -- <path>`."
 )
@@ -530,7 +530,7 @@ def main_checkout_message(top: str) -> str:
     """How to get a workspace for the repo whose main checkout is top."""
     if chezmoi_checkout(top):
         return CHEZMOI_MAIN_REASON.format(top=top)
-    setup = f"cd {top} && jj workspace add ../{os.path.basename(top)}-wt-agent-<slot>"
+    setup = f"cd {top} && jj workspace add ../{os.path.basename(top)}-ws-agent-<slot>"
     if not os.path.isdir(os.path.join(top, ".jj")):
         setup = setup.replace("&& ", "&& jj git init --colocate && jj bookmark track main@origin && ", 1)
     return WORKSPACE_REASON.format(top=top, setup=setup)
@@ -982,28 +982,28 @@ def bash_reasons(command: str, cwd: str) -> Iterator[str | None]:
 
 PACKAGE_REASON = (
     "Blocked: in a chezmoi source repo, installed software is declared, not installed by hand. "
-    "Declare {what} in {where} in your worktree; `chezmoi apply` installs it (and removes what is undeclared)."
+    "Declare {what} in {where} in your workspace; `chezmoi apply` installs it (and removes what is undeclared)."
 )
 BREW_MUTATE = {"install", "reinstall", "uninstall", "remove", "rm", "upgrade", "tap", "untap", "link", "unlink"}
 NPM_MUTATE = {"install", "i", "add", "uninstall", "remove", "rm", "un"}
-CHEZMOI_WORKTREE_REASON = (
-    "Blocked: `chezmoi {sub}` reads ~/.local/share/chezmoi, not this worktree. Pass `-S {root}` "
+CHEZMOI_WORKSPACE_REASON = (
+    "Blocked: `chezmoi {sub}` reads ~/.local/share/chezmoi, not this workspace. Pass `-S {root}` "
     "(or render with `{root}/scripts/verify-dotfiles.sh`)."
 )
 CHEZMOI_APPLY_REASON = (
-    "Blocked: `chezmoi {sub}` from a worktree writes the shared ~. Preview with "
-    "`chezmoi-fast -S <worktree> apply --dry-run`, render into a sandbox with "
+    "Blocked: `chezmoi {sub}` from a workspace writes the shared ~. Preview with "
+    "`chezmoi-fast -S <workspace> apply --dry-run`, render into a sandbox with "
     "`scripts/verify-dotfiles.sh` (a bare `-D <dir>` still runs the run_ scripts here; add "
-    "`--exclude=scripts`), and apply a worktree to ~ with `scripts/dotfiles.sh apply <worktree>`."
+    "`--exclude=scripts`), and apply a workspace to ~ with `scripts/dotfiles.sh apply <workspace>`."
 )
 CHEZMOI_SOURCE_REASON = (
     "Blocked: `chezmoi {sub}` writes the source tree, and without -S that is the main checkout "
-    "~/.local/share/chezmoi. Run it with `-S <your worktree>`."
+    "~/.local/share/chezmoi. Run it with `-S <your workspace>`."
 )
 SHIP_REASON = (
     "Blocked: in a chezmoi source repo, changes land on main only through "
-    "`scripts/dotfiles.sh land <worktree>`, which rebases the branch, validates it, pushes it to main, "
-    "and applies it to ~. Describe your changes (check them with `scripts/dotfiles.sh check <worktree>`), "
+    "`scripts/dotfiles.sh land <workspace>`, which rebases the branch, validates it, pushes it to main, "
+    "and applies it to ~. Describe your changes (check them with `scripts/dotfiles.sh check <workspace>`), "
     "and land it only after the user confirms the change works."
 )
 CHEZMOI_PULL_REASON = (
@@ -1012,14 +1012,14 @@ CHEZMOI_PULL_REASON = (
     "workspace, or `scripts/dotfiles.sh sync` from a workspace you already have."
 )
 NO_PR_REASON = (
-    "Blocked: nlopez/dotfiles takes no PRs; changes land directly on main. Apply your worktree with "
-    "`scripts/dotfiles.sh apply <worktree>`, describe the changes, and once the user confirms the change "
-    "works, land it with `scripts/dotfiles.sh land <worktree>`."
+    "Blocked: nlopez/dotfiles takes no PRs; changes land directly on main. Apply your workspace with "
+    "`scripts/dotfiles.sh apply <workspace>`, describe the changes, and once the user confirms the change "
+    "works, land it with `scripts/dotfiles.sh land <workspace>`."
 )
 DOTFILES_REPO = re.compile(r"(?:(?:https?://)?github\.com/)?nlopez/dotfiles(?:\.git)?/?", re.I)
 HOME_EDIT_REASON = (
     "Blocked: {target} is rendered by chezmoi; a direct edit is lost on the next apply. "
-    "Edit its source in your worktree (`chezmoi -S <worktree> source-path {target}`)."
+    "Edit its source in your workspace (`chezmoi -S <workspace> source-path {target}`)."
 )
 CHEZMOI_VALUE_FLAGS = {
     "-S",
@@ -1189,7 +1189,7 @@ def chezmoi_block(words: list[str], cwd: str | None, env: Mapping[str, str] | No
     if sub in SOURCE_WRITERS and not dry and cwd_tree and not source_wt:
         return CHEZMOI_SOURCE_REASON.format(sub=sub)
     if sub in SOURCE_READERS and cwd_wt and source_dir is None:
-        return CHEZMOI_WORKTREE_REASON.format(sub=sub, root=cwd_wt[0])
+        return CHEZMOI_WORKSPACE_REASON.format(sub=sub, root=cwd_wt[0])
     return None
 
 

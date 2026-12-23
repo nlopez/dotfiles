@@ -348,7 +348,7 @@ export async function loadJjWorkspaces(cwd: string): Promise<JjWorkspace[] | nul
 
 function jjWorkspaceText(ws: JjWorkspace, repo: string, nameColor: string): string {
   let name = ws.name;
-  for (const prefix of [repo + "-wt-agent-", repo + "-"]) {
+  for (const prefix of [repo + "-ws-agent-", repo + "-"]) {
     if (name.startsWith(prefix) && name.length > prefix.length) {
       name = name.slice(prefix.length);
       break;

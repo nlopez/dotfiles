@@ -105,7 +105,7 @@ class Fixture:
             "JJ_CONFIG": sh(jj_config),
             "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
             "CHEZMOI_SOURCE": sh(source or self.main / "home"),
-            "DOTFILES_WORKTREE_DIR": sh(self.wts),
+            "DOTFILES_WORKSPACE_DIR": sh(self.wts),
         }
 
     def run(self, *args: str, cwd: Path | None = None, **env: str) -> subprocess.CompletedProcess:
@@ -148,7 +148,7 @@ class Fixture:
         r = self.run("start", slot)
         if r.returncode:
             raise AssertionError(f"start {slot} failed: {r.stderr}")
-        return self.wts / f"main-wt-agent-{slot}"
+        return self.wts / f"main-ws-agent-{slot}"
 
     def add_worktree(self, name: str) -> Path:
         wt = self.tmp / name
@@ -201,7 +201,7 @@ def index(log: str, needle: str) -> int:
 @scenario
 def start_up_to_date(f: Fixture, expect):
     r = f.run("start", "new")
-    wt = f.wts / "main-wt-agent-new"
+    wt = f.wts / "main-ws-agent-new"
     expect(r.returncode == 0, f"start should succeed: {r.stderr}")
     expect((wt / ".jj/repo").is_file(), "should create a jj workspace")
     expect(
@@ -213,7 +213,7 @@ def start_up_to_date(f: Fixture, expect):
     expect("update" not in log and " apply" not in log, f"nothing to pull or apply: {log}")
     r = f.run("start", "new")
     expect(r.returncode == 1 and "already exists" in r.stderr, f"an existing workspace should stop: {r.stderr}")
-    f.wts.joinpath("main-wt-agent-other").mkdir(parents=True)
+    f.wts.joinpath("main-ws-agent-other").mkdir(parents=True)
     r = f.run("start", "other")
     expect(r.returncode == 1 and "already exists" in r.stderr, f"an existing directory should stop: {r.stderr}")
     for args in (("start",), ("start", "main"), ("start", "a/b")):
@@ -231,7 +231,7 @@ def start_pulls_origin_main(f: Fixture, expect):
     expect("chezmoi-fast apply --no-tty" in log, f"should apply with chezmoi-fast: {log}")
     expect(git("rev-parse", "main", cwd=f.main) == git("rev-parse", "main", cwd=f.origin), "main should match origin")
     expect(
-        git("rev-parse", "HEAD", cwd=f.wts / "main-wt-agent-new") == git("rev-parse", "main", cwd=f.origin), "new base"
+        git("rev-parse", "HEAD", cwd=f.wts / "main-ws-agent-new") == git("rev-parse", "main", cwd=f.origin), "new base"
     )
 
 
@@ -252,7 +252,7 @@ def start_refuses_dirty_main(f: Fixture, expect):
     (f.main / "home/dot_zshrc").write_text("changed\n")
     r = f.run("start", "new")
     expect(r.returncode == 1 and "uncommitted" in r.stderr, f"a dirty main should stop: {r.stderr}")
-    expect(not f.wts.exists() and not f.has_branch("new"), "no worktree")
+    expect(not f.wts.exists() and not f.has_branch("new"), "no workspace")
 
 
 @scenario
@@ -260,7 +260,7 @@ def start_refuses_main_ahead(f: Fixture, expect):
     commit(f.main, "home/dot_local")
     r = f.run("start", "new")
     expect(r.returncode == 1 and "not on origin/main" in r.stderr, f"local commits on main should stop: {r.stderr}")
-    expect(not f.wts.exists(), "no worktree")
+    expect(not f.wts.exists(), "no workspace")
 
 
 @scenario
@@ -276,7 +276,7 @@ def start_drift(f: Fixture, expect):
     # A modify_ target alone doesn't stop it; ~ differing from an up-to-date main gets applied.
     f.status.write_text("MM /h/.claude.json\n M /h/.gitconfig\n", newline="\n")
     r = f.run("start", "new")
-    expect(r.returncode == 0 and (f.wts / "main-wt-agent-new").is_dir(), f"start should succeed: {r.stderr}")
+    expect(r.returncode == 0 and (f.wts / "main-ws-agent-new").is_dir(), f"start should succeed: {r.stderr}")
     f.reset_calls()
     f.status.write_text(" M /h/.gitconfig\n", newline="\n")
     git("fetch", "--quiet", cwd=f.main)
@@ -287,14 +287,14 @@ def start_drift(f: Fixture, expect):
 
 
 @scenario
-def sync_without_worktree(f: Fixture, expect):
+def sync_without_workspace(f: Fixture, expect):
     f.upstream_commit("home/dot_new")
     f.status.write_text(PENDING, newline="\n")
     r = f.run("sync")
     expect(r.returncode == 0, f"sync should succeed: {r.stderr}")
     expect("chezmoi-fast apply --no-tty" in f.calls(), f"should apply: {f.calls()}")
     expect(git("rev-parse", "main", cwd=f.main) == git("rev-parse", "main", cwd=f.origin), "main should match origin")
-    expect(not f.wts.exists(), "sync creates no worktree")
+    expect(not f.wts.exists(), "sync creates no workspace")
     expect(git("worktree", "list", "--porcelain", cwd=f.main).count("worktree ") == 2, "still main and wt only")
 
 
@@ -642,7 +642,7 @@ def jj_apply_and_land(f: Fixture, expect):
     expect("gpgsig" in git("cat-file", "commit", "main", cwd=f.origin), "should sign the landed commit")
     expect(f.applied() == ["feat"], f"should keep the worktree's apply only: {f.applied()}")
     expect(git("status", "-sb", cwd=f.main) == "## main...origin/main", "main should follow origin/main")
-    expect(not ws.exists() and "main-wt-agent-t1" not in f.jj("workspace", "list", cwd=f.main), "should remove it")
+    expect(not ws.exists() and "main-ws-agent-t1" not in f.jj("workspace", "list", cwd=f.main), "should remove it")
 
 
 @scenario
@@ -683,7 +683,7 @@ def jj_abort(f: Fixture, expect):
     expect(f.run("apply", sh(ws)).returncode == 0, "apply should succeed")
     r = f.run("abort", sh(ws), cwd=ws)
     expect(r.returncode == 0 and ws.exists(), f"cwd inside the workspace: keep it: {r.stderr}")
-    expect("workspace forget main-wt-agent-t1" in r.stdout, f"should print the removal: {r.stdout}")
+    expect("workspace forget main-ws-agent-t1" in r.stdout, f"should print the removal: {r.stdout}")
     r = f.run("abort", sh(ws))
     expect(r.returncode == 0 and not ws.exists(), f"abort should remove the workspace: {r.stderr}")
     expect("home/dot_b" in r.stdout and f.applied() == [], f"should list added sources: {r.stdout}")
@@ -732,7 +732,7 @@ SCENARIOS = (
     start_refuses_dirty_main,
     start_refuses_main_ahead,
     start_drift,
-    sync_without_worktree,
+    sync_without_workspace,
     apply_uncommitted,
     apply_secrets_use_plain_chezmoi,
     apply_init_for_config_template,

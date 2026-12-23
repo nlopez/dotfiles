@@ -342,13 +342,13 @@ def main():
             link_to_plain = None
         (other_repo / ".git").mkdir(parents=True)
         # A colocated jj repo with a workspace, which is a linked git worktree too, and one that isn't colocated.
-        jj_repo, jj_ws = Path(tmp, "jj"), Path(tmp, "jj-wt-agent-1")
+        jj_repo, jj_ws = Path(tmp, "jj"), Path(tmp, "jj-ws-agent-1")
         (jj_repo / ".jj/repo").mkdir(parents=True)
-        (jj_repo / ".git/worktrees/jj-wt-agent-1").mkdir(parents=True)
-        (jj_repo / ".git/worktrees/jj-wt-agent-1/commondir").write_text("../..\n")
+        (jj_repo / ".git/worktrees/jj-ws-agent-1").mkdir(parents=True)
+        (jj_repo / ".git/worktrees/jj-ws-agent-1/commondir").write_text("../..\n")
         (jj_ws / ".jj").mkdir(parents=True)
         (jj_ws / ".jj/repo").write_text("../../jj/.jj/repo")
-        (jj_ws / ".git").write_text("gitdir: ../jj/.git/worktrees/jj-wt-agent-1\n")
+        (jj_ws / ".git").write_text("gitdir: ../jj/.git/worktrees/jj-ws-agent-1\n")
         bare_jj, bare_ws = Path(tmp, "bare-jj"), Path(tmp, "bare-jj/ws")
         (bare_jj / ".jj/repo").mkdir(parents=True)
         (bare_ws / ".jj").mkdir(parents=True)
@@ -383,7 +383,7 @@ def main():
             ("Bash", linked, {"command": "git -C $AGENT_GUARD_UNSET/sub commit -m x"}, False),
             # jj: a repo is converted and given workspaces from its main checkout; work happens in a workspace
             ("Bash", plain, {"command": "jj git init --colocate && jj bookmark track main@origin"}, False),
-            ("Bash", jj_repo, {"command": "jj workspace add ../jj-wt-agent-2"}, False),
+            ("Bash", jj_repo, {"command": "jj workspace add ../jj-ws-agent-2"}, False),
             ("Bash", jj_repo, {"command": "jj git fetch && jj log && jj st"}, False),
             ("Bash", jj_repo, {"command": "jj new main"}, True),
             ("Bash", jj_repo, {"command": "jj new --help"}, False),

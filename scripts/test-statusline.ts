@@ -47,7 +47,7 @@ describe("jj workspaces", () => {
     const tmp = realpathSync(mkdtempSync(join(tmpdir(), "statusline-jj-")));
     try {
       const repo = join(tmp, "proj");
-      const ws = (slot: string): string => join(tmp, "proj-wt-agent-" + slot);
+      const ws = (slot: string): string => join(tmp, "proj-ws-agent-" + slot);
       const env = { ...process.env, JJ_CONFIG: join(tmp, "jj.toml") };
       writeFileSync(env.JJ_CONFIG, '[user]\nname = "T"\nemail = "t@example.com"\n');
       const jj = (cwd: string, ...args: string[]) => execFileSync("jj", args, { cwd, env, stdio: "pipe" });
