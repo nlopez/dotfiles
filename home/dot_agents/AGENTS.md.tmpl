@@ -17,6 +17,7 @@ read-only cloud profiles, no AI attribution in commits); follow a block's instru
 ## Version Control (`jj`) Rules
 
 `jj` is the default for repos agents work in.
+- **Repo rules win:** where a repo's `AGENTS.md` describes its own landing workflow, follow that instead of the bookmark and push steps below.
 - **Convert git-only repos:** If the repo has no `.jj`, convert it once from its main checkout, then work in a workspace. These are the only `jj` commands to run in `repo-root/`. Never run `jj git init` in a linked git worktree, even one the session started in: it makes a separate repo.
   ```bash
   jj git init --colocate && jj bookmark track main@origin
