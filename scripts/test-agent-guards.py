@@ -20,6 +20,8 @@ sys.dont_write_bytecode = True
 _loader = importlib.machinery.SourceFileLoader("agent_guard", str(GUARD))
 guard_mod = importlib.util.module_from_spec(importlib.util.spec_from_loader(_loader.name, _loader))
 _loader.exec_module(guard_mod)
+# The fixtures are repos in a temp directory, which the guard exempts; scratch_and_ask_cases covers that.
+SCRATCH_ROOTS, guard_mod.SCRATCH_ROOTS = guard_mod.SCRATCH_ROOTS, ()
 
 # (guard, command, blocked)
 CASES = [
@@ -158,6 +160,20 @@ CASES = [
     (GUARD, "jj unsign -r @", True),
     (GUARD, "JJ_CONFIG=/dev/null jj git push", True),
     (GUARD, "jj config get signing.backend", False),
+    (GUARD, "jj config set --repo signing.key ~/.ssh/id.pub", False),
+    (GUARD, 'cd x && jj config set --repo signing.key "$K"', False),
+    (GUARD, "jj config set --repo signing.backend ssh", False),
+    (GUARD, "jj config set --user signing.behavior own", False),
+    (GUARD, "jj config set --repo signing.key ''", True),
+    (GUARD, "jj config set --repo signing.behavior drop", True),
+    (GUARD, "jj config set --repo signing.key k; jj config set --repo signing.behavior drop", True),
+    (GUARD, "jj config set --repo signing.key $(git push --no-verify)", True),
+    (GUARD, "jj config unset --repo signing.key", True),
+    (GUARD, 'echo "GIT_CONFIG_GLOBAL=$GIT_CONFIG_GLOBAL"', False),
+    (GUARD, 'echo "GIT_CONFIG_GLOBAL=${GIT_CONFIG_GLOBAL} x"', False),
+    (GUARD, "GIT_CONFIG_GLOBAL=$GIT_CONFIG_GLOBAL.off git commit -m x", True),
+    (GUARD, "git config --get-all hook.reject-ai-attribution.command", False),
+    (GUARD, "git config hook.reject-ai-attribution.enabled false", True),
     (GUARD, "jj config set --repo user.name x", False),
     (GUARD, 'jj describe -m "stop: jj unsign"', False),
     (GUARD, "jj bookmark set main -r @", True),
@@ -597,11 +613,79 @@ def main():
                 failures.append(f"{GUARD.name} (agy): {tool} {args!r} should be {'blocked' if want else 'allowed'}")
 
     failures += chezmoi_repo_cases()
+    failures += scratch_and_ask_cases()
     failures += subprocess_smoke_tests()
 
     for f in failures:
         print(f, file=sys.stderr)
     return 1 if failures else 0
+
+
+def scratch_and_ask_cases():
+    """Temp repos are exempt from the shared-checkout rules; Claude Code asks about some refusals."""
+    failures = []
+
+    def verdict(cwd, command, tool="Bash", event="PreToolUse"):
+        payload = {"tool_name": tool, "cwd": str(cwd), "tool_input": {"command": command}}
+        result = invoke({"hook_event_name": event, **payload} if event else payload)
+        if result.returncode == 2:
+            return "deny"
+        output = json.loads(result.stdout)["hookSpecificOutput"] if result.stdout else {}
+        return output.get("permissionDecision", "allow")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        scratch, shared, wt = Path(tmp, "scratch/repo"), Path(tmp, "shared"), Path(tmp, "wt")
+        (scratch / ".git").mkdir(parents=True)
+        (shared / ".git/worktrees/wt").mkdir(parents=True)
+        (shared / ".git/worktrees/wt/commondir").write_text("../..\n")
+        (shared / ".chezmoiroot").write_text("home\n")
+        wt.mkdir()
+        (wt / ".git").write_text(f"gitdir: {shared}/.git/worktrees/wt\n")
+        (wt / ".chezmoiroot").write_text("home\n")
+        s, m = sh(scratch), sh(shared)
+        cases = [
+            (scratch, "git switch -c x && git add -A && git commit -am x", "allow"),
+            (scratch, "git checkout -q x; git reset --hard", "allow"),
+            (shared, f"cd {s} && git checkout x", "allow"),
+            (shared, f"git -C {s} commit -am x", "allow"),
+            (scratch, "git commit --no-verify -m x", "deny"),
+            (scratch, f"git -C {m} switch x", "deny"),
+            (scratch, f"git switch x; cd {m}; git switch x", "deny"),
+            (scratch, f"git --git-dir={m}/.git switch x", "deny"),
+            (scratch, f"GIT_DIR={m}/.git git add -A", "deny"),
+            (scratch, "sh -c 'git switch x'", "deny"),
+            (shared, "git switch x", "deny"),
+            (shared, "git add -A", "deny"),
+            (shared, "git reset --hard origin/main", "ask"),
+            (shared, "git fetch && git reset --hard && git commit -m x", "deny"),
+            (shared, "git reset --hard; git push --no-verify", "deny"),
+            (shared, "git reset HEAD~1", "deny"),
+            (wt, "chezmoi apply --force ~/.zshrc", "ask"),
+            (wt, "chezmoi update", "deny"),
+            (wt, "AWS_PROFILE=admin aws s3 ls", "ask"),
+            (wt, "ssh host sudo rm -rf /tmp/x", "ask"),
+            (wt, "ssh host sudo rm x; rm y", "deny"),
+            (wt, "ssh host sudo rm $(rm y)", "deny"),
+            (wt, "ssh host ls | xargs rm", "deny"),
+            (wt, "sudo rm x", "deny"),
+        ]
+        guard_mod.SCRATCH_ROOTS = (os.path.realpath(scratch.parent),)
+        try:
+            for cwd, command, want in cases:
+                if (got := verdict(cwd, command)) != want:
+                    failures.append(f"{GUARD.name}: {command!r} in {cwd.name} should be {want}, not {got}")
+            # Pi has no way to ask.
+            if verdict(shared, "git reset --hard", tool="bash", event=None) != "deny":
+                failures.append(f"{GUARD.name}: a question should be a refusal outside Claude Code")
+            edit = {"tool_name": "Edit", "cwd": tmp, "tool_input": {"file_path": f"{s}/a.py", "new_string": "x"}}
+            if run(GUARD, edit):
+                failures.append(f"{GUARD.name}: edits in a scratch repo should be allowed")
+            guard_mod.SCRATCH_ROOTS = SCRATCH_ROOTS
+            if verdict(tmp, "T=$(mktemp -d); cd $T; git init -q; git add -A; git switch -c x") != "allow":
+                failures.append(f"{GUARD.name}: a repo in $(mktemp -d) should be scratch")
+        finally:
+            guard_mod.SCRATCH_ROOTS = ()
+    return failures
 
 
 def subprocess_smoke_tests():
@@ -647,7 +731,14 @@ def subprocess_smoke_tests():
                 failures.append(
                     f"{GUARD.name} (subprocess): {command!r} should become {want!r}: {r.returncode} {r.stdout!r}"
                 )
-        for command in ("sudo rm x", "rm -i x", "rm -r x -f", "ls | xargs rm", "rm x && git add -A", "rm $(cat l)"):
+        for command in (
+            "sudo rm x",
+            "rm -i x",
+            "rm -r x -f",
+            "ls | xargs rm",
+            "rm x && git push --no-verify",
+            "rm $(cat l)",
+        ):
             r = claude(command)
             if r.returncode != 2 or r.stdout:
                 failures.append(

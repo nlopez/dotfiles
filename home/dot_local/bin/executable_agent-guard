@@ -21,6 +21,10 @@ from a chezmoi source repo, on dot files in ~ that chezmoi renders.
 
 A jj workspace counts as a linked worktree: in a colocated repo it is one.
 
+The rules on staging, branches and main checkouts don't apply to repos in temp directories, which no
+other session shares. Claude Code asks the user, instead of refusing, about `git reset --hard` in a
+main checkout, `chezmoi apply` from a worktree, a writable cloud profile, and an rm that ssh runs.
+
 Heredoc bodies and quoted commit/PR message arguments are ignored.
 
 PowerShell commands get the same checks, after from_powershell rewrites them in shell terms, and so do
@@ -36,7 +40,23 @@ import os
 import re
 import shlex
 import sys
-from collections.abc import Iterator, Mapping
+import tempfile
+from collections.abc import Iterable, Iterator, Mapping
+
+
+class Ask(str):
+    """A reason to refuse a command that the user may approve; harnesses that can't ask refuse it."""
+
+
+def strictest(reasons: Iterable[str | None]) -> str | None:
+    """The first reason that isn't an Ask, so approving a command never approves a refused part of it."""
+    ask = None
+    for reason in reasons:
+        if reason and not isinstance(reason, Ask):
+            return reason
+        ask = ask or reason
+    return ask
+
 
 # A heredoc's body, up to its delimiter line; the rest of the opening line stays.
 HEREDOC = re.compile(r"(?<!<)<<-?[ \t]*(['\"]?)(\w+)\1([^\n]*)(?:\n.*?)??\n[ \t]*\2[ \t]*(?=\n|$|\))", re.S)
@@ -80,13 +100,21 @@ def parse_payload() -> tuple[bool, str, dict, str, bool] | None:
         args = {}
     tool_name = data.get("tool_name") or ""
     cwd = data.get("cwd") or os.getcwd()
-    # Claude Code names the event and the Bash tool; Pi sends neither.
-    is_claude = data.get("hook_event_name") == "PreToolUse" and tool_name == "Bash"
+    # Claude Code names the event; Pi doesn't.
+    is_claude = data.get("hook_event_name") == "PreToolUse"
     return False, tool_name, args, cwd, is_claude
 
 
-def respond(is_agy: bool, reason: str | None) -> None:
-    """Emit the allow/block verdict in the caller's protocol and exit."""
+def respond(is_agy: bool, reason: str | None, is_claude: bool = False) -> None:
+    """Emit the allow/ask/block verdict in the caller's protocol and exit."""
+    if is_claude and isinstance(reason, Ask):
+        output = {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "ask",
+            "permissionDecisionReason": "agent-guard needs your approval. " + reason.removeprefix("Blocked: "),
+        }
+        print(json.dumps({"hookSpecificOutput": output}))
+        sys.exit(0)
     if is_agy:
         payload = {"decision": "deny", "reason": reason} if reason else {"decision": "allow"}
         print(json.dumps(payload))
@@ -115,6 +143,17 @@ AGENT_GIT_CONFIG = (
     r"/\.config/git/config_agent\1(?=$|[\s;&|)])"
 )
 
+# The variable's own value, as in `echo "GIT_CONFIG_GLOBAL=$GIT_CONFIG_GLOBAL"`: it changes nothing.
+SAME_GIT_CONFIG = r"\"?\$(?:GIT_CONFIG_GLOBAL|\{GIT_CONFIG_GLOBAL\})(?=$|[\s\";&|)])"
+
+# Settings that turn jj signing on, and reads of the signing and attribution hooks' config.
+SIGNING_SAFE = re.compile(
+    r"\bconfig\s+set\s+(?:--[\w-]+\s+)*signing\."
+    r"(?:key(?=\s+(?!['\"]{2})[^\s;&|])|backend(?=\s+['\"]?(?:ssh|gpg|gpgsm)\b)|behavior(?=\s+['\"]?(?:own|force)\b))"
+    r"|\bgit\s+config\s+(?:--(?:global|local|system|show-origin|show-scope)\s+)*(?:--get(?:-all)?|get)\s+(?:--all\s+)?"
+    r"hook\.(?:require-signed-\w+|reject-ai-attribution)\.\w+"
+)
+
 BYPASSES = [
     # Skip signing for one command.
     re.compile(r"--no-gpg\b"),
@@ -135,7 +174,7 @@ BYPASSES = [
     # Disable or replace the signing and attribution hooks.
     re.compile(r"\bhook\.(?:require-signed-\w+|reject-ai-attribution)\."),
     re.compile(r"\bGIT_CONFIG_(?:NOSYSTEM|COUNT|PARAMETERS|KEY_\d+|VALUE_\d+)\s*="),
-    re.compile(r"\bGIT_CONFIG_GLOBAL\s*=(?!" + AGENT_GIT_CONFIG + ")"),
+    re.compile(r"\bGIT_CONFIG_GLOBAL\s*=(?!" + AGENT_GIT_CONFIG + "|" + SAME_GIT_CONFIG + ")"),
     # jj signs on push (~/.config/jj/config.toml): overriding that, or its whole config, or unsigning.
     re.compile(r"\bjj\b[^;&|\n]*\s--config(?:=|\s+)['\"]?(?:signing\b|revsets\.['\"]?git-sign-on-push)"),
     re.compile(r"\bjj\b[^;&|\n]*\sconfig\s+(?:set|unset)\s[^;&|\n]*(?:\bsigning\b|\bgit-sign-on-push\b)"),
@@ -148,6 +187,7 @@ BYPASSES = [
 
 
 def bypass_block(text: str) -> str | None:
+    text = SIGNING_SAFE.sub(" ", text)
     for p in BYPASSES:
         m = p.search(text)
         if m:
@@ -160,6 +200,10 @@ def bypass_block(text: str) -> str | None:
 RM_REASON = (
     "Blocked: rm and find -delete delete permanently. Run `trash <path>...` "
     "instead; it moves files to the system trash. Do not pass flags such as -rf."
+)
+
+SSH_RM_REASON = Ask(
+    "Blocked: this rm runs on another host over ssh, where deleted files can't be restored from a trash."
 )
 
 # A command word starts after a separator, a subshell opener, or a wrapper.
@@ -194,9 +238,18 @@ def strip_data_args(text: str) -> str:
     return "".join(out)
 
 
+# An ssh command up to a separator or a substitution, which the local shell runs.
+SSH = re.compile(START + r"(?:\S*/)?ssh\s[^;&|\n()`<>]*")
+
+
 def rm_block(text: str) -> str | None:
+    def deletes(t: str) -> bool:
+        return any(p.search(t) for p in (RM, EXEC_RM, FIND_DELETE))
+
     text = strip_data_args(text)
-    return RM_REASON if any(p.search(text) for p in (RM, EXEC_RM, FIND_DELETE)) else None
+    if not deletes(text):
+        return None
+    return RM_REASON if deletes(SSH.sub(" ; ", text)) else SSH_RM_REASON
 
 
 # A plain rm at the start of a command becomes trash when its flags are only -r/-R/-f/-d/-v
@@ -278,11 +331,11 @@ def blanket_stages(text: str) -> int:
 
 
 def stage_block(text: str, command: str, cwd: str) -> str | None:
-    """Block blanket staging unless every such git command runs in a linked worktree.
+    """Block blanket staging unless every such git command runs in a linked worktree or a scratch repo.
 
-    A linked worktree belongs to one session, so staging all of it can't sweep up another
-    session's edits. text finds the staging commands (also behind xargs or other wrappers);
-    each must also show up as a plain git command whose directory resolves to a linked worktree.
+    Either belongs to one session, so staging all of it can't sweep up another session's
+    edits. text finds the staging commands (also behind xargs or other wrappers); each must
+    also show up as a plain git command whose directory resolves to such a repo.
     """
     wanted = blanket_stages(text)
     if not wanted:
@@ -300,7 +353,7 @@ def stage_block(text: str, command: str, cwd: str) -> str | None:
             continue
         if not any(pattern.fullmatch(arg) for arg in rest):
             continue
-        if where is None or linked_worktree_info(where) is None:
+        if where is None or not (linked_worktree_info(where) or (is_scratch(where) and not REPO_OVERRIDE.search(text))):
             return STAGE_REASON
         isolated += 1
     return None if isolated >= wanted else STAGE_REASON
@@ -324,13 +377,35 @@ WORKTREE_FLAG = re.compile(r"(?:^|\s)--worktree(?:=|\s|$)")
 HELP = re.compile(r"(?:^|\s)(?:-h|--help)(?=\s|$)")
 
 
-def branch_block(text: str) -> str | None:
+def branch_block(text: str, command: str, cwd: str) -> str | None:
+    """Block branch switches unless each is a plain command in a scratch repo."""
+
     def switches(pattern, allowed):
         args = (m.group("args") for m in pattern.finditer(text))
-        return any(not (HELP.search(a) or allowed.search(a)) for a in args)
+        return sum(1 for a in args if not (HELP.search(a) or allowed.search(a)))
 
-    blocked = switches(SWITCH, HELP) or switches(CHECKOUT, PATHSPEC) or switches(GH_CHECKOUT, WORKTREE_FLAG)
-    return BRANCH_REASON if blocked else None
+    wanted = switches(SWITCH, HELP) + switches(CHECKOUT, PATHSPEC) + switches(GH_CHECKOUT, WORKTREE_FLAG)
+    if not wanted:
+        return None
+    if REPO_OVERRIDE.search(text):
+        return BRANCH_REASON
+    scratch = 0
+    for words, here, env in simple_commands(command, cwd):
+        name = os.path.basename(words[0])
+        if name == "git":
+            where, sub, rest = git_target(words, here, env)
+            if sub not in ("switch", "checkout") or (sub == "checkout" and "--" in rest):
+                continue
+        elif name == "gh" and words[1:2] == ["pr"] and words[2:3] in (["checkout"], ["co"]):
+            where, rest = here, words[3:]
+        else:
+            continue
+        if any(arg in HELP_FLAGS for arg in rest):
+            continue
+        if where is None or not is_scratch(where):
+            return BRANCH_REASON
+        scratch += 1
+    return None if scratch >= wanted else BRANCH_REASON
 
 
 # --- main checkouts and worktree self-deletion --------------------------------
@@ -343,6 +418,10 @@ WORKSPACE_REASON = (
 CHEZMOI_MAIN_REASON = (
     "Blocked: {top} is a main checkout, not a jj workspace. Run `scripts/dotfiles.sh start <slot>`, "
     "then edit and run jj commands in the workspace it creates."
+)
+RESET_REASON = (
+    "Blocked: `git reset --hard` in the main checkout {top} discards its uncommitted changes, "
+    "which may be the user's or another session's."
 )
 JJ_MAIN_REASON = (
     "Blocked: the main bookmark is integrator-only. Put your work on a bookmark of your own "
@@ -505,8 +584,21 @@ def _existing_realpath(path: str) -> str | None:
     return os.path.realpath(d)
 
 
+# Repos under these are throwaway clones that no other session or person works in.
+SCRATCH_ROOTS = tuple({os.path.realpath(d) for d in ("/tmp", "/var/tmp", tempfile.gettempdir()) if os.path.isdir(d)})
+# Points git at a repo other than the one in its directory.
+REPO_OVERRIDE = re.compile(r"--git-dir\b|--work-tree\b|\bGIT_(?:DIR|WORK_TREE)\b")
+
+
+def is_scratch(path: str) -> bool:
+    real = os.path.realpath(path)
+    return any(real.startswith(root + os.sep) for root in SCRATCH_ROOTS)
+
+
 def main_checkout_root(path: str) -> str | None:
-    """Return the main checkout root containing path, or None if in a linked worktree or outside git."""
+    """Return the main checkout root containing path, or None if in a linked worktree, a scratch repo or outside git."""
+    if is_scratch(path):
+        return None
     d = _existing_realpath(path)
     while d is not None:
         dotgit = os.path.join(d, ".git")
@@ -860,9 +952,14 @@ def jj_block(words: list[str], cwd: str | None, env: Mapping[str, str] | None = 
     return None
 
 
+# `$(mktemp -d)` stands for a directory of its own under the temp directory.
+MKTEMP = re.compile(r"\$\(\s*mktemp\s+-d\s*\)")
+MKTEMP_DIR = os.path.join(tempfile.gettempdir(), "agent-guard-mktemp").replace("\\", "/")
+
+
 def simple_commands(command: str, cwd: str) -> Iterator[tuple[list[str], str | None, dict[str, str]]]:
     """(words, directory, shell variables) for each simple command; directory is None once a cd target is unknown."""
-    cleaned = strip_heredocs(command).replace("\n", " ; ")
+    cleaned = MKTEMP.sub(lambda _: MKTEMP_DIR, strip_heredocs(command)).replace("\n", " ; ")
     lexer = shlex.shlex(cleaned, posix=True, punctuation_chars=True)
     # Shell comments start only at a word boundary; shlex's default would drop everything after $#.
     lexer.commenters = ""
@@ -927,14 +1024,20 @@ def simple_commands(command: str, cwd: str) -> Iterator[tuple[list[str], str | N
 
 
 def bash_block(command: str, cwd: str) -> str | None:
+    return strictest(bash_reasons(command, cwd))
+
+
+def bash_reasons(command: str, cwd: str) -> Iterator[str | None]:
+    """Why each simple command is refused, if it is."""
     session_wts = session_worktrees(cwd)
     for words, here, env in simple_commands(command, cwd):
         if words[0] == "git" or os.path.basename(words[0]) == "git":
             where, sub, rest = git_target(words, here, env)
             if where is not None and mutates_git(sub, rest) and (top := main_checkout_root(where)):
-                return main_checkout_message(top)
+                hard = sub == "reset" and "--hard" in rest
+                yield Ask(RESET_REASON.format(top=top)) if hard else main_checkout_message(top)
             if sub == "push" and where is not None and chezmoi_checkout(where) and pushes_main(rest):
-                return SHIP_REASON
+                yield SHIP_REASON
             if (
                 sub == "pull"
                 and where is not None
@@ -942,22 +1045,20 @@ def bash_block(command: str, cwd: str) -> str | None:
                 and chezmoi_checkout(where)
                 and main_checkout_root(where)
             ):
-                return CHEZMOI_PULL_REASON
+                yield CHEZMOI_PULL_REASON
             for session_wt in session_wts:
                 if git_worktree_remove_blocks_self(where, sub, rest, session_wt):
-                    return self_delete_message(session_wt)
+                    yield self_delete_message(session_wt)
         elif os.path.basename(words[0]) == "jj":
-            if reason := jj_block(words, here, env):
-                return reason
+            yield jj_block(words, here, env)
         elif os.path.basename(words[0]) == "gh" and (reason := gh_pr_create_block(words, here)):
-            return reason
+            yield reason
         elif (hit := session_worktree_taken(words, here, env, session_wts)) is not None:
-            return self_delete_message(hit)
+            yield self_delete_message(hit)
         elif (reason := chezmoi_block(words, here, env)) or (
             here and chezmoi_checkout(here) and (reason := package_block(words))
         ):
-            return reason
-    return None
+            yield reason
 
 
 # --- chezmoi source repos -----------------------------------------------------
@@ -1166,7 +1267,8 @@ def chezmoi_block(words: list[str], cwd: str | None, env: Mapping[str, str] | No
 
     writes_home = sub in HOME_WRITERS or (sub in ("init", "edit") and flags & {"-a", "--apply"})
     if writes_home and not dry and not sandboxed and (source_wt or cwd_wt):
-        return CHEZMOI_APPLY_REASON.format(sub=sub)
+        reason = CHEZMOI_APPLY_REASON.format(sub=sub)
+        return Ask(reason) if sub == "apply" else reason
     if source and source_dir is None:
         return None
     if sub in SOURCE_WRITERS and not dry and cwd_tree and not source_wt:
@@ -1218,7 +1320,7 @@ def aws_profile_bash_block(text: str) -> str | None:
     if not bad:
         return None
     names = ", ".join(json.dumps(p) for p in bad)
-    return f'Blocked: non-read-only profile(s): {names}. Only profiles ending in "read-only" are permitted.'
+    return Ask(f'Blocked: non-read-only profile(s): {names}. Only profiles ending in "read-only" are permitted.')
 
 
 def aws_profile_edit_block(path: str, added: str) -> str | None:
@@ -1275,14 +1377,16 @@ def edit_block(args: dict, cwd: str) -> str | None:
 
 def shell_block(command: str, cwd: str) -> str | None:
     stripped = strip_messages(command)
-    return (
-        bypass_block(stripped)
-        or rm_block(stripped)
-        or stage_block(stripped, command, cwd)
-        or branch_block(stripped)
-        or bash_block(command, cwd)
-        or home_redirect_block(stripped, cwd)
-        or aws_profile_bash_block(stripped)
+    return strictest(
+        (
+            bypass_block(stripped),
+            rm_block(stripped),
+            stage_block(stripped, command, cwd),
+            branch_block(stripped, command, cwd),
+            bash_block(command, cwd),
+            home_redirect_block(stripped, cwd),
+            aws_profile_bash_block(stripped),
+        )
     )
 
 
@@ -1313,6 +1417,7 @@ def main() -> None:
         sys.exit(0)
     is_agy, tool, args, cwd, is_claude = parsed
     cwd = native_path(cwd)
+    rewritable = is_claude and tool == "Bash"
     if tool == "call_mcp_tool" or tool.startswith("mcp__"):
         call = unwrap_mcp(tool, args)
         if call is None:
@@ -1328,13 +1433,13 @@ def main() -> None:
                 reason = PS_REMOVE_REASON
         reason = reason or shell_block(command, cwd)
         # Claude Code can run a rewritten command, which saves the agent a turn.
-        if reason == RM_REASON and is_claude and (new := rm_to_trash(command)) and shell_block(new, cwd) is None:
+        if reason == RM_REASON and rewritable and (new := rm_to_trash(command)) and shell_block(new, cwd) is None:
             output = {"hookEventName": "PreToolUse", "updatedInput": {**args, "command": new}}
             print(json.dumps({"hookSpecificOutput": output}))
             sys.exit(0)
     else:
         reason = edit_block(args, cwd)
-    respond(is_agy, reason)
+    respond(is_agy, reason, is_claude)
 
 
 if __name__ == "__main__":
