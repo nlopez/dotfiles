@@ -473,6 +473,9 @@ export function formatCtxSegment(pct: number | null | undefined, showUnknown = f
   return showUnknown ? c(DIM, "ctx ?") : "";
 }
 
+/** Matches Claude Code's statusLine.refreshInterval in dot_claude/modify_settings.json.tmpl. */
+const IDLE_REFRESH_MS = 10_000;
+
 const GOOGLE_ULTRA_QUOTA_URL = "https://generativelanguage.googleapis.com/v1alpha:getUsagePerUserQuota";
 const GOOGLE_QUOTA_TTL_MS = 60_000;
 const GOOGLE_QUOTA_TURN_COOLDOWN_MS = 10_000;
@@ -612,6 +615,7 @@ export default function (pi: ExtensionAPI) {
   const dirtyByCwd = new Map<string, boolean>();
   const jjByCwd = new Map<string, JjWorkspace[] | null>();
   let dirtyTimer: ReturnType<typeof setTimeout> | undefined;
+  let refreshTimer: ReturnType<typeof setInterval> | undefined;
   let requestRender: (() => void) | undefined;
   let activeCwd = process.cwd();
 
@@ -718,6 +722,11 @@ export default function (pi: ExtensionAPI) {
     refreshGoogleQuota(ctx);
     if (ctx.mode !== "tui") return;
 
+    // Other sessions change the repo's workspaces while this one is idle.
+    clearInterval(refreshTimer);
+    refreshTimer = setInterval(() => scheduleDirtyCheck(activeCwd), IDLE_REFRESH_MS);
+    refreshTimer.unref();
+
     ctx.ui.setFooter((tui, _theme, footerData) => {
       requestRender = () => tui.requestRender();
       const unsubBranch = footerData.onBranchChange(() => {
@@ -782,6 +791,8 @@ export default function (pi: ExtensionAPI) {
   pi.on("agent_end", async (_e, ctx) => refreshGoogleQuota(ctx, GOOGLE_QUOTA_TURN_COOLDOWN_MS));
 
   pi.on("session_shutdown", async () => {
+    clearInterval(refreshTimer);
+    refreshTimer = undefined;
     if (dirtyTimer) {
       clearTimeout(dirtyTimer);
       dirtyTimer = undefined;

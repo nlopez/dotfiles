@@ -85,9 +85,11 @@ for event, groups in rex_hooks.items():
     current["hooks"][event] = current["hooks"].get(event, []) + groups
 
 # Status line: single TypeScript implementation shared with Pi and Antigravity.
+# refreshInterval (seconds) keeps an idle session's jj workspaces current.
 current["statusLine"] = {
     "type": "command",
     "command": {{ includeTemplate "statusline-cmd" . | trim }},
+    "refreshInterval": 10,
 }
 current.setdefault("env", {})
 # The native install (.chezmoiscripts/run_after_03-claude-code.sh.tmpl) updates
