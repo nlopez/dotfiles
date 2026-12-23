@@ -69,8 +69,8 @@ current["hooks"] = {
     event: atuin_hook for event in ("PreToolUse", "PostToolUse", "PostToolUseFailure")
 }
 
-# PreToolUse: block shell commands that skip git hooks or signing, delete
-# permanently, stage blindly, switch branches, or use non-read-only cloud
+# PreToolUse: block shell commands that skip git hooks or signing,
+# stage blindly, switch branches, or use non-read-only cloud
 # profiles, and file edits in main checkouts or with chat-narrating comments
 # (rules in ~/.local/bin/agent-guard, shared with agy).
 current["hooks"]["PreToolUse"] = atuin_hook + [{

@@ -3,7 +3,6 @@
 
 Shell commands are refused when they:
 - skip git hooks, disable commit signing (git's or jj's), or rebase-merge a PR on GitHub;
-- delete files permanently (`rm`, `find -delete`);
 - stage every change in the work tree (`git add -A`, `git commit -a`) outside a linked worktree;
 - switch the branch of an existing checkout;
 - move or push jj's main bookmark;
@@ -23,7 +22,7 @@ A jj workspace counts as a linked worktree: in a colocated repo it is one.
 
 The rules on staging, branches and main checkouts don't apply to repos in temp directories, which no
 other session shares. Claude Code asks the user, instead of refusing, about `git reset --hard` in a
-main checkout, `chezmoi apply` from a worktree, a writable cloud profile, and an rm that ssh runs.
+main checkout, `chezmoi apply` from a worktree, and a writable cloud profile.
 
 Heredoc bodies and quoted commit/PR message arguments are ignored.
 
@@ -195,96 +194,9 @@ def bypass_block(text: str) -> str | None:
     return None
 
 
-# --- permanent deletes --------------------------------------------------------
-
-RM_REASON = (
-    "Blocked: rm and find -delete delete permanently. Run `trash <path>...` "
-    "instead; it moves files to the system trash. Do not pass flags such as -rf."
-)
-
-SSH_RM_REASON = Ask(
-    "Blocked: this rm runs on another host over ssh, where deleted files can't be restored from a trash."
-)
-
-# A command word starts after a separator, a subshell opener, or a wrapper.
-WRAPPER = r"(?:sudo|xargs|exec|command|time|env|nohup)(?:\s+-\w+(?:\s+[^-\s]\S*)?)*"  # with options: sudo -u bob
-START = r"(?:^|[;&|(){`\n]|\$\(|\b(?:" + WRAPPER + r"|then|do|else)\s)\s*"
-RM = re.compile(START + r"\\?(?:/(?:usr/)?bin/)?rm(?=\s|$)")
-EXEC_RM = re.compile(r"-exec(?:dir)?\s+\\?(?:/(?:usr/)?bin/)?rm(?=\s|$)")
-FIND_DELETE = re.compile(r"\bfind\b[^;&|\n]*\s-delete\b")
-
-# Quoted arguments of these commands never run here: grep and sed patterns, and
-# ssh's remote command. A double-quoted one stays when it substitutes a command,
-# which the local shell runs.
-DATA_CMD = re.compile(START + r"(?:\S*/)?(?:grep|egrep|fgrep|rg|sed|ssh)(?=\s)")
-QUOTED = re.compile(r"""'[^']*'|\$'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*\"""")
-
-
-def strip_data_args(text: str) -> str:
-    out, pos = [], 0
-    while m := DATA_CMD.search(text, pos):
-        out.append(text[pos : m.end()])
-        i = m.end()
-        while i < len(text) and text[i] not in ";&|\n)":
-            if q := QUOTED.match(text, i):
-                arg = q.group(0)
-                out.append(arg if arg[0] == '"' and ("$(" in arg or "`" in arg) else " ")
-                i = q.end()
-            else:
-                out.append(text[i])
-                i += 1
-        pos = i
-    out.append(text[pos:])
-    return "".join(out)
-
-
-# An ssh command up to a separator or a substitution, which the local shell runs.
-SSH = re.compile(START + r"(?:\S*/)?ssh\s[^;&|\n()`<>]*")
-
-
-def rm_block(text: str) -> str | None:
-    def deletes(t: str) -> bool:
-        return any(p.search(t) for p in (RM, EXEC_RM, FIND_DELETE))
-
-    text = strip_data_args(text)
-    if not deletes(text):
-        return None
-    return RM_REASON if deletes(SSH.sub(" ; ", text)) else SSH_RM_REASON
-
-
-# A plain rm at the start of a command becomes trash when its flags are only -r/-R/-f/-d/-v
-# and come before its paths. rm behind a wrapper (sudo, xargs, command), -exec rm, and
-# find -delete stay blocked.
-RM_ARG = r"""(?!-)(?:'[^']*'|"(?:[^"\\]|\\.)*"|[^\s;&|()<>'"])+"""
-RM_PLAIN = re.compile(
-    r"(?P<pre>(?:^|[;&|(){\n]|\b(?:then|do|else)\s)\s*)\\?(?:/(?:usr/)?bin/)?rm"
-    r"(?:\s+-[rRfdv]+)*(?:\s+--)?"
-    r"(?P<args>(?:\s+" + RM_ARG + r")+)"
-    r"(?P<redirects>(?:\s+\d*>>?&?\s*\S+)*)"
-    r"(?=\s*(?:$|[;&|)}\n]))"
-)
-
-
-def rm_to_trash(command: str) -> str | None:
-    """command with each plain rm replaced by trash; None when a heredoc could hold an rm line."""
-    if "<<" in command:
-        return None
-    return RM_PLAIN.sub(lambda m: m["pre"] + "trash --" + m["args"] + m["redirects"], command)
-
-
 # --- PowerShell ---------------------------------------------------------------
 
-PS_REMOVE_REASON = (
-    "Blocked: Remove-Item and its aliases delete permanently. Run `trash <path>...` instead; it moves "
-    "files to the Recycle Bin."
-)
 PS_START = r"(?P<start>(?:^|[;&|(){}\n])\s*)"
-# Remove-Item on a drive that isn't files (Env:, Function:, ...) deletes nothing on disk.
-PS_REMOVE = re.compile(
-    PS_START + r"(?:Remove-Item|rm|ri|rmdir|rd|del|erase)(?=\s|$)"
-    r"(?!\s+(?:-\w+\s+)*['\"]?(?:env|variable|function|alias):)",
-    re.I,
-)
 PS_HERE_STRING = re.compile(r"@(['\"])[ \t]*\r?\n.*?\n\1@", re.S)
 PS_SET_ENV = re.compile(r"\$env:(\w+)\s*=\s*", re.I)
 PS_ENV = re.compile(r"\$env:(\w+)", re.I)
@@ -800,20 +712,24 @@ def deletes_session_root(
     return False
 
 
+# Commands that delete their arguments, including PowerShell's.
+REMOVERS = {"trash", "rm", "rmdir", "remove-item", "ri", "rd", "del", "erase"}
+
+
 def session_worktree_taken(
     words: list[str],
     here: str | None,
     env: Mapping[str, str],
     session_wts: list[tuple[str, str, str | None]],
 ) -> tuple[str, str, str | None] | None:
-    """The session worktree that a `wt remove`, `trash` or `mv` command deletes or moves away, if any."""
+    """The session worktree that a `wt remove`, `rm`, `trash` or `mv` command deletes or moves away, if any."""
     name = os.path.basename(words[0])
     if name == "wt":
         parsed = wt_remove_target(words, here, env)
         if parsed is None or parsed[0] is None:
             return None
         return next((w for w in session_wts if wt_remove_blocks_self(parsed[0], parsed[1], w)), None)
-    if name in ("trash", "mv"):
+    if name.lower() in REMOVERS or name == "mv":
         paths = [a for a in words[1:] if not a.startswith("-")]
         if name == "mv":
             paths = paths[:-1]  # drop the destination, which mv creates
@@ -1380,7 +1296,6 @@ def shell_block(command: str, cwd: str) -> str | None:
     return strictest(
         (
             bypass_block(stripped),
-            rm_block(stripped),
             stage_block(stripped, command, cwd),
             branch_block(stripped, command, cwd),
             bash_block(command, cwd),
@@ -1417,7 +1332,6 @@ def main() -> None:
         sys.exit(0)
     is_agy, tool, args, cwd, is_claude = parsed
     cwd = native_path(cwd)
-    rewritable = is_claude and tool == "Bash"
     if tool == "call_mcp_tool" or tool.startswith("mcp__"):
         call = unwrap_mcp(tool, args)
         if call is None:
@@ -1425,18 +1339,10 @@ def main() -> None:
         tool, args = call
     if tool in SHELL_TOOLS:
         command = args.get("command") or args.get("CommandLine") or ""
-        reason = None
         # Antigravity's run_command is PowerShell on Windows.
         if tool == "PowerShell" or (tool == "run_command" and os.name == "nt"):
             command = from_powershell(command)
-            if PS_REMOVE.search(strip_data_args(strip_messages(command))):
-                reason = PS_REMOVE_REASON
-        reason = reason or shell_block(command, cwd)
-        # Claude Code can run a rewritten command, which saves the agent a turn.
-        if reason == RM_REASON and rewritable and (new := rm_to_trash(command)) and shell_block(new, cwd) is None:
-            output = {"hookEventName": "PreToolUse", "updatedInput": {**args, "command": new}}
-            print(json.dumps({"hookSpecificOutput": output}))
-            sys.exit(0)
+        reason = shell_block(command, cwd)
     else:
         reason = edit_block(args, cwd)
     respond(is_agy, reason, is_claude)

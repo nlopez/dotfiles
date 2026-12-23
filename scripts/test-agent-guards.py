@@ -25,28 +25,13 @@ SCRATCH_ROOTS, guard_mod.SCRATCH_ROOTS = guard_mod.SCRATCH_ROOTS, ()
 
 # (guard, command, blocked)
 CASES = [
-    (GUARD, "rm -rf build", True),
-    (GUARD, "echo hi && rm x", True),
-    (GUARD, "ls | xargs rm", True),
-    (GUARD, "ls | xargs -t rm", True),
-    (GUARD, "command rm x", True),
-    (GUARD, "/bin/rm x", True),
-    (GUARD, "sudo rm x", True),
-    (GUARD, "sudo -u bob rm x", True),
-    (GUARD, "sudo -E rm x", True),
-    (GUARD, "find . -name '*.pyc' -delete", True),
-    (GUARD, "find . -name x -exec rm {} +", True),
+    (GUARD, "rm -rf build", False),
+    (GUARD, "find . -name x -delete", False),
     (GUARD, "git rm x", False),
     (GUARD, "trash x", False),
     (GUARD, "git commit -m fixrm", False),
     (GUARD, 'gh pr create --body "use rm -rf"', False),
     (GUARD, "git commit -F - <<EOF\nrm stuff\nEOF", False),
-    (GUARD, "sed -i 's/cleanup() { rm -f x; }/:/' f", False),
-    (GUARD, 'grep -n "EOF\\|rm -f" f', False),
-    (GUARD, "ssh host 'd=$(mktemp -d); rm -rf $d'", False),
-    (GUARD, 'ssh host "echo $(rm -rf x)"', True),
-    (GUARD, "sed -i s/a/b/ f; rm x", True),
-    (GUARD, "rg 'a|b' . | xargs rm", True),
     (GUARD, "git add -A", True),
     (GUARD, "git add --all", True),
     (GUARD, "git add -u", True),
@@ -86,9 +71,8 @@ CASES = [
     (GUARD, "git commit --no-edit --no-status -m x", False),
     (GUARD, "git log --no-merges --verify", False),
     (GUARD, "git push --no-verbose origin feat", False),
-    (GUARD, "cat <<EOF | rm -rf build\nhi\nEOF", True),
     (GUARD, "cat <<EOF | git commit --no-verify -m x\nhi\nEOF", True),
-    (GUARD, "cat <<-'EOF' >f; rm x\n\thi\n\tEOF", True),
+    (GUARD, "cat <<-'EOF' >f; git push --no-verify\n\thi\n\tEOF", True),
     (GUARD, "cat <<EOF >notes.md\nrun rm -rf build, then git commit --no-verify\nEOF", False),
     (GUARD, "cat <<EOF >empty\nEOF\necho done", False),
     (GUARD, "cat <<-EOF >f\n\trm -rf x\n\tEOF", False),
@@ -313,7 +297,7 @@ def main():
 
     # Antigravity protocol smoke tests for command guards
     agy_cmd_cases = [
-        (GUARD, "rm -rf build", True),
+        (GUARD, "git push --no-verify", True),
         (GUARD, "trash build", False),
         (GUARD, "git switch main", True),
         (GUARD, "wt switch --create --no-cd feat", False),
@@ -330,13 +314,13 @@ def main():
     # context-mode's tools that run shell commands, as Claude Code and Antigravity call them.
     ctx = "mcp__plugin_context-mode_context-mode__"
     mcp_cases = [
-        ("ctx_execute", {"language": "shell", "code": "rm -rf build"}, True),
+        ("ctx_execute", {"language": "shell", "code": "git push --no-verify"}, True),
         ("ctx_execute", {"language": "shell", "code": "ls build"}, False),
-        ("ctx_execute", {"language": "powershell", "code": "Remove-Item build"}, True),
-        ("ctx_execute", {"language": "javascript", "code": "console.log('rm x')"}, False),
+        ("ctx_execute", {"language": "powershell", "code": "git push --no-verify"}, True),
+        ("ctx_execute", {"language": "javascript", "code": "console.log('git push --no-verify')"}, False),
         ("ctx_batch", {"commands": ["ls", "git commit --no-verify -m x"], "queries": ["x"]}, True),
         ("ctx_batch", {"commands": ["ls", "git status"], "queries": ["x"]}, False),
-        ("ctx_search", {"queries": ["rm -rf build"]}, False),
+        ("ctx_search", {"queries": ["git push --no-verify"]}, False),
         ("ctx_index", {"path": str(HOME / "x.md")}, False),
     ]
     for tool, args, want in mcp_cases:
@@ -508,13 +492,9 @@ def main():
                 failures.append(f"{GUARD.name}: wrong block message in {repo.name}: {message!r}")
 
         powershell_cases = [
-            (tmp, "Remove-Item -Recurse -Force build", True),
-            (tmp, "Get-ChildItem *.tmp | ForEach-Object { del $_ }", True),
-            (tmp, "rm x", True),
-            (tmp, "Remove-Item Env:FOO; Remove-Item -Path function:foo", False),
             (tmp, "trash build", False),
-            (tmp, 'git commit -m "stop using; del x"', False),
-            (tmp, "git commit -m @'\nsay; rm x\n'@", False),
+            (tmp, 'git commit -m "stop using; git push --no-verify"', False),
+            (tmp, "git commit -m @'\nsay; git push --no-verify\n'@", False),
             (tmp, "git commit --no-verify -m x", True),
             (tmp, "$env:JJ_CONFIG = 'x'; jj git push", True),
             (tmp, "$env:AWS_PROFILE = 'admin'; aws s3 ls", True),
@@ -540,6 +520,8 @@ def main():
         # trash, mv and `git worktree move` delete the session's worktree as surely as remove does.
         moved_cases = [
             (linked, f"trash {sh(linked)}", True),
+            (linked, f"rm -rf {sh(linked)}", True),
+            (linked, "rm -rf build", False),
             (linked, f"trash {sh(tmp)}", True),
             (linked, "trash a.py build", False),
             (linked, f"trash {sh(nested_wt)}", False),
@@ -663,11 +645,6 @@ def scratch_and_ask_cases():
             (wt, "chezmoi apply --force ~/.zshrc", "ask"),
             (wt, "chezmoi update", "deny"),
             (wt, "AWS_PROFILE=admin aws s3 ls", "ask"),
-            (wt, "ssh host sudo rm -rf /tmp/x", "ask"),
-            (wt, "ssh host sudo rm x; rm y", "deny"),
-            (wt, "ssh host sudo rm $(rm y)", "deny"),
-            (wt, "ssh host ls | xargs rm", "deny"),
-            (wt, "sudo rm x", "deny"),
         ]
         guard_mod.SCRATCH_ROOTS = (os.path.realpath(scratch.parent),)
         try:
@@ -716,38 +693,10 @@ def subprocess_smoke_tests():
                 }
             )
 
-        rewrites = (
-            ("rm -rf build", "trash -- build"),
-            ('echo hi && rm -f "a b" c 2>/dev/null', 'echo hi && trash -- "a b" c 2>/dev/null'),
-            ("if x; then /bin/rm -r -- d; fi", "if x; then trash -- d; fi"),
-        )
-        for command, want in rewrites:
-            r = claude(command)
-            try:
-                out = json.loads(r.stdout)["hookSpecificOutput"]
-            except (ValueError, KeyError, TypeError):
-                out = {}
-            if r.returncode != 0 or out.get("updatedInput", {}).get("command") != want or "permissionDecision" in out:
-                failures.append(
-                    f"{GUARD.name} (subprocess): {command!r} should become {want!r}: {r.returncode} {r.stdout!r}"
-                )
-        for command in (
-            "sudo rm x",
-            "rm -i x",
-            "rm -r x -f",
-            "ls | xargs rm",
-            "rm x && git push --no-verify",
-            "rm $(cat l)",
-        ):
-            r = claude(command)
-            if r.returncode != 2 or r.stdout:
-                failures.append(
-                    f"{GUARD.name} (subprocess): {command!r} should stay blocked: {r.returncode} {r.stdout!r}"
-                )
-        r = guard({"tool_name": "bash", "cwd": neutral, "tool_input": {"command": "rm -rf build"}})
-        if r.returncode != 2 or "trash" not in r.stderr:
+        r = guard({"tool_name": "bash", "cwd": neutral, "tool_input": {"command": "git push --no-verify"}})
+        if r.returncode != 2 or "hooks" not in r.stderr:
             failures.append(
-                f"{GUARD.name} (subprocess pi): rm -rf should exit 2 with a reason: {r.returncode} {r.stderr!r}"
+                f"{GUARD.name} (subprocess pi): --no-verify should exit 2 with a reason: {r.returncode} {r.stderr!r}"
             )
         r = claude("trash build")
         if r.returncode != 0 or r.stdout or r.stderr:
@@ -758,7 +707,7 @@ def subprocess_smoke_tests():
                 failures.append(
                     f"{GUARD.name} (subprocess): {command!r} should pass silently: {r.returncode} {r.stdout!r}"
                 )
-        for command, want in (("rm -rf build", "deny"), ("trash build", "allow")):
+        for command, want in (("git push --no-verify", "deny"), ("trash build", "allow")):
             r = agy(command)
             try:
                 verdict = json.loads(r.stdout)
