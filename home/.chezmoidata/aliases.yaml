@@ -39,7 +39,6 @@ aliases:
 - {name: kns, cmd: "kubens"}
 - {name: kctx, cmd: "kubectx"}
 - {name: tf, cmd: "terraform"}
-- {name: claude, cmd: "claude-freehand"}
 - {name: tfinit, cmd: "terraform init", global: true}
 - {name: tfapply, cmd: "terraform apply tfplan.bin", global: true}
 - {name: tfshow, cmd: "terraform show tfplan.bin", global: true}
