@@ -107,6 +107,19 @@ autoload -Uz url-quote-magic
 zle -N self-insert url-quote-magic
 
 ###############################################################################
+# Working directory reporting
+###############################################################################
+# Tell the terminal the current directory (OSC 7) before each prompt, so Rex
+# opens new panes and tabs in it.
+function _osc7_cwd() {
+  emulate -L zsh
+  setopt extended_glob no_multibyte
+  local LC_ALL=C MATCH MBEGIN MEND
+  printf '\e]7;file://%s%s\e\\' "$HOST" "${PWD//(#m)[^A-Za-z0-9\/._~-]/%${(l:2::0:)$(( [##16]#MATCH ))}}"
+}
+[[ $TERM == dumb ]] || add-zsh-hook precmd _osc7_cwd
+
+###############################################################################
 # Environment, aliases
 ###############################################################################
 (( ${+commands[less]} )) && { : ${PAGER:=less}; : ${LESS:=-FR}; export PAGER LESS }
