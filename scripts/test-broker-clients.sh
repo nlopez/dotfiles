@@ -574,6 +574,25 @@ out="$(agentgh pr list -R nologin/repo)"
 contains "an agent's gh warns when the routed account has no login" "which has no stored gh token" "${out}"
 contains "and falls back to agent-broker's token" "broker-nologin/repo" "${out}"
 
+# In a clone of someone else's repo, gh uses the account of the repo's git identity.
+idgh() { # idgh <username> <GH_CONFIG_DIR or ""> <arg>...
+  local user=$1 dir=$2
+  shift 2
+  git -C "${gs}/clone" config credential.https://github.com.username "${user}"
+  (cd "${gs}/clone" && env -i HOME="${gs}/home" PATH="${gs}/shims:${gs}/bin:/usr/bin:/bin" GIT_CONFIG_NOSYSTEM=1 \
+    ${dir:+GH_CONFIG_DIR="${dir}"} "${gs}/shims/gh" "$@" 2>&1)
+}
+git init -q "${gs}/clone"
+git -C "${gs}/clone" remote add origin https://github.com/upstream/repo
+agentdir="${gs}/home/.local/state/gh/nlopez-agent"
+expect "an agent's gh follows the clone's git identity" "token-hobby" "$(idgh hobby "${agentdir}" pr create)"
+expect "a person's gh follows the clone's git identity" "token-hobby" "$(idgh hobby "" pr create)"
+expect "and for -R of an unlisted owner" "token-hobby" "$(idgh hobby "" pr list -R someone/repo)"
+expect "but not for nlopez's repos" "broker-nlopez/repo" "$(idgh hobby "${agentdir}" pr list -R nlopez/repo)"
+expect "nor for an identity owner-accounts doesn't list" "broker-upstream/repo" "$(idgh stranger "${agentdir}" pr create)"
+expect "nor for SilentShout42's" "broker-upstream/repo" "$(idgh SilentShout42 "${agentdir}" pr create)"
+contains "gh warns when the identity's account has no login" "which has no stored gh token" "$(idgh missing "" pr create)"
+
 # With a real bao on PATH, sign through a dev server's transit engine, so the
 # reply format is OpenBao's own.
 if real_bao="$(command -v bao)"; then

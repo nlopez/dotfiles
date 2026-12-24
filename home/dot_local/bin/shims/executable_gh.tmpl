@@ -7,9 +7,11 @@
 {{- $ss42 := and $agents (ne .kind "agent-linux") .agents.silentshout42.token_ref }}
 
 # Account routing: owners listed in ~/.config/gh/owner-accounts (generated
-# from the private data) use the account named there; every other owner uses
-# the personal one (nlopez). A listed account without a stored token falls
-# back to gh's active account, with a warning on stderr.
+# from the private data) use the account named there. Other owners use the
+# account of the current repo's git identity when that file lists it (so a clone
+# of someone else's repo acts as the account that commits in it), except
+# nlopez's own repos, and else the personal one (nlopez). An account without a
+# stored token falls back to gh's active account, with a warning on stderr.
 #
 # The owner comes from, in order: -R/--repo, $GH_REPO, an
 # argument that is a github.com URL (e.g. `gh pr view <url>`), the endpoint or
@@ -61,6 +63,26 @@ api_target() {
   done
   return 1
 }
+{{- if ne .kind "agent-linux" }}
+
+# <owner> -> its account in owner-accounts, else the current repo's git identity
+# (credential username) if owner-accounts lists that account. SilentShout42's
+# identity is left out: only its listed owners use it.
+routes=${XDG_CONFIG_HOME:-$HOME/.config}/gh/owner-accounts
+account_of() {
+  [ -f "$routes" ] || return 0
+  o=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')
+  a=$([ -n "$o" ] && awk -v o="$o" '$1 == o { print $2; exit }' "$routes")
+  if [ -z "$a" ] && [ "$o" != nlopez ]; then
+    u=$(git config credential.https://github.com.username 2>/dev/null)
+    case $u in
+      ''|nlopez|{{ .agents.silentshout42.login }}) ;;
+      *) a=$(awk -v u="$u" '!/^#/ && $2 == u { print u; exit }' "$routes") ;;
+    esac
+  fi
+  printf '%s' "$a"
+}
+{{- end }}
 {{- if $agents }}
 
 # <repo spec or URL> -> <owner>/<repo>, for github.com only.
@@ -152,9 +174,7 @@ if [ -n "$route" ]; then
 {{- if ne .kind "agent-linux" }}
     # Owners routed to an account that has no agent identity of its own use the
     # human's stored login for that account, with everything it can do.
-    routes=${XDG_CONFIG_HOME:-$HOME/.config}/gh/owner-accounts
-    lower=$(printf '%s' "$owner" | tr '[:upper:]' '[:lower:]')
-    acct=$([ -n "$lower" ] && [ -f "$routes" ] && awk -v o="$lower" '$1 == o { print $2; exit }' "$routes")
+    acct=$(account_of "$owner")
     case $acct in
       ''|nlopez|{{ .agents.silentshout42.login }}) ;;
       *)
@@ -163,7 +183,7 @@ if [ -n "$route" ]; then
           GH_TOKEN=$tok; export GH_TOKEN
           exec "$real" "$@"
         fi
-        echo "gh shim: $routes routes $owner to $acct, which has no stored gh token (gh auth login; the login's case must match); falling back to agent-broker's" >&2 ;;
+        echo "gh shim: ${owner:-this repo} uses $acct ($routes), which has no stored gh token (gh auth login; the login's case must match); falling back to agent-broker's" >&2 ;;
     esac
 {{- end }}
     if [ "$sub" = api ] && [ "$target" = "$origin" ]; then
@@ -186,7 +206,6 @@ if [ -n "$route" ]; then
 {{- end }}
 {{- if ne .kind "agent-linux" }}
   tok=''
-  routes=${XDG_CONFIG_HOME:-$HOME/.config}/gh/owner-accounts
   lower=$(printf '%s' "$owner" | tr '[:upper:]' '[:lower:]')
   acct=
   if [ -n "$owner" ] && [ "$lower" = "$(printf '%s' "$origin_owner" | tr '[:upper:]' '[:lower:]')" ] &&
@@ -198,7 +217,7 @@ if [ -n "$route" ]; then
   fi
   routed=
   if [ -z "$acct" ]; then
-    routed=$([ -n "$lower" ] && [ -f "$routes" ] && awk -v o="$lower" '$1 == o { print $2; exit }' "$routes")
+    routed=$(account_of "$owner")
     acct=$routed
   fi
   if [ -z "$acct" ]; then
@@ -207,7 +226,7 @@ if [ -n "$route" ]; then
   [ -n "$tok" ] || tok=$("$real" auth token --user "$acct" 2>/dev/null)
   # gh matches --user against the stored login case-sensitively.
   [ -z "$tok" ] && [ -n "$routed" ] &&
-    echo "gh shim: $routes routes $owner to $routed, which has no stored gh token (gh auth login; the login's case must match); falling back to gh's active account" >&2
+    echo "gh shim: ${owner:-this repo} uses $routed ($routes), which has no stored gh token (gh auth login; the login's case must match); falling back to gh's active account" >&2
 {{- end }}
   if [ -n "$tok" ]; then
     GH_TOKEN=$tok; export GH_TOKEN
