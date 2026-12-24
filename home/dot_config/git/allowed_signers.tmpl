@@ -4,6 +4,11 @@
 # Its coding agents' key (config_silentshout42_agent).
 161982876+SilentShout42@users.noreply.github.com namespaces="git" {{ .agents.silentshout42.signing_key }}
 {{- end }}
+{{- with (includeTemplate "private-data" . | fromYaml).git.private_identity }}
+
+# config_private_identity
+{{ .email }} namespaces="git" {{ .signingkey }}
+{{- end }}
 
 # Nick Lopez — noreply GitHub identity (nlopez, open-source contributions)
 # Ed25519 key (primary). RSA key below kept for SSH signing compatibility

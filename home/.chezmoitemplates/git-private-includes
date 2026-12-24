@@ -1,0 +1,28 @@
+{{- /* includeIf rules that select the identity in the private data
+     (git.private_identity: login, name, email, signingkey, owners) for its owners'
+     repos: ~/.config/git/config_private_identity. Nothing without one. `part` is
+     "gitdir" (the clone's location) or "remote" (fallbacks for clones elsewhere,
+     by remote URL; hasconfig globs are case-sensitive, so each letter matches both).
+     Usage: {{ template "git-private-includes" (dict "part" "gitdir" "ctx" .) }} */ -}}
+{{- $part := .part }}
+{{- range (includeTemplate "private-data" .ctx | fromYaml).git.private_identity.owners }}
+{{- if eq $part "gitdir" }}
+
+[includeIf "gitdir/i:~/src/github.com/{{ . }}/**"]
+  path = config_private_identity
+
+[includeIf "gitdir/i:~/Projects/github.com/{{ . }}/**"]
+  path = config_private_identity
+{{- else }}
+{{- $glob := "" }}
+{{- range splitList "" . }}
+{{-   $glob = print $glob (eq (lower .) (upper .) | ternary . (printf "[%s%s]" (upper .) (lower .))) }}
+{{- end }}
+
+[includeIf "hasconfig:remote.*.url:https://github.com/{{ $glob }}/**"]
+  path = config_private_identity
+
+[includeIf "hasconfig:remote.*.url:git@github.com:{{ $glob }}/**"]
+  path = config_private_identity
+{{- end }}
+{{- end -}}

@@ -7,6 +7,7 @@ mcp_servers: {}
 mcp_retired: []
 git:
   nlopez_gitdirs: []
+  private_identity: {}
 gh_routes: {}
 worktrunk_projects: []
 scan_patterns: []

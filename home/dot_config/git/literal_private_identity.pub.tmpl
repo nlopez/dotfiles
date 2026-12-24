@@ -1,0 +1,3 @@
+{{- with (includeTemplate "private-data" . | fromYaml).git.private_identity -}}
+{{ .signingkey }}
+{{ end -}}

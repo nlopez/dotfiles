@@ -171,6 +171,7 @@
 
 ; --- silentshout42 identity: silentshout42 + kamotimestamps org repos ---
 {{- template "git-silentshout42-includes" (dict "part" "gitdir" "path" "config_silentshout42") }}
+{{- template "git-private-includes" (dict "part" "gitdir" "ctx" .) }}
 
 {{/* Fallback: hasconfig catches repos cloned outside the canonical      */}}
 {{/* directory tree. Case-insensitive via [Xx] character classes because  */}}
@@ -183,3 +184,4 @@
 
 ; --- silentshout42 identity fallbacks ---
 {{- template "git-silentshout42-includes" (dict "part" "remote" "path" "config_silentshout42") }}
+{{- template "git-private-includes" (dict "part" "remote" "ctx" .) }}

@@ -1,0 +1,20 @@
+{{- with (includeTemplate "private-data" . | fromYaml).git.private_identity -}}
+; GitHub identity from the private data (git.private_identity), for its owners' repos.
+
+[user]
+  name = {{ .name }}
+  email = {{ .email }}
+  signingkey = key::{{ .signingkey }}
+
+[commit]
+  gpgsign = true
+
+[tag]
+  gpgsign = true
+
+[core]
+  sshCommand = ssh -o IdentityFile=~/.config/git/private_identity.pub -o IdentitiesOnly=yes
+
+[credential "https://github.com"]
+  username = {{ .login }}
+{{ end -}}

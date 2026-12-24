@@ -55,6 +55,20 @@ name = "Silent Shout"
 email = "161982876+SilentShout42@users.noreply.github.com"
 [--scope.signing]
 key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGdsuL9gfvu+aqCFhs12VeEv+uUkbtUskZ1Ny8T7ZkxZ"
+{{- with (includeTemplate "private-data" . | fromYaml).git.private_identity }}
+{{-   $repos := list }}
+{{-   range .owners }}
+{{-     $repos = concat $repos (list (print "~/src/github.com/" .) (print "~/Projects/github.com/" .)) }}
+{{-   end }}
+
+[[--scope]]
+--when.repositories = {{ $repos | toJson }}
+[--scope.user]
+name = {{ .name | quote }}
+email = {{ .email | quote }}
+[--scope.signing]
+key = {{ .signingkey | quote }}
+{{- end }}
 {{- if and .agents.github.enabled (ne .kind "outpost-admin") }}
 
 # Coding agents, as in ~/.config/git/config_agent.
