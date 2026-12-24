@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# threadgrep — find the latest messages you sent coding agents that contain a phrase.
+#
+# atuin threads search ranks whole threads by relevance and also matches agent
+# replies and tool output. This keeps only user messages containing the exact
+# phrase (case-insensitive) and prints the last 5, newest at the bottom:
+# UTC time, thread id (for atuin threads show/resume), surrounding text.
+#
+# Usage: threadgrep PHRASE...
+
+set -euo pipefail
+
+if (($# == 0)); then
+  echo "usage: threadgrep PHRASE..." >&2
+  exit 2
+fi
+
+atuin threads search --limit 0 --style json -- "\"$*\"" |
+  jq -r '.[].session.atuin_id' |
+  while read -r id; do
+    atuin threads show "$id" --style ndjson </dev/null |
+      jq -r --arg q "$*" --arg id "${id: -8}" '
+        select(.kind == "message" and .role == "user")
+        | (.content | map(select(.type == "text").text) | join(" ") | gsub("\\s+"; " ")) as $text
+        | ($text | ascii_downcase | index($q | ascii_downcase)) as $i
+        | select($i)
+        | [.timestamp, $id, $text[([$i - 100, 0] | max):$i + 200]]
+        | @tsv'
+  done | sort | tail -n 5
