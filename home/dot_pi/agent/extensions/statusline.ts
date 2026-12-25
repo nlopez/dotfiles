@@ -3,6 +3,8 @@
  *   <host> | <repo>[/<subpath>][·<wt>] <branch>[*] | <model>[ · <effort>][ · <mode>]
  *     | ctx <pct>% | <5h/7d quota or $cost>[ | <PRs or statuses>]
  *
+ * Above it, in Claude Code and Antigravity: a badge for where the agent's work stands, once it has said so.
+ *
  * In a jj workspace the location is <repo>[/<subpath>] <workspace>[ <state>], followed by
  * a segment for the repo's other workspaces: ws <workspace>[ <state>] · ...
  * State: ↑<n> = n changes not on a remote, ✓ = all changes pushed, none = no changes over trunk.
@@ -630,6 +632,36 @@ export function formatQuotaOrCost(data: Record<string, any>): string {
   return isNumber(usd) && usd > 0 ? c(YELLOW, `$${usd.toFixed(2)}`) : "";
 }
 
+/**
+ * Where the agent in this Rex pane says its work stands: a colored label, how long ago it said so, and why. Read from the
+ * pane's verdict file, which rex-safe-close.lua describes. "" while it works, and when it said nothing.
+ */
+export function agentBadge(env = process.env, now = Date.now()): string {
+  const id = /^block:(\w[\w-]*)$/.exec(env.REX_BLOCK ?? "")?.[1];
+  if (!id) return "";
+  const state = env.XDG_STATE_HOME || join(homedir(), ".local", "state");
+  let v: Record<string, any>;
+  try {
+    v = asRecord(JSON.parse(readFileSync(join(state, "agent-sessions", `${id}.json`), "utf8")));
+  } catch {
+    return "";
+  }
+  if (v.version !== 1 || typeof v.reason !== "string") return "";
+  const reason = v.reason.replace(/[\x00-\x1f\x7f-\x9f]+/g, " ").trim();
+  const why = (prefix: string): string => reason.slice(prefix.length).replace(/^:? */, "");
+  const since = Date.parse(v.updatedAt);
+  const badge = (color: string, label: string, text: string): string =>
+    `${c(`1;30;${color}`, ` ${label} `)} ${
+      Number.isNaN(since) ? "" : c(DIM, `${fmtDuration(Math.max(0, now - since) / 1000)} `)
+    }${text}`;
+  if (v.verdict === "close") return badge("42", "DONE", `safe to close: ${reason}`);
+  if (v.verdict !== "keep") return "";
+  if (reason.startsWith("waiting on")) return badge("43", "WAITING", why("waiting"));
+  if (reason.startsWith("needs you")) return badge("45", "NEEDS YOU", why("needs you"));
+  if (reason.startsWith("blocked")) return badge("41", "BLOCKED", why("blocked"));
+  return "";
+}
+
 export async function runCli(rawInput?: string, argv = process.argv): Promise<string[]> {
   let raw = rawInput ?? "";
   if (rawInput === undefined) {
@@ -680,6 +712,8 @@ export async function runCli(rawInput?: string, argv = process.argv): Promise<st
   }
 
   const lines = packLines(segments, maxWidth, false);
+  const badge = agentBadge();
+  if (badge) lines.unshift(maxWidth > 0 ? truncateAnsi(badge, maxWidth) : badge);
   if (rawInput === undefined) {
     for (const line of lines) process.stdout.write(`${line}\n`);
   }

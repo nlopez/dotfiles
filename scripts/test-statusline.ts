@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import {
+  agentBadge,
   fetchGoogleUltraQuota,
   formatGoogleUltraQuota,
   formatQuotaOrCost,
@@ -16,6 +17,36 @@ import {
 const ANSI = /\x1b\[[0-9;]*m/g;
 const plain = (s: string): string => s.replace(ANSI, "");
 const NOW = 1_800_000_000_000;
+
+delete process.env.REX_BLOCK; // the badge of the pane that runs the tests
+
+describe("agentBadge", () => {
+  it("labels what the agent in the pane said, and nothing while it works", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "statusline-badge-"));
+    try {
+      mkdirSync(join(tmp, "agent-sessions"));
+      const env = { XDG_STATE_HOME: tmp, REX_BLOCK: "block:0a-1" };
+      const badge = (verdict: string, reason: string): string => {
+        const updatedAt = new Date(NOW - 12 * 60_000).toISOString();
+        writeFileSync(
+          join(tmp, "agent-sessions", "0a-1.json"),
+          JSON.stringify({ version: 1, agent: "a", verdict, reason, updatedAt }),
+        );
+        return agentBadge(env, NOW);
+      };
+      assert.equal(agentBadge(env, NOW), "");
+      assert.equal(plain(badge("keep", "waiting on fix-login: the build")), " WAITING  12m on fix-login: the build");
+      assert.ok(badge("keep", "waiting on fix-login").startsWith("\x1b[1;30;43m"));
+      assert.equal(plain(badge("keep", "needs you: pick a name")), " NEEDS YOU  12m pick a name");
+      assert.equal(plain(badge("keep", "blocked")), " BLOCKED  12m ");
+      assert.equal(plain(badge("close", "landed\x1b[2J abc")), " DONE  12m safe to close: landed [2J abc");
+      assert.equal(badge("keep", "works on your last message"), "");
+      assert.equal(agentBadge({ ...env, REX_BLOCK: "block:../x" }, NOW), "");
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+});
 
 describe("statusline CLI", () => {
   it("renders one line for Claude and Antigravity payloads", async () => {
