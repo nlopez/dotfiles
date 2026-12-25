@@ -46,7 +46,7 @@
 {{- $channelSet := eq (get $settings "autoUpdatesChannel") "latest" -}}
 {{- /* The statusline.ts that statusline-cmd runs elsewhere, by a path with forward
    slashes: Claude Code runs this command through Git Bash too. */ -}}
-{{- $statusLine := dict "type" "command" "command" (printf "node \"%s/.pi/agent/extensions/statusline.ts\" --no-prs" (.chezmoi.homeDir | replace "\\" "/")) -}}
+{{- $statusLine := dict "type" "command" "command" (printf "node \"%s/.pi/agent/extensions/statusline.ts\" --no-prs" (.chezmoi.homeDir | replace "\\" "/")) "refreshInterval" 10 -}}
 {{- $statusLineSet := eq (get $settings "statusLine" | toJson) ($statusLine | toJson) -}}
 {{- $autoupdaterOff := hasKey $have "DISABLE_AUTOUPDATER" -}}
 {{- if or $set (not $hooksSet) (not $guardSet) (not $channelSet) (not $statusLineSet) $autoupdaterOff -}}
@@ -65,7 +65,8 @@
 #   autoUpdatesChannel latest: the native install (run_after_03-claude-code)
 #   updates itself to each release as it ships; DISABLE_AUTOUPDATER is dropped.
 #   statusLine: the status bar shared with macOS, Linux, Pi and Antigravity
-#   (~/.pi/agent/extensions/statusline.ts).
+#   (~/.pi/agent/extensions/statusline.ts), also redrawn every 10 seconds, as
+#   an idle session's agent badge and jj workspaces change.
 #   hooks: atuin's (the `atuin hook install claude-code` equivalent), which
 #   records Claude's Bash and PowerShell commands in atuin history. Earlier
 #   atuin hooks are replaced; other hooks, such as Rex's, are kept.
