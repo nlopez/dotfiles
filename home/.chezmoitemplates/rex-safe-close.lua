@@ -212,7 +212,8 @@ rex.action {
       local stay = { id = "keep", title = "Keep it open" }
       local items = keep and { stay, close } or { close, stay }
       if asking == 1 and agents[1] then
-        items[1].subtitle = agents[1].subtitle
+        -- The "Keep it open" row says the first half of "Keep open: <reason>" itself.
+        items[1].subtitle = agents[1].subtitle:gsub("^Keep open: ", "")
       else
         -- One row per agent, only to read: choosing it closes nothing.
         for _, agent in ipairs(agents) do items[#items + 1] = agent end
