@@ -40,7 +40,8 @@ describe("agentBadge", () => {
       assert.equal(plain(badge("keep", "needs you: pick a name")), " NEEDS YOU  12m pick a name");
       assert.equal(plain(badge("keep", "blocked")), " BLOCKED  12m ");
       assert.equal(plain(badge("close", "landed\x1b[2J abc")), " DONE  12m safe to close: landed [2J abc");
-      assert.equal(badge("keep", "works on your last message"), "");
+      assert.equal(plain(badge("keep", "still working")), " WORKING  12m ");
+      assert.equal(badge("keep", "still claims a file"), "");
       assert.equal(agentBadge({ ...env, REX_BLOCK: "block:../x" }, NOW), "");
     } finally {
       rmSync(tmp, { recursive: true, force: true });

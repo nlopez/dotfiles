@@ -634,7 +634,7 @@ export function formatQuotaOrCost(data: Record<string, any>): string {
 
 /**
  * Where the agent in this Rex pane says its work stands: a colored label, how long ago it said so, and why. Read from the
- * pane's verdict file, which rex-safe-close.lua describes. "" while it works, and when it said nothing.
+ * pane's verdict file, which rex-safe-close.lua describes. "" when it said nothing.
  */
 export function agentBadge(env = process.env, now = Date.now()): string {
   const id = /^block:(\w[\w-]*)$/.exec(env.REX_BLOCK ?? "")?.[1];
@@ -656,6 +656,7 @@ export function agentBadge(env = process.env, now = Date.now()): string {
     }${text}`;
   if (v.verdict === "close") return badge("42", "DONE", `safe to close: ${reason}`);
   if (v.verdict !== "keep") return "";
+  if (reason.startsWith("still working")) return badge("44", "WORKING", "").trimEnd();
   if (reason.startsWith("waiting on")) return badge("43", "WAITING", why("waiting"));
   if (reason.startsWith("needs you")) return badge("45", "NEEDS YOU", why("needs you"));
   if (reason.startsWith("blocked")) return badge("41", "BLOCKED", why("blocked"));
