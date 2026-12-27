@@ -1,0 +1,36 @@
+{{- if eq (includeTemplate "machine-name" .) .clef.host -}}
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.local.clef</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>{{ .chezmoi.homeDir }}/.local/share/clef/venv/bin/python</string>
+        <string>{{ .chezmoi.homeDir }}/.local/share/clef/model/clef_mlx.py</string>
+        <string>serve</string>
+        <string>--host</string>
+        <string>127.0.0.1</string>
+        <string>--port</string>
+        <string>{{ .clef.port }}</string>
+        <string>--name</string>
+        <string>clef-flash-4bit</string>
+        <string>--quiet</string>
+    </array>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>HF_HUB_OFFLINE</key>
+        <string>1</string>
+    </dict>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>StandardOutPath</key>
+    <string>{{ .chezmoi.homeDir }}/.local/state/clef/clef.log</string>
+    <key>StandardErrorPath</key>
+    <string>{{ .chezmoi.homeDir }}/.local/state/clef/clef.log</string>
+</dict>
+</plist>
+{{- end }}

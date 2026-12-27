@@ -1,0 +1,22 @@
+{{- if eq (includeTemplate "machine-name" .) .clef.host -}}
+#!/bin/bash
+
+# Install Clef (.chezmoidata/clef.yaml) into ~/.local/share/clef and serve it at
+# login via the LaunchAgent in Library/LaunchAgents/com.local.clef.plist. The
+# first run downloads the 6 GB model.
+# {{ include "Library/LaunchAgents/com.local.clef.plist.tmpl" | sha256sum }}
+# port {{ .clef.port }}
+
+set -eufo pipefail
+
+export PATH="{{ includeTemplate "nix-profile" . }}/bin:$PATH"
+
+{{ template "launchd-reload" }}
+
+dir="$HOME/.local/share/clef"
+mkdir -p "$dir" "$HOME/.local/state/clef"
+uv venv --quiet --allow-existing --python 3.12 "$dir/venv"
+uv pip install --quiet --python "$dir/venv"{{ range .clef.python_packages }} {{ quote . }}{{ end }}
+"$dir/venv/bin/hf" download {{ quote .clef.repo }} --revision {{ quote .clef.revision }} --local-dir "$dir/model" --quiet
+launchd_reload "gui/$(id -u)" "com.local.clef" "$HOME/Library/LaunchAgents/com.local.clef.plist"
+{{- end }}
