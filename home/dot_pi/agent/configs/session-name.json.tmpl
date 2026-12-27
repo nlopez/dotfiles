@@ -1,11 +1,12 @@
 {{- /* Pi's session-name config (npm:@nicknisi/pi-session-name), deployed only on
-   the Mac serving oMLX and Clef (.chezmoidata/omlx.yaml, clef.yaml): titles come
-   from the local Gemma 4 E2B, and the task-drift check from local Clef Flash.
-   Renders empty elsewhere, so chezmoi removes any stale copy there. */ -}}
+   the Mac serving oMLX and its Clef model (.chezmoidata/omlx.yaml, clef.yaml):
+   titles come from the local Gemma 4 E2B, and the task-drift check from Clef
+   Flash through oMLX. Renders empty elsewhere, so chezmoi removes any stale
+   copy there. */ -}}
 {{- if and (eq (includeTemplate "machine-name" .) .omlx.host) (eq (includeTemplate "machine-name" .) .clef.host) -}}
 {
   "autoName": "llm",
   "llmModel": "omlx/{{ .omlx.title_model }}",
-  "renameModels": ["clef/clef-flash-4bit"]
+  "renameModels": ["omlx/clef-flash-4bit"]
 }
 {{- end -}}

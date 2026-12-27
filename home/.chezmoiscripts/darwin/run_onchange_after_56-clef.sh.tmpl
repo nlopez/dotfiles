@@ -1,22 +1,39 @@
 {{- if eq (includeTemplate "machine-name" .) .clef.host -}}
 #!/bin/bash
 
-# Install Clef (.chezmoidata/clef.yaml) into ~/.local/share/clef and serve it at
-# login via the LaunchAgent in Library/LaunchAgents/com.local.clef.plist. The
-# first run downloads the 6 GB model.
-# {{ include "Library/LaunchAgents/com.local.clef.plist.tmpl" | sha256sum }}
-# port {{ .clef.port }}
+# Install Clef (.chezmoidata/clef.yaml) into oMLX's model directory and serve
+# it through oMLX's /v1/systemone endpoint. Removes the standalone clef_mlx
+# server and restarts oMLX so it discovers the model. The first run downloads
+# the 6 GB model.
+# model {{ .clef.repo }}@{{ .clef.revision }}
 
 set -eufo pipefail
 
-export PATH="{{ includeTemplate "nix-profile" . }}/bin:$PATH"
+export PATH="{{ includeTemplate "nix-profile" . }}/bin:{{ .packages.darwin.brew_prefix }}/bin:$PATH"
+[ -x "{{ .packages.darwin.brew_prefix }}/bin/omlx" ] || exit 0
 
-{{ template "launchd-reload" }}
+dir="$HOME/.local/share/omlx/models/mlx-community/clef-flash-4bit"
+old="$HOME/.local/share/clef"
 
-dir="$HOME/.local/share/clef"
-mkdir -p "$dir" "$HOME/.local/state/clef"
-uv venv --quiet --allow-existing --python 3.12 "$dir/venv"
-uv pip install --quiet --python "$dir/venv"{{ range .clef.python_packages }} {{ quote . }}{{ end }}
-"$dir/venv/bin/hf" download {{ quote .clef.repo }} --revision {{ quote .clef.revision }} --local-dir "$dir/model" --quiet
-launchd_reload "gui/$(id -u)" "com.local.clef" "$HOME/Library/LaunchAgents/com.local.clef.plist"
+launchctl bootout "gui/$(id -u)/com.local.clef" 2>/dev/null || true
+rm -f "$HOME/Library/LaunchAgents/com.local.clef.plist"
+
+if [ ! -s "$dir/joint_head.safetensors" ] || [ ! -s "$dir/joint_head_config.json" ]; then
+  mkdir -p "$dir"
+  if [ -s "$old/model/joint_head.safetensors" ]; then
+    cp -R "$old/model/." "$dir/"
+  else
+    uv run --quiet --with huggingface_hub hf download \
+      {{ quote .clef.repo }} --revision {{ quote .clef.revision }} \
+      --local-dir "$dir" --quiet
+  fi
+fi
+rm -rf "$old" "$HOME/.local/state/clef"
+
+if brew services list | awk '$1 == "omlx" && $2 == "started" { found = 1 } END { exit !found }'; then
+  brew services restart omlx
+else
+  brew services start omlx
+fi
+echo "clef: {{ .clef.repo }} served by oMLX on port {{ .omlx.port }}"
 {{- end }}

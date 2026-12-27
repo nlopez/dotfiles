@@ -1,21 +1,10 @@
 # Clef Flash, the local decision model that picks the starting model for Pi's
-# model router (dot_pi/agent/extensions/model-router.ts). It answers typed
-# questions instead of chatting, so oMLX can't serve it: the model's own
-# clef_mlx.py does, on the loopback port below.
+# model router (dot_pi/agent/extensions/model-router.ts). oMLX serves it on its
+# /v1/systemone endpoint, next to the title model (omlx.yaml).
 clef:
   # The Mac that runs it, by its name in machines.yaml. Elsewhere the router
   # starts every message on the planner.
   host: vertin
-  # Next to oMLX's port (omlx.yaml).
-  port: 9002
   repo: mlx-community/clef-flash-4bit
-  # Pinned: the repo ships the Python that serves it. Read clef_mlx.py's diff
-  # before moving this.
+  # Pinned: oMLX loads the joint head that ships with this revision.
   revision: b5adbe2c3a95200d4bf04a0727c8ec457157d5e1
-  # The versions the model card was tested with.
-  python_packages:
-  - mlx==0.32.3
-  - mlx-lm==0.32.0
-  - mlx-vlm==0.7.4
-  - transformers==5.27.1
-  - huggingface-hub==2.8.0

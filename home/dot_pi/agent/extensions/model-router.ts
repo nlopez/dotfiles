@@ -8,10 +8,10 @@
  * - `router/fable-deepseek`: the newest Claude Fable plans at high thinking,
  *   through the same provider.
  *
- * Clef Flash, a decision model served on this Mac (.chezmoidata/clef.yaml),
- * reads each user message: a small, fully specified change or a go-ahead starts
- * on the implementer, anything else on the planner. Without an answer from Clef,
- * the message starts on the planner.
+ * Clef Flash, a decision model served by oMLX on this Mac (.chezmoidata/clef.yaml,
+ * omlx.yaml), reads each user message: a small, fully specified change or a
+ * go-ahead starts on the implementer, anything else on the planner. Without an
+ * answer from Clef, the message starts on the planner.
  *
  * The planner explores, plans and makes the first edit; once an `edit` or `write` succeeds, directly or inside a codemode
  * script, the rest of that turn runs on the implementer. Edits made through bash
@@ -137,7 +137,7 @@ async function resolvePlan(plan: Plan, ctx: RegistryContext) {
 
 const EDIT_TOOLS = new Set(["edit", "write"]);
 
-const CLASSIFIER = { provider: "clef", id: "clef-flash-4bit" };
+const CLASSIFIER = { provider: "omlx", id: "clef-flash-4bit" };
 /** Clef answers in about 0.2 s; past this, the message goes to the planner. */
 const CLASSIFIER_TIMEOUT_MS = 3_000;
 const MAX_PROMPT_CHARS = 8_000;
