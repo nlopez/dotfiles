@@ -475,6 +475,108 @@ export function formatCtxSegment(pct: number | null | undefined, showUnknown = f
   return showUnknown ? c(DIM, "ctx ?") : "";
 }
 
+export function formatTokens(count: number): string {
+  const n = Math.max(0, Math.round(count));
+  if (n < 1000) return String(n);
+  if (n < 10_000) return `${(n / 1000).toFixed(1).replace(/\.0$/, "")}k`;
+  if (n < 1_000_000) return `${Math.round(n / 1000)}k`;
+  return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
+}
+
+export function shortModelName(raw: string): string {
+  let s = raw
+    .trim()
+    .replace(/^.*\//, "")
+    .replace(/:[^:]+$/, "");
+  s = s.replace(/^(?:gemini-(?:\d+(?:\.\d+)?-)?|claude-)/i, "");
+  s = s.replace(/(?:-(?:ultrafast|fast|flex|spot|us|latest|preview|\d{4}|\d{8}))+$/i, "");
+  if (/^deepseek-/i.test(s)) return "deepseek";
+  return s || raw.trim();
+}
+
+export type ModelTokenTotals = {
+  input: number;
+  output: number;
+};
+
+export function formatModelTokens(byModel: ReadonlyMap<string, ModelTokenTotals>): string {
+  const merged = new Map<string, ModelTokenTotals>();
+  for (const [model, totals] of byModel) {
+    const inp = isNumber(totals.input) && totals.input > 0 ? totals.input : 0;
+    const out = isNumber(totals.output) && totals.output > 0 ? totals.output : 0;
+    if (inp === 0 && out === 0) continue;
+    const label = shortModelName(model);
+    const cur = merged.get(label);
+    if (cur) {
+      cur.input += inp;
+      cur.output += out;
+    } else {
+      merged.set(label, { input: inp, output: out });
+    }
+  }
+  if (merged.size === 0) return "";
+  const parts: string[] = [];
+  for (const [label, totals] of merged) {
+    parts.push(`${c(DIM, `${label} `)}${formatTokens(totals.input)}${c(DIM, "/")}${formatTokens(totals.output)}`);
+  }
+  return parts.join(c(DIM, " · "));
+}
+
+export type SessionUsageSummary = {
+  totalCost: number;
+  inputTokens: number;
+  outputTokens: number;
+  byModel: Map<string, ModelTokenTotals>;
+  providers: Set<string>;
+};
+
+export function summarizeSessionUsage(entries: readonly Record<string, any>[]): SessionUsageSummary {
+  let totalCost = 0;
+  let inputTokens = 0;
+  let outputTokens = 0;
+  const byModel = new Map<string, ModelTokenTotals>();
+  const providers = new Set<string>();
+  for (const entry of entries) {
+    let usage: any;
+    let modelId: string | undefined;
+    if (entry.type === "usage") {
+      usage = entry.usage;
+      if (typeof entry.model === "string") modelId = entry.model;
+    } else if (
+      entry.type === "message" &&
+      (entry.message?.role === "assistant" || entry.message?.role === "toolResult")
+    ) {
+      usage = entry.message.usage;
+      if (entry.message?.role === "assistant") {
+        if (typeof entry.message.provider === "string") providers.add(entry.message.provider);
+        if (typeof entry.message.model === "string") modelId = entry.message.model;
+      }
+    } else if (entry.type === "branch_summary" || entry.type === "compaction") {
+      usage = entry.usage;
+      if (typeof entry.model === "string") modelId = entry.model;
+    }
+    if (!usage) continue;
+    if (isNumber(usage.cost?.total)) totalCost += usage.cost.total;
+    const inp =
+      (isNumber(usage.input) ? usage.input : 0) +
+      (isNumber(usage.cacheRead) ? usage.cacheRead : 0) +
+      (isNumber(usage.cacheWrite) ? usage.cacheWrite : 0);
+    const out = isNumber(usage.output) ? usage.output : 0;
+    inputTokens += inp;
+    outputTokens += out;
+    if (modelId && (inp > 0 || out > 0)) {
+      const cur = byModel.get(modelId);
+      if (cur) {
+        cur.input += inp;
+        cur.output += out;
+      } else {
+        byModel.set(modelId, { input: inp, output: out });
+      }
+    }
+  }
+  return { totalCost, inputTokens, outputTokens, byModel, providers };
+}
+
 /** Matches Claude Code's statusLine.refreshInterval in dot_claude/modify_settings.json.tmpl. */
 const IDLE_REFRESH_MS = 10_000;
 
@@ -754,22 +856,61 @@ export default function (pi: ExtensionAPI) {
   let requestRender: (() => void) | undefined;
   let activeCwd = process.cwd();
 
-  let costCache: { sessionId: string; leafId: string | null; entryCount: number; totalCost: number } | undefined;
+  let usageCache:
+    | { sessionId: string; leafId: string | null; entryCount: number; summary: SessionUsageSummary }
+    | undefined;
   let claudeLimits: Record<string, any> | null = null;
   let googleQuotaSeg = "";
   let googleQuotaFetchedAt = 0;
   let googleQuotaInFlight: Promise<void> | undefined;
 
+  function sessionUsage(ctx: ExtensionContext): SessionUsageSummary {
+    const sm = ctx.sessionManager as unknown as {
+      getSessionId(): string;
+      getLeafId(): string | null;
+      getEntryCount?(): number;
+      getEntries(): Array<Record<string, any>>;
+    };
+    const entries = sm.getEntries();
+    const sessionId = sm.getSessionId();
+    const leafId = sm.getLeafId();
+    const entryCount = typeof sm.getEntryCount === "function" ? sm.getEntryCount() : entries.length;
+    if (
+      usageCache &&
+      usageCache.sessionId === sessionId &&
+      usageCache.leafId === leafId &&
+      usageCache.entryCount === entryCount
+    ) {
+      return usageCache.summary;
+    }
+    const summary = summarizeSessionUsage(entries);
+    usageCache = { sessionId, leafId, entryCount, summary };
+    return summary;
+  }
+
+  function usesGoogleUltra(ctx: ExtensionContext): boolean {
+    const model = ctx.model;
+    if (!model) return false;
+    if (model.provider === "google-ai-ultra") return true;
+    if (model.provider === "router" && model.id === "neon-deepseek") return true;
+    return model.api === "pi-virtual" && sessionUsage(ctx).providers.has("google-ai-ultra");
+  }
+
   function refreshGoogleQuota(ctx: ExtensionContext, minAgeMs = GOOGLE_QUOTA_TTL_MS): void {
     if (ctx.mode !== "tui") return;
-    const model = ctx.model;
-    if (!model || model.provider !== "google-ai-ultra") return;
+    if (!usesGoogleUltra(ctx)) return;
+    const authModel =
+      ctx.model?.provider === "google-ai-ultra"
+        ? ctx.model
+        : ctx.modelRegistry.find("google-ai-ultra", "gemini-4-neon") ??
+          ctx.modelRegistry.getModelsOfType("chat", "google-ai-ultra")[0];
+    if (!authModel) return;
     if (Date.now() - googleQuotaFetchedAt < minAgeMs) return;
     if (googleQuotaInFlight) return;
 
     googleQuotaInFlight = (async () => {
       try {
-        const auth = await ctx.modelRegistry.getApiKeyAndHeaders(model);
+        const auth = await ctx.modelRegistry.getApiKeyAndHeaders(authModel);
         if (!auth.ok) return;
         const authHeader =
           auth.headers?.Authorization ?? auth.headers?.authorization ?? (auth.apiKey ? `Bearer ${auth.apiKey}` : "");
@@ -787,43 +928,6 @@ export default function (pi: ExtensionAPI) {
         googleQuotaInFlight = undefined;
       }
     })();
-  }
-
-  function sessionCost(ctx: ExtensionContext): number {
-    const sm = ctx.sessionManager as unknown as {
-      getSessionId(): string;
-      getLeafId(): string | null;
-      getEntryCount?(): number;
-      getEntries(): Array<Record<string, any>>;
-    };
-    const entries = sm.getEntries();
-    const sessionId = sm.getSessionId();
-    const leafId = sm.getLeafId();
-    const entryCount = typeof sm.getEntryCount === "function" ? sm.getEntryCount() : entries.length;
-    if (
-      costCache &&
-      costCache.sessionId === sessionId &&
-      costCache.leafId === leafId &&
-      costCache.entryCount === entryCount
-    ) {
-      return costCache.totalCost;
-    }
-    let totalCost = 0;
-    for (const entry of entries) {
-      let usage: any;
-      if (entry.type === "usage") usage = entry.usage;
-      else if (
-        entry.type === "message" &&
-        (entry.message?.role === "assistant" || entry.message?.role === "toolResult")
-      ) {
-        usage = entry.message.usage;
-      } else if (entry.type === "branch_summary" || entry.type === "compaction") {
-        usage = entry.usage;
-      }
-      if (isNumber(usage?.cost?.total)) totalCost += usage.cost.total;
-    }
-    costCache = { sessionId, leafId, entryCount, totalCost };
-    return totalCost;
   }
 
   function scheduleDirtyCheck(cwd: string) {
@@ -900,13 +1004,18 @@ export default function (pi: ExtensionAPI) {
               if (seg) segments.push(seg);
             }
 
+            const usage = sessionUsage(ctx);
             const onClaudeSub = ctx.model?.provider === "anthropic" && ctx.modelRegistry.isUsingOAuth(ctx.model);
             const quotaOrCost = formatQuotaOrCost({
               rate_limits: onClaudeSub ? claudeLimits : null,
-              cost: { total_cost_usd: sessionCost(ctx) },
+              cost: { total_cost_usd: usage.totalCost },
             });
             if (quotaOrCost) segments.push(quotaOrCost);
-            if (ctx.model?.provider === "google-ai-ultra" && googleQuotaSeg) segments.push(googleQuotaSeg);
+            if (ctx.model?.provider === "router") {
+              const tokSeg = formatModelTokens(usage.byModel);
+              if (tokSeg) segments.push(tokSeg);
+            }
+            if (usesGoogleUltra(ctx) && googleQuotaSeg) segments.push(googleQuotaSeg);
 
             const extStatuses = footerData.getExtensionStatuses();
             if (extStatuses.size > 0) {
