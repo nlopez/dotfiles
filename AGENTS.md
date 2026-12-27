@@ -26,5 +26,18 @@ the only thing that pushes `main`.
 4. **Abort**: `scripts/dotfiles.sh abort <workspace>` abandons a workspace: it drops the workspace's apply
    from `~`, keeping the other sessions' applies, then deletes the workspace.
 
+**Parallel sessions** share `~` as well as the repo, so `~` can differ from your workspace because of
+another session's apply:
+
+- `check` and `land` compare your workspace with `~`. When they stop on "targets changed since chezmoi
+  last wrote them" and you didn't change that target, another session's apply did. Don't run the
+  `chezmoi apply --force` they suggest, and don't restore or delete the target by hand.
+- Find the session: `git for-each-ref refs/dotfiles/applied` lists the workspaces applied to `~`, and
+  `jj log -r 'working_copies() ~ @' --name-only` shows what each is changing. Tell the user which one it
+  is, wait for it to land or abort, then re-run `land`.
+- `land` prints "pushed ... to main" once your change is on `main`. If it stops before that, nothing
+  landed. If it stops after, only `~` is behind: resolve what it names, then run `scripts/dotfiles.sh sync`.
+- The user's go-ahead covers your workspace only. Never land, abort, or edit another session's.
+
 Ask first: `.chezmoiroot`, `.chezmoiignore`, age recipients or keys, removing config deployed to
 several machines, a new `.chezmoiexternal.toml` dependency.

@@ -16,7 +16,9 @@ read-only cloud profiles, no AI attribution in commits); follow a block's instru
 
 ## Version Control (`jj`) Rules
 
-`jj` is the default for repos agents work in.
+`jj` is the default for repos agents work in. Assume other sessions are working in the same repo right now:
+each has its own workspace, but all of them share one commit graph, one operation log, and the bookmarks.
+
 - **Repo rules win:** where a repo's `AGENTS.md` describes its own landing workflow, follow that instead of the bookmark and push steps below.
 - **Convert git-only repos:** If the repo has no `.jj`, convert it once from its main checkout, then work in a workspace. These are the only `jj` commands to run in `repo-root/`. Never run `jj git init` in a linked git worktree, even one the session started in: it makes a separate repo.
   ```bash
@@ -24,15 +26,23 @@ read-only cloud profiles, no AI attribution in commits); follow a block's instru
   jj workspace add ../<repo>-ws-agent-<slot>   # no slot assigned: use the task ID
   ```
 - **Stay in your assigned workspace:** Only edit, build, and run commands inside your own sibling workspace directory (`../repo-ws-agent-<slot>`). Do not inspect, modify, or run `jj` commands in `repo-root/` or any other agent's workspace.
-- **Start clean from `main`:** At the beginning of each task, start a fresh anonymous commit off the current `main` bookmark:
+- **Start clean from `main`:** At the beginning of each task, start a fresh commit off the current `main` and describe it, so other sessions can see what you're doing:
   ```bash
-  jj new main
+  jj git fetch && jj new main && jj describe -m "<what this change does>"
   ```
+- **See what other sessions are changing:** From your own workspace, before you start and again before you hand off or land:
+  ```bash
+  jj log -r 'working_copies() ~ @' --name-only
+  ```
+  It lists each workspace's current commit and files, as of the last `jj` command run there. If one overlaps your task, tell the user before you start. Otherwise carry on: whoever lands second rebases.
+- **Catch up by rebasing only your own commits:** `jj git fetch && jj rebase -b @ -d main`. Resolve conflicts in your own commits. Don't build on, squash into, or abandon another session's commits; if you need its work, wait for it to land.
+- **Something you didn't change is another session's:** An unexpected diff, missing file, running service, or moved bookmark is a peer's work in progress until you've shown otherwise. Don't restore, delete, or force past it, even when a tool's error message suggests `--force`. Find out whose it is, then wait or ask the user.
+- **Re-check before acting on shared state:** `main`, `~`, services, and ports can change between two of your commands. Look again right before you push, overwrite, or delete, not only at the start of the task.
 - **Never move `main` or shared bookmarks:** `main` is integrator-only. Do not run `jj bookmark set main`, `jj bookmark move main`, or modify any bookmark you do not own.
-- **Use anonymous `@` for WIP; bookmark only at handoff:** Iterate on your unbookmarked `@` commit until tests pass locally. When ready for review, set a single task-scoped bookmark matching your slot:
+- **Bookmark only at handoff:** Iterate on your unbookmarked `@` commit until tests pass locally. When ready for review, set a single task-scoped bookmark matching your slot:
   ```bash
   jj bookmark set agent/<slot>/<task-id> -r @
   ```
 - **Push your own bookmark:** `jj git push --bookmark agent/<slot>/<task-id>` signs its commits. `jj` runs no git hooks, so first run the repo's `pre-commit` hooks on the files you changed, if it has any.
-- **Report conflicts instead of forcing resolution:** Do not rebase other agents' work or force-override conflicted bookmarks/divergent operations. If `jj status` shows conflicts or divergent ops you didn't expect, stop and report the exact commit/op IDs in your handoff summary.
+- **Report conflicts instead of forcing resolution:** Do not force-override conflicted bookmarks or divergent operations, or run `jj op restore`, which rewinds every workspace. If `jj status` shows conflicts or divergent ops outside your own commits, stop and report the exact commit/op IDs in your handoff summary.
 - **Keep artifacts and ports isolated:** Write build outputs, temp files, and test DBs to workspace-local paths, and use only your assigned port offset when starting local services.
