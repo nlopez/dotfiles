@@ -59,20 +59,76 @@ function createTabNamer(pi: ExtensionAPI, cwd: string) {
   };
 }
 
+/** The shape of the label Rex picks for a new session, such as `quiet-meadow`. */
+const DEFAULT_SESSION_LABEL = /^[a-z]+-[a-z]+$/;
+
+/** Rex session labels are short slugs: "Fix login redirect" is `fix-login-redirect`. */
+function sessionLabel(name: string): string {
+  return (
+    name
+      .toLowerCase()
+      .replace(/['\u2019]/g, "")
+      .match(/[\p{L}\p{N}]+/gu) ?? []
+  )
+    .slice(0, 4)
+    .join("-");
+}
+
+/**
+ * Names the Rex session after Pi's session name, if this pane is in the
+ * session's first tab and the session still has the label Rex picked for it.
+ */
+async function nameRexSession(pi: ExtensionAPI, cwd: string, name: string): Promise<void> {
+  const label = sessionLabel(name);
+  if (!label) return;
+  const inspect = async (): Promise<{ session_id: string; label: string; windows: { window_id: string }[] }> =>
+    JSON.parse(await runRex(pi, cwd, ["session", "inspect", "--json"]));
+  const rename = (id: string, to: string) => runRex(pi, cwd, ["session", "rename", "--", id, to]);
+  try {
+    const session = await inspect();
+    if (!DEFAULT_SESSION_LABEL.test(session.label)) return;
+    const tab = JSON.parse(await runRex(pi, cwd, ["window", "inspect", "--json"]));
+    if (session.windows[0]?.window_id !== tab.window_id) return;
+    // Rex doesn't report whether someone chose the label. An empty label
+    // restores the one Rex picked, so a label that changes was chosen: put it back.
+    await rename(session.session_id, "");
+    const isDefault = (await inspect()).label === session.label;
+    await rename(session.session_id, isDefault ? label : session.label);
+  } catch {
+    // Naming is best-effort.
+  }
+}
+
+/**
+ * Drops Rex's advice to run `rex skill setup`, which it prints when session
+ * naming is off. Setup has no hook to install for Pi; this extension is the hook.
+ */
+function withoutSetupAdvice(context: string): string {
+  return context
+    .split("\n\n")
+    .filter((paragraph) => !paragraph.startsWith("The Rex setup for this agent is out of date."))
+    .join("\n\n");
+}
+
 export default function rexExtension(pi: ExtensionAPI) {
   if (!process.env.REX_SESSION && !process.env.REX_BLOCK) return;
 
   let sessionContext: string | undefined;
   let nameTab: ReturnType<typeof createTabNamer> | undefined;
+  /** Whether the Rex session's one naming attempt is waiting for a prompt, then for a name. */
+  let sessionNaming: "prompt" | "name" | "done" = "done";
+
+  const nameSessionOnce = (cwd: string, name: string | undefined) => {
+    if (sessionNaming !== "name" || !name) return;
+    sessionNaming = "done";
+    void nameRexSession(pi, cwd, name);
+  };
 
   const loadSessionContext = async (cwd: string): Promise<string> => {
-    sessionContext = await runRex(pi, cwd, [
-      "__internal",
-      "session-start",
-      "--agent",
-      "pi",
-      "--feature-session-naming=true",
-    ]);
+    // This extension names the session, so the agent isn't told to.
+    sessionContext = withoutSetupAdvice(
+      await runRex(pi, cwd, ["__internal", "session-start", "--agent", "pi", "--feature-session-naming=false"]),
+    );
     return sessionContext;
   };
 
@@ -80,6 +136,7 @@ export default function rexExtension(pi: ExtensionAPI) {
     sessionContext = undefined;
     if (ctx.mode === "tui") {
       nameTab = createTabNamer(pi, ctx.cwd);
+      sessionNaming = "prompt";
       const name = pi.getSessionName();
       if (name) void nameTab(name);
     }
@@ -87,8 +144,9 @@ export default function rexExtension(pi: ExtensionAPI) {
   });
 
   // Fires for names from pi-session-name (configs/session-name.json) and /name.
-  pi.on("session_info_changed", (event) => {
+  pi.on("session_info_changed", (event, ctx) => {
     void nameTab?.(event.name);
+    nameSessionOnce(ctx.cwd, event.name);
   });
 
   // The next session, or the shell, starts with an unnamed tab.
@@ -97,10 +155,14 @@ export default function rexExtension(pi: ExtensionAPI) {
   });
 
   pi.on("before_agent_start", async (event, ctx: ExtensionContext) => {
+    if (event.messageType === "user" && sessionNaming === "prompt") {
+      sessionNaming = "name";
+      nameSessionOnce(ctx.cwd, pi.getSessionName());
+    }
     const base = sessionContext ?? (await loadSessionContext(ctx.cwd));
     const client =
       event.messageType === "user"
-        ? await runRex(pi, ctx.cwd, ["__internal", "prompt-submit", "--agent", "pi", "--feature-session-naming=true"])
+        ? await runRex(pi, ctx.cwd, ["__internal", "prompt-submit", "--agent", "pi", "--feature-session-naming=false"])
         : "";
 
     const combined = [base, client].filter(Boolean).join("\n\n");

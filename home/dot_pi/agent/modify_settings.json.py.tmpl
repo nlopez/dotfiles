@@ -32,7 +32,7 @@ for key in (
 current.setdefault("defaultProvider", "google-ai-ultra")
 current.setdefault("defaultModel", "gemini-4-hydrogen")
 current.setdefault("defaultThinkingLevel", "medium")
-current["hideThinkingBlock"] = False
+current["hideThinkingBlock"] = True
 
 compaction = dict(current.get("compaction") or {})
 compaction["reserveTokens"] = 65536
