@@ -1,6 +1,12 @@
 /**
- * Registers the virtual model `router/neon-deepseek`: Gemini 4 Neon plans and
- * DeepSeek V4.1 Flash Ultra-fast on Fireworks implements.
+ * Registers virtual models under `router` that plan on one model and implement
+ * with DeepSeek V4.1 Flash Ultra-fast on Fireworks:
+ *
+ * - `router/neon-deepseek`: Gemini 4 Neon plans.
+ * - `router/opus-deepseek`: Claude Opus 5.6 plans at medium thinking, through
+ *   the Claude Code CLI and the Claude subscription (pi-claude-code).
+ * - `router/fable-deepseek`: the newest Claude Fable plans at high thinking,
+ *   through the same provider.
  *
  * Clef Flash, a decision model served on this Mac (.chezmoidata/clef.yaml),
  * reads each user message: a small, fully specified change or a go-ahead starts
@@ -11,23 +17,124 @@
  * script, the rest of that turn runs on the implementer. Edits made through bash
  * don't count. Requests outside the agent loop (compaction) use the implementer.
  *
- * The selected thinking level applies to both models. Needs `/login` for
- * google-ai-ultra and fireworks (or FIREWORKS_API_KEY).
+ * The selected thinking level applies to the implementer; the planner runs at
+ * the level named above (or the selected level when none is named). Needs
+ * `/login` for google-ai-ultra and fireworks (or FIREWORKS_API_KEY), and Claude
+ * Code installed and logged in for the Claude planner models.
  */
-import type { Message } from "@earendil-works/pi-ai";
+import type { Message, Model } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 type Phase = "plan" | "implement";
+type ModelRegistry = ExtensionContext["modelRegistry"];
+type RegistryContext = Pick<ExtensionContext, "modelRegistry">;
 
 const PROVIDER = "router";
-const MODELS: Record<Phase, { provider: string; id: string; label: string }> = {
-  plan: { provider: "google-ai-ultra", id: "gemini-4-neon", label: "neon" },
-  implement: {
-    provider: "fireworks",
-    id: "accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast",
-    label: "deepseek ultrafast",
-  },
+const CLAUDE_CODE_PROVIDER = "claude-code";
+
+type Plan = {
+  provider: string;
+  /** Omitted when `find` picks the model from the catalog. */
+  id?: string;
+  label: string;
+  thinkingLevel?: "medium" | "high";
+  find?: (ctx: RegistryContext) => Model<any> | undefined;
 };
+
+type Route = { id: string; name: string; plan: Plan };
+
+const claudeCatalogRefreshes = new WeakMap<ModelRegistry, Promise<void>>();
+
+/** Refresh the Claude Code catalog once per session, so newly released models resolve. */
+function refreshClaudeCatalog(ctx: RegistryContext): Promise<void> {
+  const registry = ctx.modelRegistry;
+  let pending = claudeCatalogRefreshes.get(registry);
+  if (!pending) {
+    pending = registry
+      .refresh({ allowNetwork: true, providers: [CLAUDE_CODE_PROVIDER] })
+      .then(() => undefined)
+      .catch(() => {
+        if (claudeCatalogRefreshes.get(registry) === pending) claudeCatalogRefreshes.delete(registry);
+      });
+    claudeCatalogRefreshes.set(registry, pending);
+  }
+  return pending;
+}
+
+/** The newest Claude Fable chat model the Claude Code provider lists. */
+export function latestFable(ctx: RegistryContext): Model<any> | undefined {
+  let latest: { model: Model<any>; version: [number, number] } | undefined;
+  for (const model of ctx.modelRegistry.getModelsOfType("chat", CLAUDE_CODE_PROVIDER)) {
+    const match = /^claude-fable-(\d+)(?:-(\d+))?$/.exec(model.id);
+    if (!match) continue;
+    const version: [number, number] = [Number(match[1]), Number(match[2] ?? 0)];
+    if (
+      !latest ||
+      version[0] > latest.version[0] ||
+      (version[0] === latest.version[0] && version[1] > latest.version[1])
+    ) {
+      latest = { model, version };
+    }
+  }
+  return latest?.model;
+}
+
+function fableLabel(id: string): string {
+  const match = /^claude-fable-(\d+)(?:-(\d+))?$/.exec(id);
+  if (!match) return "fable";
+  return `fable ${match[1]}${match[2] ? `.${match[2]}` : ""}`;
+}
+
+const IMPLEMENT: Plan = {
+  provider: "fireworks",
+  id: "accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast",
+  label: "deepseek ultrafast",
+};
+
+const ROUTES: Route[] = [
+  {
+    id: "neon-deepseek",
+    name: "Neon → DeepSeek",
+    plan: { provider: "google-ai-ultra", id: "gemini-4-neon", label: "neon" },
+  },
+  {
+    id: "opus-deepseek",
+    name: "Opus → DeepSeek",
+    plan: {
+      provider: CLAUDE_CODE_PROVIDER,
+      id: "claude-opus-5-6",
+      label: "opus 5.6",
+      thinkingLevel: "medium",
+    },
+  },
+  {
+    id: "fable-deepseek",
+    name: "Fable → DeepSeek",
+    plan: {
+      provider: CLAUDE_CODE_PROVIDER,
+      label: "fable",
+      thinkingLevel: "high",
+      find: latestFable,
+    },
+  },
+];
+
+async function resolvePlan(plan: Plan, ctx: RegistryContext) {
+  if (plan.provider === CLAUDE_CODE_PROVIDER) {
+    if (!ctx.modelRegistry.getProvider(CLAUDE_CODE_PROVIDER)) {
+      throw new Error(`${CLAUDE_CODE_PROVIDER} provider is not loaded (is pi-claude-code installed?)`);
+    }
+    await refreshClaudeCatalog(ctx);
+  }
+  const model = plan.find ? plan.find(ctx) : plan.id ? ctx.modelRegistry.find(plan.provider, plan.id) : undefined;
+  if (!model) {
+    const name = plan.id ? `${plan.provider}/${plan.id}` : `${plan.provider} ${plan.label}`;
+    throw new Error(`${name} is not in the model catalog`);
+  }
+  const label = plan.find ? fableLabel(model.id) : plan.label;
+  return { model, label, thinkingLevel: plan.thinkingLevel };
+}
+
 const EDIT_TOOLS = new Set(["edit", "write"]);
 
 const CLASSIFIER = { provider: "clef", id: "clef-flash-4bit" };
@@ -93,32 +200,32 @@ export async function startPhase(
 }
 
 export default function (pi: ExtensionAPI) {
-  pi.registerVirtualModel<{ phase: Phase }>({
-    provider: PROVIDER,
-    id: "neon-deepseek",
-    name: "Neon → DeepSeek",
-    // The levels both models support.
-    thinkingLevels: ["low", "high"],
-    contextWindow: 1_048_576,
-    maxTokens: 65_536,
-    async route(request, ctx) {
-      const { phase, note } =
-        request.reason === "user"
-          ? await startPhase(request.messages, ctx, request.signal)
-          : { phase: nextPhase(request.reason, request.state?.phase, request.messages), note: undefined };
-      const { provider, id, label } = MODELS[phase];
-      const model = ctx.modelRegistry.find(provider, id);
-      if (!model) throw new Error(`${provider}/${id} is not in the model catalog`);
-      if (request.reason !== "direct" && ctx.hasUI) {
-        ctx.ui.setStatus(PROVIDER, `${phase}: ${label}${note ? ` (${note})` : ""}`);
-      }
-      return {
-        model,
-        thinkingLevel: request.thinkingLevel,
-        state: phase === request.state?.phase ? request.state : { phase },
-      };
-    },
-  });
+  for (const routeDef of ROUTES) {
+    pi.registerVirtualModel<{ phase: Phase }>({
+      provider: PROVIDER,
+      id: routeDef.id,
+      name: routeDef.name,
+      // The levels the implementer supports, shared by every route.
+      thinkingLevels: ["low", "high"],
+      contextWindow: 1_048_576,
+      maxTokens: 65_536,
+      async route(request, ctx) {
+        const { phase, note } =
+          request.reason === "user"
+            ? await startPhase(request.messages, ctx, request.signal)
+            : { phase: nextPhase(request.reason, request.state?.phase, request.messages), note: undefined };
+        const { model, label, thinkingLevel } = await resolvePlan(phase === "plan" ? routeDef.plan : IMPLEMENT, ctx);
+        if (request.reason !== "direct" && ctx.hasUI) {
+          ctx.ui.setStatus(PROVIDER, `${phase}: ${label}${note ? ` (${note})` : ""}`);
+        }
+        return {
+          model,
+          thinkingLevel: thinkingLevel ?? request.thinkingLevel,
+          state: phase === request.state?.phase ? request.state : { phase },
+        };
+      },
+    });
+  }
 
   pi.on("model_select", async (event, ctx) => {
     if (event.model.provider !== PROVIDER && ctx.hasUI) ctx.ui.setStatus(PROVIDER, undefined);

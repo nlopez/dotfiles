@@ -54,8 +54,8 @@ current["shellPath"] = os.path.join(
 # Exactly these packages; Pi installs missing ones at startup and updates them
 # via `pi update`.
 current["packages"] = [
-    # Claude Pro/Max OAuth compatibility for /login anthropic.
-    "npm:@gotgenes/pi-anthropic-auth",
+    # Claude Pro/Max subscription through the Claude Code CLI.
+    "git:github.com/earendil-works/pi-claude-code",
     # Extensions from github.com/nicknisi/pi-extensions.
     "npm:@nicknisi/pi-answer",
     "npm:@nicknisi/pi-btw",

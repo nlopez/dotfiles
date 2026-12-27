@@ -192,8 +192,8 @@ AppData/Roaming/usher
 {{ end -}}
 
 # One-time: Pi is a stock install apart from codemode, the statusline extension, and the Kagi MCP
-# server (2026-12-07). AGENTS.md moved to ~/.agents. The package install trees went with the
-# declared package list; package state (sessions, models.json, auth) stays.
+# server (2026-12-07). AGENTS.md moved to ~/.agents. The npm package install tree went with the
+# declared package list; package state (sessions, models.json, auth) and git package installs stay.
 .pi/agent/AGENTS.md
 .pi/agent/.i-have-adhd-always
 .pi/agent/extensions/agent-guard.ts
@@ -210,7 +210,6 @@ AppData/Roaming/usher
 .pi/agent/extensions/sticky-prompt.ts
 .pi/agent/extensions/worktree-links
 .pi/agent/extensions/worktrunk.ts
-.pi/agent/git
 .pi/agent/supi
 .pi/agent/themes/solarized-dark.json
 .pi/agent/themes/solarized-light.json
