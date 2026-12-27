@@ -26,10 +26,44 @@ async function runRex(pi: ExtensionAPI, cwd: string, args: string[]): Promise<st
   return "";
 }
 
+/** The label Rex gives a tab nobody has named. */
+const DEFAULT_TAB_LABEL = /^Window [0-9a-f]{8}$/;
+
+/**
+ * Shows Pi's session name as the name of the Rex tab holding this pane. Tabs
+ * named by anyone else, including Pi in another pane, are left alone.
+ */
+function createTabNamer(pi: ExtensionAPI, cwd: string) {
+  let shown: string | undefined;
+  let queue = Promise.resolve();
+
+  const update = async (name: string) => {
+    let tab: { window_id: string; label: string };
+    try {
+      tab = JSON.parse(await runRex(pi, cwd, ["window", "inspect", "--json"]));
+    } catch {
+      return;
+    }
+    if (tab.label !== name) {
+      if (tab.label !== shown && !DEFAULT_TAB_LABEL.test(tab.label)) return;
+      // An empty label restores Rex's default.
+      await runRex(pi, cwd, ["window", "rename", "--", tab.window_id, name]);
+    }
+    shown = name;
+  };
+
+  /** Renames run one at a time, so the latest name wins. */
+  return (name: string | undefined): Promise<void> => {
+    queue = queue.then(() => update(name ?? ""));
+    return queue;
+  };
+}
+
 export default function rexExtension(pi: ExtensionAPI) {
   if (!process.env.REX_SESSION && !process.env.REX_BLOCK) return;
 
   let sessionContext: string | undefined;
+  let nameTab: ReturnType<typeof createTabNamer> | undefined;
 
   const loadSessionContext = async (cwd: string): Promise<string> => {
     sessionContext = await runRex(pi, cwd, [
@@ -44,7 +78,22 @@ export default function rexExtension(pi: ExtensionAPI) {
 
   pi.on("session_start", async (_event, ctx: ExtensionContext) => {
     sessionContext = undefined;
+    if (ctx.mode === "tui") {
+      nameTab = createTabNamer(pi, ctx.cwd);
+      const name = pi.getSessionName();
+      if (name) void nameTab(name);
+    }
     await loadSessionContext(ctx.cwd);
+  });
+
+  // Fires for names from pi-session-name (configs/session-name.json) and /name.
+  pi.on("session_info_changed", (event) => {
+    void nameTab?.(event.name);
+  });
+
+  // The next session, or the shell, starts with an unnamed tab.
+  pi.on("session_shutdown", async () => {
+    await nameTab?.(undefined);
   });
 
   pi.on("before_agent_start", async (event, ctx: ExtensionContext) => {
