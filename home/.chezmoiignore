@@ -75,6 +75,7 @@
 .pi/agent/extensions/*
 !.pi/agent/extensions/background-tasks.ts
 !.pi/agent/extensions/rex.ts
+!.pi/agent/extensions/session-retitle.ts
 !.pi/agent/extensions/statusline.ts
 .chezmoiscripts/**
 !.chezmoiscripts/windows/**
