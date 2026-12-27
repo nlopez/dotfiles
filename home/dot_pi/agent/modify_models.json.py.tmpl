@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 # Managed by chezmoi — source: home/dot_pi/agent/modify_models.json.py.tmpl
-# Manages only providers.clef in Pi's models.json: the local decision model the
-# router asks (.chezmoidata/clef.yaml), on the Mac that serves it. Other
-# providers are left alone.
+# Manages providers.clef and providers.omlx in Pi's models.json: the local
+# decision model the router asks (.chezmoidata/clef.yaml) and the local title
+# model session-name asks (.chezmoidata/omlx.yaml), on the Macs that serve
+# them. Other providers are left alone.
 {{ template "json-settings-emit.py" }}
 
 current_raw = sys.stdin.read()
 current = load_settings(current_raw)
 providers = dict(current.get("providers") or {})
+changed = False
 {{- if eq (includeTemplate "machine-name" .) .clef.host }}
 providers["clef"] = {
     "baseUrl": "http://127.0.0.1:{{ .clef.port }}/v1",
@@ -23,11 +25,33 @@ providers["clef"] = {
         }
     ],
 }
+changed = True
 {{- else }}
-if providers.pop("clef", None) is None:
+changed |= providers.pop("clef", None) is not None
+{{- end }}
+{{- if eq (includeTemplate "machine-name" .) .omlx.host }}
+providers["omlx"] = {
+    "baseUrl": "http://127.0.0.1:{{ .omlx.port }}/v1",
+    "api": "openai-completions",
+    # Loopback inference is unauthenticated; Pi needs a key to list the model.
+    "apiKey": "local",
+    "models": [
+        {
+            "id": "{{ .omlx.title_model }}",
+            "name": "{{ .omlx.title_model }} (local)",
+            "reasoning": False,
+            "input": ["text"],
+            "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0},
+            "contextWindow": 131072,
+            "maxTokens": 2048,
+        }
+    ],
+}
+changed = True
+{{- end }}
+if not changed:
     sys.stdout.write(current_raw)
     sys.exit(0)
-{{- end }}
 current["providers"] = providers
 
 emit_settings(current, current_raw)

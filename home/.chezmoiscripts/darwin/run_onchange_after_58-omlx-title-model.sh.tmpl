@@ -1,0 +1,24 @@
+#!/bin/bash
+# The local session-title model (.chezmoidata/omlx.yaml title_model): a small MLX
+# model oMLX serves for Pi's session-name extension
+# (dot_pi/agent/configs/session-name.json). Downloads it into oMLX's model dir on
+# the Mac serving oMLX, and makes sure the brew service is running.
+# model {{ .omlx.title_model }}
+
+set -eufo pipefail
+
+export PATH="{{ includeTemplate "nix-profile" . }}/bin:{{ .packages.darwin.brew_prefix }}/bin:$PATH"
+[ -x "{{ .packages.darwin.brew_prefix }}/bin/omlx" ] || exit 0
+{{- if eq (includeTemplate "machine-name" .) .omlx.host }}
+
+dir="$HOME/.local/share/omlx/models/mlx-community/{{ .omlx.title_model }}"
+mkdir -p "$dir"
+if [ ! -s "$dir/model.safetensors" ]; then
+  uv run --quiet --with huggingface_hub hf download \
+    "mlx-community/{{ .omlx.title_model }}" --local-dir "$dir" --quiet
+fi
+if ! brew services list | awk '$1 == "omlx" && $2 == "started" { found = 1 } END { exit !found }'; then
+  brew services start omlx 2>/dev/null || brew services start omlx
+fi
+echo "omlx-title-model: {{ .omlx.title_model }} ready"
+{{- end }}
