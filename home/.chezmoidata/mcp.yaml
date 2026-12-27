@@ -5,4 +5,4 @@
 # Private MCP servers (work and home) live in the encrypted private data;
 # see .chezmoitemplates/private-data and .chezmoitemplates/private-mcp-servers.
 mcp:
-  playwright: "npm:@playwright/mcp@0.0.86"
+  playwright: "npm:@playwright/mcp@0.0.88"
