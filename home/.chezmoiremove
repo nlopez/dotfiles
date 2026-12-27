@@ -214,3 +214,8 @@ AppData/Roaming/usher
 .pi/agent/supi
 .pi/agent/themes/solarized-dark.json
 .pi/agent/themes/solarized-light.json
+
+# One-time: retired Pi orchestrator mode (pio / pi-subagents) (2026-12-27)
+.pi/agent/orchestrator.md
+.pi/agent/agents/implementer.md
+.pi/agent/agents

@@ -39,7 +39,7 @@ compaction["reserveTokens"] = 65536
 current["compaction"] = compaction
 
 current["skills"] = []
-current["defaultTools"] = ["+codemode"]
+current["defaultTools"] = ["+codemode", "+tool_search"]
 current["codemode"] = {"mode": "only"}
 current["showHardwareCursor"] = True
 terminal = dict(current.get("terminal") or {})
@@ -54,20 +54,16 @@ current["shellPath"] = os.path.join(
 # Exactly these packages; Pi installs missing ones at startup and updates them
 # via `pi update`.
 current["packages"] = [
-    # Ollama web search tool.
-    "npm:@ollama/pi-web-search",
     # Claude Pro/Max OAuth compatibility for /login anthropic.
     "npm:@gotgenes/pi-anthropic-auth",
     # Extensions from github.com/nicknisi/pi-extensions.
     "npm:@nicknisi/pi-answer",
-    "npm:@nicknisi/pi-ask-user-question",
     "npm:@nicknisi/pi-btw",
     "npm:@nicknisi/pi-handoff",
     "npm:@nicknisi/pi-llm-council",
 {{- if ne .chezmoi.os "windows" }}
     "npm:@nicknisi/pi-relay",
 {{- end }}
-    "npm:@nicknisi/pi-subagents",
     "npm:@nicknisi/pi-orchestrate",
     "npm:@nicknisi/pi-save-md",
     "npm:@nicknisi/pi-pin-last-prompt",

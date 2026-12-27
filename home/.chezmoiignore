@@ -13,9 +13,8 @@
 # and .claude/.i-have-adhd-always turns i-have-adhd on in every session.
 # .gemini/antigravity-cli/settings.json, .gemini/config/mcp_config.json,
 # .gemini/config/hooks.json with its atuin-hook.py and rex-resume-hook.py,
-# .pi/agent/settings.json, .pi/agent/mcp.json,
-# .pi/agent/extensions/statusline.ts, and Pi's orchestrator mode
-# (.pi/agent/orchestrator.md, .pi/agent/agents) configure agy and Pi on Windows.
+# .pi/agent/settings.json, .pi/agent/mcp.json, and
+# .pi/agent/extensions/statusline.ts configure agy and Pi on Windows.
 # Excludes (!) beat every ignore, so .config/* keeps the rest of .config out.
 {{ if eq .chezmoi.os "windows" -}}
 *
@@ -72,9 +71,6 @@
 !.pi/agent/settings.json.py
 !.pi/agent/mcp.json
 !.pi/agent/mcp.json.py
-!.pi/agent/orchestrator.md
-!.pi/agent/agents
-!.pi/agent/agents/**
 !.pi/agent/extensions
 .pi/agent/extensions/*
 !.pi/agent/extensions/rex.ts
