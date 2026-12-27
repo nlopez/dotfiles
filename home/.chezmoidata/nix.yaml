@@ -65,7 +65,6 @@ nix:
     - neovim
     - nix-direnv
     - nodejs
-    - pi-coding-agent
     - pnpm
     - pre-commit
     - pure-prompt

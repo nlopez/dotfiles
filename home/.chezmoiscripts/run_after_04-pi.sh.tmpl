@@ -1,0 +1,9 @@
+#!/bin/bash
+# Pi from npm into ~/.local (not the read-only Nix store), so `pi update` can
+# replace it in place; PI_SELF_UPDATE_COMMAND in dot_config/shell/env.tmpl points
+# the updater at the same prefix. This installs it only when it is missing.
+
+set -eufo pipefail
+
+[ -x "$HOME/.local/bin/pi" ] && exit 0
+npm install -g --prefix "$HOME/.local" @earendil-works/pi-coding-agent
