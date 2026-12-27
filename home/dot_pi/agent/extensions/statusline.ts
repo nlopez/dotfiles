@@ -475,106 +475,33 @@ export function formatCtxSegment(pct: number | null | undefined, showUnknown = f
   return showUnknown ? c(DIM, "ctx ?") : "";
 }
 
-export function formatTokens(count: number): string {
-  const n = Math.max(0, Math.round(count));
-  if (n < 1000) return String(n);
-  if (n < 10_000) return `${(n / 1000).toFixed(1).replace(/\.0$/, "")}k`;
-  if (n < 1_000_000) return `${Math.round(n / 1000)}k`;
-  return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
-}
-
-export function shortModelName(raw: string): string {
-  let s = raw
-    .trim()
-    .replace(/^.*\//, "")
-    .replace(/:[^:]+$/, "");
-  s = s.replace(/^(?:gemini-(?:\d+(?:\.\d+)?-)?|claude-)/i, "");
-  s = s.replace(/(?:-(?:ultrafast|fast|flex|spot|us|latest|preview|\d{4}|\d{8}))+$/i, "");
-  if (/^deepseek-/i.test(s)) return "deepseek";
-  return s || raw.trim();
-}
-
-export type ModelTokenTotals = {
-  input: number;
-  output: number;
-};
-
-export function formatModelTokens(byModel: ReadonlyMap<string, ModelTokenTotals>): string {
-  const merged = new Map<string, ModelTokenTotals>();
-  for (const [model, totals] of byModel) {
-    const inp = isNumber(totals.input) && totals.input > 0 ? totals.input : 0;
-    const out = isNumber(totals.output) && totals.output > 0 ? totals.output : 0;
-    if (inp === 0 && out === 0) continue;
-    const label = shortModelName(model);
-    const cur = merged.get(label);
-    if (cur) {
-      cur.input += inp;
-      cur.output += out;
-    } else {
-      merged.set(label, { input: inp, output: out });
-    }
-  }
-  if (merged.size === 0) return "";
-  const parts: string[] = [];
-  for (const [label, totals] of merged) {
-    parts.push(`${c(DIM, `${label} `)}${formatTokens(totals.input)}${c(DIM, "/")}${formatTokens(totals.output)}`);
-  }
-  return parts.join(c(DIM, " · "));
-}
-
 export type SessionUsageSummary = {
   totalCost: number;
-  inputTokens: number;
-  outputTokens: number;
-  byModel: Map<string, ModelTokenTotals>;
   providers: Set<string>;
 };
 
 export function summarizeSessionUsage(entries: readonly Record<string, any>[]): SessionUsageSummary {
   let totalCost = 0;
-  let inputTokens = 0;
-  let outputTokens = 0;
-  const byModel = new Map<string, ModelTokenTotals>();
   const providers = new Set<string>();
   for (const entry of entries) {
     let usage: any;
-    let modelId: string | undefined;
     if (entry.type === "usage") {
       usage = entry.usage;
-      if (typeof entry.model === "string") modelId = entry.model;
     } else if (
       entry.type === "message" &&
       (entry.message?.role === "assistant" || entry.message?.role === "toolResult")
     ) {
       usage = entry.message.usage;
-      if (entry.message?.role === "assistant") {
-        if (typeof entry.message.provider === "string") providers.add(entry.message.provider);
-        if (typeof entry.message.model === "string") modelId = entry.message.model;
+      if (entry.message?.role === "assistant" && typeof entry.message.provider === "string") {
+        providers.add(entry.message.provider);
       }
     } else if (entry.type === "branch_summary" || entry.type === "compaction") {
       usage = entry.usage;
-      if (typeof entry.model === "string") modelId = entry.model;
     }
     if (!usage) continue;
     if (isNumber(usage.cost?.total)) totalCost += usage.cost.total;
-    const inp =
-      (isNumber(usage.input) ? usage.input : 0) +
-      (isNumber(usage.cacheRead) ? usage.cacheRead : 0) +
-      (isNumber(usage.cacheWrite) ? usage.cacheWrite : 0);
-    const out = isNumber(usage.output) ? usage.output : 0;
-    inputTokens += inp;
-    outputTokens += out;
-    if (modelId && (inp > 0 || out > 0)) {
-      const cur = byModel.get(modelId);
-      if (cur) {
-        cur.input += inp;
-        cur.output += out;
-      } else {
-        byModel.set(modelId, { input: inp, output: out });
-      }
-    }
   }
-  return { totalCost, inputTokens, outputTokens, byModel, providers };
+  return { totalCost, providers };
 }
 
 /** Matches Claude Code's statusLine.refreshInterval in dot_claude/modify_settings.json.tmpl. */
@@ -1012,10 +939,6 @@ export default function (pi: ExtensionAPI) {
               cost: { total_cost_usd: usage.totalCost },
             });
             if (quotaOrCost) segments.push(quotaOrCost);
-            if (ctx.model?.provider === "router") {
-              const tokSeg = formatModelTokens(usage.byModel);
-              if (tokSeg) segments.push(tokSeg);
-            }
             if (usesGoogleUltra(ctx) && googleQuotaSeg) segments.push(googleQuotaSeg);
 
             const extStatuses = footerData.getExtensionStatuses();

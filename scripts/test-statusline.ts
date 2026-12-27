@@ -9,11 +9,8 @@ import {
   claudeRateLimits,
   fetchGoogleUltraQuota,
   formatGoogleUltraQuota,
-  formatModelTokens,
   formatQuotaOrCost,
-  formatTokens,
   runCli,
-  shortModelName,
   summarizeSessionUsage,
   truncateAnsi,
   visibleWidth,
@@ -257,35 +254,8 @@ describe("fetchGoogleUltraQuota", () => {
   });
 });
 
-describe("formatTokens and formatModelTokens", () => {
-  it("formats token counts compactly", () => {
-    assert.equal(formatTokens(0), "0");
-    assert.equal(formatTokens(999), "999");
-    assert.equal(formatTokens(1000), "1k");
-    assert.equal(formatTokens(1250), "1.3k");
-    assert.equal(formatTokens(9940), "9.9k");
-    assert.equal(formatTokens(10_000), "10k");
-    assert.equal(formatTokens(142_400), "142k");
-    assert.equal(formatTokens(1_250_000), "1.3M");
-  });
-
-  it("shortens model IDs and formats per-model in/out usage", () => {
-    assert.equal(shortModelName("gemini-4-neon"), "neon");
-    assert.equal(shortModelName("accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast"), "deepseek");
-    assert.equal(shortModelName("claude-opus-5-6"), "opus-5-6");
-    assert.equal(formatModelTokens(new Map()), "");
-    const out = formatModelTokens(
-      new Map([
-        ["gemini-4-neon", { input: 142_400, output: 8_420 }],
-        ["accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast", { input: 5290, output: 4 }],
-      ]),
-    );
-    assert.equal(plain(out), "neon 142k/8.4k · deepseek 5.3k/4");
-  });
-});
-
 describe("summarizeSessionUsage", () => {
-  it("sums cost, per-model input (including cache) and output, and assistant providers across entries", () => {
+  it("sums cost and assistant providers across entries", () => {
     const summary = summarizeSessionUsage([
       {
         type: "message",
@@ -306,23 +276,11 @@ describe("summarizeSessionUsage", () => {
         },
       },
       {
-        type: "message",
-        message: {
-          role: "assistant",
-          provider: "fireworks",
-          model: "accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast",
-          usage: { input: 1000, cacheRead: 0, cacheWrite: 0, output: 100, cost: { total: 0.01 } },
-        },
-      },
-      {
         type: "compaction",
-        usage: { input: 1000, output: 100, cost: { total: 0.01 } },
+        usage: { input: 1000, output: 100, cost: { total: 0.02 } },
       },
     ]);
     assert.ok(Math.abs(summary.totalCost - 0.06) < 1e-9);
-    assert.equal(summary.inputTokens, 110_200);
-    assert.equal(summary.outputTokens, 1000);
     assert.deepEqual([...summary.providers].sort(), ["fireworks", "google-ai-ultra"]);
-    assert.equal(plain(formatModelTokens(summary.byModel)), "neon 102k/500 · deepseek 7.2k/400");
   });
 });
