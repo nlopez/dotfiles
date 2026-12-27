@@ -993,7 +993,8 @@ export default function (pi: ExtensionAPI) {
               : [locationInfo(cwd, dirtyByCwd.get(cwd) ?? false, footerData.getGitBranch()).text];
             const modelSeg = formatModelSegment({
               rawName: ctx.model?.name || ctx.model?.id || "",
-              effort: ctx.model?.reasoning ? ctx.thinkingLevel || "off" : undefined,
+              // Router models pick the physical model's effort per request, so the selected level is misleading.
+              effort: ctx.model?.reasoning && ctx.model.provider !== "router" ? ctx.thinkingLevel || "off" : undefined,
             });
 
             const segments = [hostSegment(), ...location, modelSeg];
