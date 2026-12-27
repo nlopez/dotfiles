@@ -564,6 +564,24 @@ export async function fetchGoogleUltraQuota(
   }
 }
 
+/**
+ * The subscription usage in an Anthropic response's headers, shaped like the rate_limits Claude Code
+ * pipes to its statusline. null when the response carries none, as with an API key.
+ */
+export function claudeRateLimits(headers: Record<string, string>): Record<string, any> | null {
+  const limits: Record<string, any> = {};
+  for (const [key, label] of [
+    ["five_hour", "5h"],
+    ["seven_day", "7d"],
+  ] as const) {
+    const used = Number.parseFloat(headers[`anthropic-ratelimit-unified-${label}-utilization`] ?? "");
+    if (!Number.isFinite(used)) continue;
+    const reset = Number.parseFloat(headers[`anthropic-ratelimit-unified-${label}-reset`] ?? "");
+    limits[key] = { used_percentage: used * 100, ...(Number.isFinite(reset) && { resets_at: reset }) };
+  }
+  return Object.keys(limits).length > 0 ? limits : null;
+}
+
 export function formatQuotaOrCost(data: Record<string, any>): string {
   const dotSep = c(DIM, " · ");
 
@@ -737,6 +755,7 @@ export default function (pi: ExtensionAPI) {
   let activeCwd = process.cwd();
 
   let costCache: { sessionId: string; leafId: string | null; entryCount: number; totalCost: number } | undefined;
+  let claudeLimits: Record<string, any> | null = null;
   let googleQuotaSeg = "";
   let googleQuotaFetchedAt = 0;
   let googleQuotaInFlight: Promise<void> | undefined;
@@ -841,7 +860,10 @@ export default function (pi: ExtensionAPI) {
 
     // Other sessions change the repo's workspaces while this one is idle.
     clearInterval(refreshTimer);
-    refreshTimer = setInterval(() => scheduleDirtyCheck(activeCwd), IDLE_REFRESH_MS);
+    refreshTimer = setInterval(() => {
+      scheduleDirtyCheck(activeCwd);
+      if (claudeLimits) requestRender?.(); // the time left until each reset
+    }, IDLE_REFRESH_MS);
     refreshTimer.unref();
 
     ctx.ui.setFooter((tui, _theme, footerData) => {
@@ -878,8 +900,12 @@ export default function (pi: ExtensionAPI) {
               if (seg) segments.push(seg);
             }
 
-            const cost = sessionCost(ctx);
-            if (cost > 0) segments.push(c(YELLOW, `$${cost.toFixed(2)}`));
+            const onClaudeSub = ctx.model?.provider === "anthropic" && ctx.modelRegistry.isUsingOAuth(ctx.model);
+            const quotaOrCost = formatQuotaOrCost({
+              rate_limits: onClaudeSub ? claudeLimits : null,
+              cost: { total_cost_usd: sessionCost(ctx) },
+            });
+            if (quotaOrCost) segments.push(quotaOrCost);
             if (ctx.model?.provider === "google-ai-ultra" && googleQuotaSeg) segments.push(googleQuotaSeg);
 
             const extStatuses = footerData.getExtensionStatuses();
@@ -904,6 +930,12 @@ export default function (pi: ExtensionAPI) {
     pi.on(ev, async (_e, ctx) => scheduleDirtyCheck(ctx.cwd));
   }
 
+  pi.on("after_provider_response", (e) => {
+    const next = claudeRateLimits(e.headers);
+    if (!next) return;
+    claudeLimits = next;
+    requestRender?.();
+  });
   pi.on("model_select", async (_e, ctx) => refreshGoogleQuota(ctx));
   pi.on("agent_end", async (_e, ctx) => refreshGoogleQuota(ctx, GOOGLE_QUOTA_TURN_COOLDOWN_MS));
 

@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 import {
   agentBadge,
+  claudeRateLimits,
   fetchGoogleUltraQuota,
   formatGoogleUltraQuota,
   formatQuotaOrCost,
@@ -176,6 +177,25 @@ describe("formatQuotaOrCost", () => {
       },
     });
     assert.match(plain(out), /^3p 7d 50% ↻2h0[01]m · credits 42\.5$/);
+  });
+});
+
+describe("claudeRateLimits", () => {
+  it("renders Anthropic's response headers as Claude Code's 5h and 7d usage, in place of the cost", () => {
+    const reset = (secs: number): string => String(Math.floor(Date.now() / 1000) + secs);
+    const rate_limits = claudeRateLimits({
+      "anthropic-ratelimit-unified-5h-utilization": "0.01",
+      "anthropic-ratelimit-unified-5h-reset": reset(3_630),
+      "anthropic-ratelimit-unified-7d-utilization": "0.74",
+      "anthropic-ratelimit-unified-7d-reset": reset(90_030),
+    });
+    assert.equal(plain(formatQuotaOrCost({ rate_limits, cost: { total_cost_usd: 2 } })), "5h 1% ↻1h00m · 7d 74% ↻1d1h");
+  });
+
+  it("is null without subscription headers, leaving the cost", () => {
+    const rate_limits = claudeRateLimits({ "anthropic-ratelimit-requests-limit": "50" });
+    assert.equal(rate_limits, null);
+    assert.equal(plain(formatQuotaOrCost({ rate_limits, cost: { total_cost_usd: 2 } })), "$2.00");
   });
 });
 
