@@ -73,6 +73,7 @@
 !.pi/agent/mcp.json.py
 !.pi/agent/extensions
 .pi/agent/extensions/*
+!.pi/agent/extensions/background-tasks.ts
 !.pi/agent/extensions/rex.ts
 !.pi/agent/extensions/statusline.ts
 .chezmoiscripts/**
