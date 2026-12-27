@@ -19,7 +19,8 @@
 # An explicit GH_TOKEN/GITHUB_TOKEN wins{{ if $agents }}, as does GH_CONFIG_DIR, except the
 # agents' own, which coding agents get from ~/.config/shell/env (below){{ else }}, as does GH_CONFIG_DIR (coding agents
 # get it from ~/.config/shell/env){{ end }}.{{ if $ss42 }} Coding agents' repos of the silentshout42
-# owner use SilentShout42's agent token (agents.silentshout42).{{ end }}{{ if and $agents (ne .kind "agent-linux") }} Owners
+# owner use SilentShout42's agent token (agents.silentshout42).{{ end }}{{ if and $agents (ne .kind "agent-linux") }} Repositories
+# listed in agents.github.direct_repos use {{ .agents.github.login }}'s stored login, and owners
 # listed in owner-accounts with any other account use that account's stored
 # login for coding agents too.{{ end }}
 #
@@ -172,13 +173,29 @@ if [ -n "$route" ]; then
     esac
 {{- end }}
 {{- if ne .kind "agent-linux" }}
+{{- with .agents.github.direct_repos }}
+    # Repositories configured to authenticate directly as {{ $.agents.github.login }} on home
+    # machines (rather than through agent-broker): use the human's stored login.
+    # Unset BASH_ENV too so a bash-wrapped gh (Nix) doesn't re-source shell/env
+    # and point GH_CONFIG_DIR back at the agents' dir.
+    direct_repo=$(repo_of "$target" | tr '[:upper:]' '[:lower:]')
+    case $direct_repo in
+      {{ range $i, $r := . }}{{ if $i }}|{{ end }}{{ $r | lower }}{{ end }})
+        tok=$(unset GH_CONFIG_DIR BASH_ENV; "$real" auth token --hostname github.com --user {{ $.agents.github.login }} 2>/dev/null)
+        if [ -n "$tok" ]; then
+          GH_TOKEN=$tok; export GH_TOKEN
+          exec "$real" "$@"
+        fi
+        echo "gh shim: $direct_repo uses {{ $.agents.github.login }}, which has no stored gh token (gh auth login; the login's case must match); falling back to agent-broker's" >&2 ;;
+    esac
+{{- end }}
     # Owners routed to an account that has no agent identity of its own use the
     # human's stored login for that account, with everything it can do.
     acct=$(account_of "$owner")
     case $acct in
       ''|nlopez|{{ .agents.silentshout42.login }}) ;;
       *)
-        tok=$(unset GH_CONFIG_DIR; "$real" auth token --hostname github.com --user "$acct" 2>/dev/null)
+        tok=$(unset GH_CONFIG_DIR BASH_ENV; "$real" auth token --hostname github.com --user "$acct" 2>/dev/null)
         if [ -n "$tok" ]; then
           GH_TOKEN=$tok; export GH_TOKEN
           exec "$real" "$@"

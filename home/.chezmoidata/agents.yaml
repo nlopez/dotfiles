@@ -17,7 +17,8 @@ agents:
   # approval, and on Linux, which has no 1Password, with OpenBao's transit key
   # (below). They push over HTTPS (.chezmoitemplates/git-agent-https). gh
   # and git get GitHub App tokens from agent-broker (gh-broker-token), limited
-  # to the repositories the machine's tailnet grant names, never nlopez's login.
+  # to the repositories the machine's tailnet grant names, except direct_repos
+  # below, which use nlopez's stored gh login on home machines (not agent-linux).
   #
   # An agent-linux account (kinds.yaml) has only this identity. On other home
   # machines, where agents share the human's account, ~/.config/shell/env points
@@ -27,6 +28,12 @@ agents:
     login: nlopez
     id: 20211302
     name: nlopez-agent
+    # Repositories where coding agents on home machines (not agent-linux)
+    # authenticate to GitHub with nlopez's stored gh login instead of
+    # agent-broker (e.g. nlopez/dotfiles, which lands directly on main after
+    # user confirmation).
+    direct_repos:
+    - nlopez/dotfiles
     # Registered on the account by hand, as a signing key only: OpenBao's
     # transit key nlopez-agent-git, whose private half never leaves OpenBao
     # (homelab ACCESS.md). git-ssh-sign-openbao

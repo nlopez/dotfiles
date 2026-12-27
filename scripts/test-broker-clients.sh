@@ -547,10 +547,16 @@ mkdir -p "${gs}/shims" "${gs}/bin" "${gs}/home/.config/gh" "${gs}/home/.local/st
 rendered home-mac dot_local/bin/shims/executable_gh.tmpl >"${gs}/shims/gh"
 cat >"${gs}/bin/gh" <<'EOF'
 #!/bin/sh
+if [ -n "${BASH_ENV:-}" ] && [ -r "$BASH_ENV" ]; then
+  # Simulate a Nix bash-wrapped gh sourcing BASH_ENV on startup.
+  . "$BASH_ENV"
+fi
 if [ "$1 $2" = "auth token" ]; then
   for u in "$@"; do :; done
   case "${GH_CONFIG_DIR:-personal}:$u" in
-    personal:hobby|*/silentshout42-agent:SilentShout42) echo "token-$u" ;;
+    personal:hobby|personal:nlopez|*/silentshout42-agent:SilentShout42)
+      [ "$u" = nlopez ] && [ -n "${FAKE_NO_NLOPEZ:-}" ] && exit 1
+      echo "token-$u" ;;
     *) exit 1 ;;
   esac
   exit
@@ -558,21 +564,45 @@ fi
 echo "${GH_TOKEN:-none}"
 EOF
 printf '#!/bin/sh\necho "broker-${2:-all}"\n' >"${gs}/home/.local/bin/gh-broker-token"
+cat >"${gs}/fake-bash-env.sh" <<EOF
+: "\${GH_CONFIG_DIR:=${gs}/home/.local/state/gh/nlopez-agent}"
+export GH_CONFIG_DIR
+EOF
 chmod +x "${gs}/shims/gh" "${gs}/bin/gh" "${gs}/home/.local/bin/gh-broker-token"
 touch "${gs}/home/.local/state/gh/silentshout42-agent/hosts.yml"
 printf '%s\n' "hobbyorg hobby" "nologin missing" "kamotimestamps SilentShout42" >"${gs}/home/.config/gh/owner-accounts"
 agentgh() { # agentgh <arg>...: the shim as a coding agent runs it, outside any repo
   (cd "${gs}" && env -i HOME="${gs}/home" PATH="${gs}/shims:${gs}/bin:/usr/bin:/bin" GIT_CEILING_DIRECTORIES="${work}" \
-    GH_CONFIG_DIR="${gs}/home/.local/state/gh/nlopez-agent" "${gs}/shims/gh" "$@" 2>&1)
+    BASH_ENV="${gs}/fake-bash-env.sh" GH_CONFIG_DIR="${gs}/home/.local/state/gh/nlopez-agent" "${gs}/shims/gh" "$@" 2>&1)
 }
 expect "an agent's gh uses the routed account's login for its owner" "token-hobby" "$(agentgh pr list -R HobbyOrg/repo)"
 expect "an agent's gh api uses the routed account's login for its owner" "token-hobby" "$(agentgh api repos/hobbyorg/repo/pulls)"
+expect "an agent's gh uses nlopez's stored login for nlopez/dotfiles" "token-nlopez" "$(agentgh pr list -R NLopez/Dotfiles)"
+expect "an agent's gh api uses nlopez's stored login for nlopez/dotfiles" "token-nlopez" "$(agentgh api repos/nlopez/dotfiles/commits)"
+expect "an agent's gh still uses agent-broker for other nlopez repos" "broker-nlopez/homelab" "$(agentgh pr list -R nlopez/homelab)"
 expect "an agent's gh uses agent-broker's token for other owners" "broker-someone/repo" "$(agentgh pr list -R someone/repo)"
 expect "an agent's gh uses agent-broker's token for owners routed to SilentShout42" "broker-kamotimestamps/repo" "$(agentgh pr list -R kamotimestamps/repo)"
 expect "an agent's gh uses SilentShout42's agent token in its repos" "token-SilentShout42" "$(agentgh pr list -R silentshout42/repo)"
 out="$(agentgh pr list -R nologin/repo)"
 contains "an agent's gh warns when the routed account has no login" "which has no stored gh token" "${out}"
 contains "and falls back to agent-broker's token" "broker-nologin/repo" "${out}"
+out="$(cd "${gs}" && env -i HOME="${gs}/home" PATH="${gs}/shims:${gs}/bin:/usr/bin:/bin" GIT_CEILING_DIRECTORIES="${work}" \
+  FAKE_NO_NLOPEZ=1 GH_CONFIG_DIR="${gs}/home/.local/state/gh/nlopez-agent" "${gs}/shims/gh" pr list -R nlopez/dotfiles 2>&1)"
+contains "an agent's gh warns when nlopez has no login for direct_repos" "which has no stored gh token" "${out}"
+contains "and falls back to agent-broker's token for direct_repos" "broker-nlopez/dotfiles" "${out}"
+
+# Inside an nlopez/dotfiles clone, git's credential helper gets nlopez's token
+# on home-mac, and agent-broker's on agent-linux (which holds no personal login).
+git init -q "${gs}/dotfiles"
+git -C "${gs}/dotfiles" remote add origin https://github.com/nlopez/dotfiles.git
+expect "an agent's git credential lookup in nlopez/dotfiles uses nlopez's login" "token-nlopez" \
+  "$(cd "${gs}/dotfiles" && env -i HOME="${gs}/home" PATH="${gs}/shims:${gs}/bin:/usr/bin:/bin" GIT_CONFIG_NOSYSTEM=1 \
+    BASH_ENV="${gs}/fake-bash-env.sh" GH_CONFIG_DIR="${gs}/home/.local/state/gh/nlopez-agent" "${gs}/shims/gh" auth git-credential get 2>&1)"
+rendered agent-linux dot_local/bin/shims/executable_gh.tmpl >"${gs}/shims/gh-agent-linux"
+chmod +x "${gs}/shims/gh-agent-linux"
+expect "an agent-linux gh still uses agent-broker for nlopez/dotfiles" "broker-nlopez/dotfiles" \
+  "$(cd "${gs}/dotfiles" && env -i HOME="${gs}/home" PATH="${gs}/shims:${gs}/bin:/usr/bin:/bin" GIT_CONFIG_NOSYSTEM=1 \
+    "${gs}/shims/gh-agent-linux" auth git-credential get 2>&1)"
 
 # In a clone of someone else's repo, gh uses the account of the repo's git identity.
 idgh() { # idgh <username> <GH_CONFIG_DIR or ""> <arg>...
