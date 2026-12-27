@@ -611,27 +611,76 @@ export function claudeRateLimits(headers: Record<string, string>): Record<string
   return Object.keys(limits).length > 0 ? limits : null;
 }
 
+/**
+ * The 5h/7d usage and usage-credit state from pi-claude-code's claude-code.rate-limit diagnostic.
+ * Reads every window the response reported; older diagnostics only carry the limiting window.
+ */
+export function claudeCodeRateLimits(
+  details: unknown,
+): { rate_limits: Record<string, any> | null; credits: boolean } | null {
+  const info = asRecord(details);
+  const rate_limits: Record<string, any> = {};
+  const add = (key: string, raw: unknown): void => {
+    const win = asRecord(raw);
+    if (!isNumber(win.utilization)) return;
+    const entry: Record<string, any> = { used_percentage: win.utilization * 100 };
+    if (isNumber(win.resetsAt)) entry.resets_at = win.resetsAt;
+    if (typeof win.status === "string") entry.status = win.status;
+    rate_limits[key] = entry;
+  };
+  for (const [key, raw] of Object.entries(asRecord(info.unifiedWindows))) add(key, raw);
+  if (Object.keys(rate_limits).length === 0 && typeof info.rateLimitType === "string") {
+    add(info.rateLimitType, info);
+  }
+  const credits = info.isUsingOverage === true;
+  const limits = Object.keys(rate_limits).length > 0 ? rate_limits : null;
+  return limits || credits ? { rate_limits: limits, credits } : null;
+}
+
+/** The latest assistant message's Claude Code rate-limit diagnostic, if the session has one. */
+export function latestClaudeCodeRateLimit(entries: readonly Record<string, any>[]): Record<string, any> | null {
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const message = asRecord(asRecord(entries[i]).message);
+    if (message.role !== "assistant") continue;
+    for (const raw of Array.isArray(message.diagnostics) ? message.diagnostics : []) {
+      const diagnostic = asRecord(raw);
+      if (diagnostic.type === "claude-code.rate-limit" && diagnostic.details) return asRecord(diagnostic.details);
+    }
+  }
+  return null;
+}
+
 export function formatQuotaOrCost(data: Record<string, any>): string {
   const dotSep = c(DIM, " · ");
 
   // Claude Code subscription rate limits.
   const limits = asRecord(data.rate_limits);
+  const nowSecs = Date.now() / 1000;
   const claudeParts: string[] = [];
   for (const [key, label] of [
     ["five_hour", "5h"],
     ["seven_day", "7d"],
   ] as const) {
     const win = asRecord(limits[key]);
-    if (isNumber(win.used_percentage)) {
-      const pct = Math.max(0, Math.min(100, win.used_percentage));
-      let part = `${c(DIM, `${label} `)}${pctColor(pct, `${Math.round(pct)}%`)}`;
-      if (isNumber(win.resets_at)) {
-        const secs = Math.max(0, Math.trunc(win.resets_at - Date.now() / 1000));
-        if (secs > 0) part += c(DIM, ` ↻${fmtDuration(secs)}`);
-      }
-      claudeParts.push(part);
+    if (!isNumber(win.used_percentage)) continue;
+    // The reading predates the window's reset, so the window starts over empty.
+    if (isNumber(win.resets_at) && win.resets_at <= nowSecs) continue;
+    const pct = Math.max(0, Math.min(100, win.used_percentage));
+    const text = `${Math.round(pct)}%`;
+    const colored =
+      win.status === "rejected"
+        ? c(PCT_RED, text)
+        : win.status === "allowed_warning"
+          ? c(PCT_YELLOW, text)
+          : pctColor(pct, text);
+    let part = `${c(DIM, `${label} `)}${colored}`;
+    if (isNumber(win.resets_at)) {
+      const secs = Math.max(0, Math.trunc(win.resets_at - nowSecs));
+      if (secs > 0) part += c(DIM, ` ↻${fmtDuration(secs)}`);
     }
+    claudeParts.push(part);
   }
+  if (data.claude_credits === true) claudeParts.push(c(PCT_RED, "usage credits"));
   if (claudeParts.length > 0) return claudeParts.join(dotSep);
 
   // Antigravity subscription quota buckets.
@@ -787,6 +836,10 @@ export default function (pi: ExtensionAPI) {
     | { sessionId: string; leafId: string | null; entryCount: number; summary: SessionUsageSummary }
     | undefined;
   let claudeLimits: Record<string, any> | null = null;
+  let claudeCodeLimitCache:
+    | { sessionId: string; leafId: string | null; entryCount: number; details: Record<string, any> | null }
+    | undefined;
+  let hasClaudeCodeLimits = false;
   let googleQuotaSeg = "";
   let googleQuotaFetchedAt = 0;
   let googleQuotaInFlight: Promise<void> | undefined;
@@ -813,6 +866,30 @@ export default function (pi: ExtensionAPI) {
     const summary = summarizeSessionUsage(entries);
     usageCache = { sessionId, leafId, entryCount, summary };
     return summary;
+  }
+
+  function sessionClaudeCodeRateLimit(ctx: ExtensionContext): Record<string, any> | null {
+    const sm = ctx.sessionManager as unknown as {
+      getSessionId(): string;
+      getLeafId(): string | null;
+      getEntryCount?(): number;
+      getEntries(): Array<Record<string, any>>;
+    };
+    const sessionId = sm.getSessionId();
+    const leafId = sm.getLeafId();
+    const entries = sm.getEntries();
+    const entryCount = typeof sm.getEntryCount === "function" ? sm.getEntryCount() : entries.length;
+    if (
+      claudeCodeLimitCache &&
+      claudeCodeLimitCache.sessionId === sessionId &&
+      claudeCodeLimitCache.leafId === leafId &&
+      claudeCodeLimitCache.entryCount === entryCount
+    ) {
+      return claudeCodeLimitCache.details;
+    }
+    const details = latestClaudeCodeRateLimit(entries);
+    claudeCodeLimitCache = { sessionId, leafId, entryCount, details };
+    return details;
   }
 
   function usesGoogleUltra(ctx: ExtensionContext): boolean {
@@ -893,7 +970,7 @@ export default function (pi: ExtensionAPI) {
     clearInterval(refreshTimer);
     refreshTimer = setInterval(() => {
       scheduleDirtyCheck(activeCwd);
-      if (claudeLimits) requestRender?.(); // the time left until each reset
+      if (claudeLimits || hasClaudeCodeLimits) requestRender?.(); // the time left until each reset
     }, IDLE_REFRESH_MS);
     refreshTimer.unref();
 
@@ -934,8 +1011,16 @@ export default function (pi: ExtensionAPI) {
 
             const usage = sessionUsage(ctx);
             const onClaudeSub = ctx.model?.provider === "anthropic" && ctx.modelRegistry.isUsingOAuth(ctx.model);
+            // Router models that plan on the Claude subscription report usage in the provider's
+            // diagnostic; models planning on another provider never produce one.
+            const claudeCode =
+              !onClaudeSub && (ctx.model?.provider === "claude-code" || ctx.model?.provider === "router")
+                ? claudeCodeRateLimits(sessionClaudeCodeRateLimit(ctx))
+                : null;
+            hasClaudeCodeLimits = claudeCode !== null;
             const quotaOrCost = formatQuotaOrCost({
-              rate_limits: onClaudeSub ? claudeLimits : null,
+              rate_limits: onClaudeSub ? claudeLimits : claudeCode?.rate_limits ?? null,
+              claude_credits: claudeCode?.credits === true,
               cost: { total_cost_usd: usage.totalCost },
             });
             if (quotaOrCost) segments.push(quotaOrCost);
@@ -962,6 +1047,10 @@ export default function (pi: ExtensionAPI) {
   for (const ev of ["tool_execution_end", "user_bash", "agent_settled"] as const) {
     pi.on(ev, async (_e, ctx) => scheduleDirtyCheck(ctx.cwd));
   }
+
+  pi.on("message_end", (e) => {
+    if (e.message.role === "assistant") requestRender?.();
+  });
 
   pi.on("after_provider_response", (e) => {
     const next = claudeRateLimits(e.headers);

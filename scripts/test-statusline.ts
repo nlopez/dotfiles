@@ -6,10 +6,12 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 import {
   agentBadge,
+  claudeCodeRateLimits,
   claudeRateLimits,
   fetchGoogleUltraQuota,
   formatGoogleUltraQuota,
   formatQuotaOrCost,
+  latestClaudeCodeRateLimit,
   runCli,
   summarizeSessionUsage,
   truncateAnsi,
@@ -197,6 +199,66 @@ describe("claudeRateLimits", () => {
     const rate_limits = claudeRateLimits({ "anthropic-ratelimit-requests-limit": "50" });
     assert.equal(rate_limits, null);
     assert.equal(plain(formatQuotaOrCost({ rate_limits, cost: { total_cost_usd: 2 } })), "$2.00");
+  });
+});
+
+describe("claudeCodeRateLimits", () => {
+  it("reads every unified window from pi-claude-code's rate-limit diagnostic", () => {
+    const resets = (secs: number): number => Math.floor(Date.now() / 1000) + secs;
+    const limits = claudeCodeRateLimits({
+      status: "allowed_warning",
+      resetsAt: resets(90_030),
+      rateLimitType: "seven_day",
+      utilization: 0.77,
+      isUsingOverage: false,
+      unifiedWindows: {
+        five_hour: { utilization: 0.4, resetsAt: resets(3_630), status: "allowed" },
+        seven_day: { utilization: 0.77, resetsAt: resets(90_030), status: "allowed_warning", surpassedThreshold: 0.75 },
+      },
+    });
+    assert.equal(limits?.credits, false);
+    const out = formatQuotaOrCost({ rate_limits: limits?.rate_limits, cost: { total_cost_usd: 2 } });
+    assert.equal(plain(out), "5h 40% ↻1h00m · 7d 77% ↻1d1h");
+    assert.ok(out.includes("\x1b[38;2;230;180;30m77%\x1b[0m"));
+  });
+
+  it("falls back to the top-level window on older diagnostics and marks usage credits", () => {
+    const limits = claudeCodeRateLimits({
+      rateLimitType: "five_hour",
+      utilization: 1.02,
+      resetsAt: Math.floor(Date.now() / 1000) + 610,
+      status: "rejected",
+      isUsingOverage: true,
+    });
+    const out = formatQuotaOrCost({ rate_limits: limits?.rate_limits, claude_credits: limits?.credits });
+    assert.equal(plain(out), "5h 100% ↻10m · usage credits");
+    assert.ok(out.includes("\x1b[38;2;220;60;60m100%\x1b[0m"));
+    assert.ok(out.includes("\x1b[38;2;220;60;60musage credits\x1b[0m"));
+  });
+
+  it("drops a window whose reset has passed and returns null without a reading", () => {
+    const limits = claudeCodeRateLimits({
+      unifiedWindows: { five_hour: { utilization: 0.9, resetsAt: Math.floor(Date.now() / 1000) - 5 } },
+    });
+    assert.equal(plain(formatQuotaOrCost({ rate_limits: limits?.rate_limits, cost: { total_cost_usd: 2 } })), "$2.00");
+    assert.equal(claudeCodeRateLimits({ status: "allowed" }), null);
+    assert.equal(claudeCodeRateLimits(null), null);
+  });
+});
+
+describe("latestClaudeCodeRateLimit", () => {
+  it("finds the newest assistant rate-limit diagnostic", () => {
+    const details = { rateLimitType: "five_hour", utilization: 0.5, resetsAt: 1 };
+    const entries = [
+      { type: "message", message: { role: "assistant", diagnostics: [{ type: "claude-code.rate-limit", details }] } },
+      {
+        type: "message",
+        message: { role: "assistant", diagnostics: [{ type: "claude-code.turn-relay", details: {} }] },
+      },
+      { type: "message", message: { role: "toolResult" } },
+    ];
+    assert.deepEqual(latestClaudeCodeRateLimit(entries), details);
+    assert.equal(latestClaudeCodeRateLimit([{ type: "message", message: { role: "user" } }]), null);
   });
 });
 
