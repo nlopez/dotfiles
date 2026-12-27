@@ -27,16 +27,20 @@ for key in (
 ):
     current.pop(key, None)
 
-# Startup model; /model writes these back, so chezmoi resets them on apply.
-# defaultThinkingLevel is only seeded when missing so /thinking changes persist.
-current["defaultProvider"] = "google-ai-ultra"
-current["defaultModel"] = "gemini-4-hydrogen"
+# Startup model and thinking level are only seeded when missing so /model and
+# /thinking changes persist.
+current.setdefault("defaultProvider", "google-ai-ultra")
+current.setdefault("defaultModel", "gemini-4-hydrogen")
 current.setdefault("defaultThinkingLevel", "medium")
-current["hideThinkingBlock"] = True
+current["hideThinkingBlock"] = False
+
+compaction = dict(current.get("compaction") or {})
+compaction["reserveTokens"] = 65536
+current["compaction"] = compaction
 
 current["skills"] = []
 current["defaultTools"] = ["+codemode"]
-current["codemode"] = {"mode": "on"}
+current["codemode"] = {"mode": "only"}
 current["showHardwareCursor"] = True
 terminal = dict(current.get("terminal") or {})
 terminal["showTerminalProgress"] = True
