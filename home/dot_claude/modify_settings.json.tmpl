@@ -13,6 +13,7 @@
 #             statusLine (the retired statusline.ts command is removed),
 #             hooks (atuin; Rex's own hooks from
 #             `rex skill setup` are kept),
+#             CLAUDE_CODE_EXPERIMENTAL_CODE_MODE (1 = Code Mode on),
 #             CLAUDE_CODE_PLUGIN_DIRS (the local pr-links and worktree-links mods),
 #             permissions (agents.permissions.claude in .chezmoidata/agents.yaml;
 #             the agents.mcp tools have no allow rules here),
@@ -90,8 +91,9 @@ for name in (
 ):
     current["env"].pop(name, None)
 
-# Use Claude Code's stock direct tool calling instead of experimental Code Mode.
-current["env"].pop("CLAUDE_CODE_EXPERIMENTAL_CODE_MODE", None)
+# Code Mode (https://code.claude.com/docs/en/code-mode). A 0 in the shell still
+# turns it off for one session.
+current["env"]["CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"] = "1"
 
 # Local mods (function-hook plugins) deployed from dot_claude/mods/, loaded
 # from their folders; other folders already listed are kept.
