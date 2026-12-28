@@ -9,7 +9,7 @@
 #
 # Configures: agentMode (""),
 #             notifications (True),
-#             orchestrator.executor ("Gemini Helium (High)"),
+#             orchestrator.executor ("Gemini Helium (Medium)"),
 #             useG1Credits (True),
 #             statusLine (the retired statusline.ts command is removed),
 #             usageIndicators (["context", "quota", "reset"]),
@@ -36,7 +36,7 @@ current["agentMode"] = ""
 current["notifications"] = True
 
 orchestrator = dict(current.get("orchestrator") or {})
-orchestrator["executor"] = "Gemini Helium (High)"
+orchestrator["executor"] = "Gemini Helium (Medium)"
 current["orchestrator"] = orchestrator
 
 current["useG1Credits"] = True
