@@ -95,7 +95,7 @@ const ROUTES: Route[] = [
   {
     id: "neon-deepseek",
     name: "Neon → DeepSeek",
-    plan: { provider: "google-ai-ultra", id: "gemini-4-neon", label: "neon" },
+    plan: { provider: "google", id: "gemini-4-neon", label: "neon" },
   },
   {
     id: "opus-deepseek",
