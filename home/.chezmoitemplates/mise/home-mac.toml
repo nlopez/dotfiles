@@ -3,6 +3,6 @@
 # Versions are pinned; Renovate bumps them (see renovate.json).
 
 [tools]
-"pypi:osxphotos" = "0.78.2"
+"pypi:osxphotos" = "0.78.3"
 # Rule-based file cleanup; configs in ~/.config/organize (e.g. `organize run illust`).
 "pypi:organize-tool" = "3.4.0"
