@@ -33,18 +33,24 @@ for key in (
 # /thinking changes persist.
 # hideThinkingBlock is left to Pi, so toggling it persists too.
 current.setdefault("defaultProvider", "google-ai-ultra")
-current.setdefault("defaultModel", "gemini-4-hydrogen")
+current.setdefault("defaultModel", "gemini-helium")
 current.setdefault("defaultThinkingLevel", "medium")
 
 compaction = dict(current.get("compaction") or {})
 compaction.pop("reserveTokens", None)
-# Compact the models router/neon-helium runs on (extensions/neon-helium.ts) while
-# a full 64K response still fits; other models keep Pi's default reserve.
+# Compact router/neon-helium (extensions/neon-helium.ts) and its routed models
+# while a full 64K response still fits; other models keep Pi's default reserve.
+# Pi checks compaction overrides against the selected virtual model ID as well.
 overrides = dict(compaction.get("modelOverrides") or {})
-for provider in ("google-ai-ultra", "google"):
-    for model in ("gemini-4-neon", "gemini-helium"):
-        key = f"{provider}/{model}"
-        overrides[key] = {**(overrides.get(key) or {}), "reserveTokens": 65536}
+for key in (
+    "router/neon-helium",
+    *(
+        f"{provider}/{model}"
+        for provider in ("google-ai-ultra", "google")
+        for model in ("gemini-4-neon", "gemini-helium")
+    ),
+):
+    overrides[key] = {**(overrides.get(key) or {}), "reserveTokens": 65536}
 compaction["modelOverrides"] = overrides
 current["compaction"] = compaction
 

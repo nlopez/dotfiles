@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import neonHelium, { signToolCalls } from "../home/dot_pi/agent/extensions/neon-helium.ts";
+import neonHelium, { parseResetDelayMs, signToolCalls } from "../home/dot_pi/agent/extensions/neon-helium.ts";
 
 const user = (content: string) => ({ role: "user", content });
 const reply = (content: string) => ({ role: "assistant", content });
@@ -26,8 +26,8 @@ function load({ answer = "plan", ultra = true } = {}) {
   };
   let state: any;
   let lastThinkingLevel: string | undefined;
-  const route = async (reason: string, messages: any[]) => {
-    const result = await definition.route({ reason, messages, state }, ctx);
+  const route = async (reason: string, messages: any[], thinkingLevel = "high") => {
+    const result = await definition.route({ reason, messages, state, thinkingLevel }, ctx);
     if (reason !== "direct") state = result.state;
     lastThinkingLevel = result.thinkingLevel;
     return `${result.model.provider}/${result.model.id}`;
@@ -36,10 +36,15 @@ function load({ answer = "plan", ultra = true } = {}) {
     route,
     phase: () => state.phase,
     thinkingLevel: () => lastThinkingLevel,
+    thinkingLevels: () => definition.thinkingLevels,
     emit: (name: string, event: any = {}) => handlers[name](event, ctx),
-    prompt: (...messages: any[]) => {
+    prompt: (messagesOrFirst: any, ...rest: any[]) => {
       handlers.before_agent_start({}, ctx);
-      return route("user", messages);
+      return route("user", [messagesOrFirst, ...rest]);
+    },
+    promptWithLevel: (thinkingLevel: string, ...messages: any[]) => {
+      handlers.before_agent_start({}, ctx);
+      return route("user", messages, thinkingLevel);
     },
     edit: () => handlers.tool_execution_end({ toolName: "edit", isError: false }, ctx),
     settle: () => handlers.agent_before_settle({ outcome: "completed", entries: [] }, ctx),
@@ -65,17 +70,17 @@ describe("neon-helium", () => {
     assert.equal(pi.settle(), undefined);
   });
 
-  it("hands a review fix to Helium and stops after two reviews", async () => {
+  it("keeps review fixes on Neon and settles after one review", async () => {
     const pi = load();
     await pi.prompt(user("add a flag"));
     pi.edit();
-    for (let review = 0; review < 2; review++) {
-      assert.equal(await pi.route("continuation", [user("x"), toolResult]), HELIUM);
-      assert.equal(pi.settle().continue, true);
-      assert.equal(await pi.route("continuation", [user("x"), reply("done")]), NEON);
-      pi.edit();
-    }
     assert.equal(await pi.route("continuation", [user("x"), toolResult]), HELIUM);
+    assert.equal(pi.settle().continue, true);
+    assert.equal(await pi.route("continuation", [user("x"), reply("done")]), NEON);
+    assert.equal(pi.phase(), "review");
+    pi.edit();
+    assert.equal(await pi.route("continuation", [user("x"), toolResult]), NEON);
+    assert.equal(pi.phase(), "review");
     assert.equal(pi.settle(), undefined);
   });
 
@@ -87,6 +92,35 @@ describe("neon-helium", () => {
     assert.equal(pi.settle(), undefined);
     pi.edit();
     assert.equal(pi.settle().continue, true);
+  });
+
+  it("routes direct requests to Helium at low thinking", async () => {
+    const pi = load();
+    assert.equal(await pi.route("direct", [user("summarize")], "xhigh"), HELIUM);
+    assert.equal(pi.thinkingLevel(), "low");
+  });
+
+  it("exposes low/medium/high/xhigh and caps build/quick at medium", async () => {
+    const pi = load();
+    assert.deepEqual(pi.thinkingLevels(), ["low", "medium", "high", "xhigh"]);
+    for (const level of ["low", "medium", "high", "xhigh"]) {
+      assert.equal(await pi.promptWithLevel(level, user("add a flag")), NEON);
+      assert.equal(pi.thinkingLevel(), level);
+      pi.edit();
+      assert.equal(await pi.route("continuation", [user("add a flag"), toolResult], level), HELIUM);
+      assert.equal(pi.thinkingLevel(), level === "low" ? "low" : "medium");
+      assert.equal(pi.settle().continue, true);
+      assert.equal(await pi.route("continuation", [user("add a flag"), reply("done")], level), NEON);
+      assert.equal(pi.thinkingLevel(), level);
+    }
+
+    const quick = load({ answer: "quick" });
+    assert.equal(await quick.promptWithLevel("xhigh", user("where is it?")), HELIUM);
+    assert.equal(quick.thinkingLevel(), "medium");
+    assert.equal(await quick.promptWithLevel("high", user("where is it?")), HELIUM);
+    assert.equal(quick.thinkingLevel(), "medium");
+    assert.equal(await quick.promptWithLevel("low", user("where is it?")), HELIUM);
+    assert.equal(quick.thinkingLevel(), "low");
   });
 
   it("starts a go-ahead on Helium only when something was proposed", async () => {
@@ -104,6 +138,54 @@ describe("neon-helium", () => {
     pi.edit();
     await pi.route("continuation", [user("add a flag"), toolResult]);
     assert.equal(await pi.route("user", [user("add a flag"), toolResult, user("call it --json")]), HELIUM);
+  });
+
+  it("resets turn flags on session_start and session_tree", async () => {
+    for (const eventName of ["session_start", "session_tree"]) {
+      const pi = load();
+      await pi.prompt(user("add a flag"));
+      pi.edit();
+      assert.equal(pi.settle().continue, true);
+      pi.emit(eventName);
+      assert.equal(await pi.route("continuation", [user("x"), toolResult]), NEON);
+      assert.equal(pi.phase(), "plan");
+      assert.equal(pi.settle(), undefined);
+    }
+
+    const quick = load({ answer: "quick" });
+    await quick.prompt(user("tweak"));
+    quick.edit();
+    quick.edit();
+    quick.emit("session_start");
+    await quick.prompt(user("tweak again"));
+    quick.edit();
+    assert.equal(quick.settle(), undefined);
+  });
+
+  it("parses Google's Resets in durations and uses them for Ultra backoff", async () => {
+    assert.equal(parseResetDelayMs("Resets in 12d 4h."), (12 * 1440 + 4 * 60) * 60_000);
+    assert.equal(parseResetDelayMs("Resets in 5h 18m."), (5 * 60 + 18) * 60_000);
+    assert.equal(parseResetDelayMs("Resets in 7m."), 7 * 60_000);
+    assert.equal(parseResetDelayMs("429 rate limit"), undefined);
+    assert.equal(parseResetDelayMs("Resets in 0m."), undefined);
+    assert.equal(parseResetDelayMs(undefined), undefined);
+
+    const realNow = Date.now;
+    let now = 1_000_000;
+    Date.now = () => now;
+    try {
+      const pi = load();
+      await pi.prompt(user("add a flag"));
+      const message = { role: "assistant", stopReason: "error", provider: "google-ai-ultra", model: "gemini-4-neon" };
+      const allowance = "429 You've reached your monthly Google AI Ultra allowance in third-party apps. Resets in 2h.";
+      pi.emit("message_end", { message: { ...message, errorMessage: allowance } });
+      now += 31 * 60_000;
+      assert.equal(await pi.prompt(user("still down")), "google/gemini-4-neon");
+      now += 90 * 60_000;
+      assert.equal(await pi.prompt(user("back")), NEON);
+    } finally {
+      Date.now = realNow;
+    }
   });
 
   it("switches to the API key when the Ultra allowance is used up", async () => {

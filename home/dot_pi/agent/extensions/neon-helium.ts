@@ -2,13 +2,14 @@
  * router/neon-helium: Gemini Neon plans and reviews, Gemini Helium implements,
  * in one conversation, like Antigravity's Orchestrator.
  *
- * - plan (Neon, high): explores, plans and makes the first edit.
- * - build (Helium, medium): takes over after the first successful `edit` or
+ * - plan (Neon): explores, plans and makes the first edit.
+ * - build (Helium, capped at medium): takes over after the first successful `edit` or
  *   `write`, codemode scripts included. Edits made through bash don't count.
- * - review (Neon, high): once Helium is done, Neon checks the changes. A fix it
- *   starts goes back to Helium, for at most MAX_REVIEWS reviews per message.
- * - quick (Helium, medium): lookups and tiny, fully specified edits; no review
- *   unless it takes more than MAX_QUICK_EDITS edits.
+ * - review (Neon): once Helium is done, Neon checks the changes and finishes
+ *   any fixes itself (single pass; at most 2 model switches per edit turn).
+ * - quick (Helium, capped at medium): lookups and tiny, fully specified edits;
+ *   no review unless it takes more than MAX_QUICK_EDITS edits.
+ * - direct (Helium, low): compaction and branch summaries.
  *
  * The local oMLX model (.chezmoidata/omlx.yaml) picks the phase a message starts
  * in: quick, build (a go-ahead for work already discussed) or plan. Without its
@@ -23,6 +24,11 @@ import type { ExtensionAPI, ExtensionContext, ModelRoute } from "@earendil-works
 type Phase = "plan" | "build" | "review" | "quick";
 type State = { phase: Phase };
 
+const THINKING_LEVELS = ["low", "medium", "high", "xhigh"] as const;
+type RouterThinkingLevel = (typeof THINKING_LEVELS)[number];
+const isRouterLevel = (level: string | undefined): level is RouterThinkingLevel =>
+  level === "low" || level === "medium" || level === "high" || level === "xhigh";
+
 const PROVIDER = "router";
 const ID = "neon-helium";
 const STATUS_KEY = "neon-helium";
@@ -32,14 +38,13 @@ const API_KEY = "google";
 const NEON = { id: "gemini-4-neon", label: "neon" };
 const HELIUM = { id: "gemini-helium", label: "helium" };
 const ROLES = {
-  plan: { ...NEON, thinkingLevel: "high" },
-  build: { ...HELIUM, thinkingLevel: "medium" },
-  review: { ...NEON, thinkingLevel: "high" },
-  quick: { ...HELIUM, thinkingLevel: "medium" },
+  plan: NEON,
+  build: HELIUM,
+  review: NEON,
+  quick: HELIUM,
 } as const;
 
 const EDIT_TOOLS = new Set(["edit", "write"]);
-const MAX_REVIEWS = 2;
 const REVIEW_TYPE = "neon-helium-review";
 const REVIEW_PROMPT = `The implementation is finished. Review it before the user sees it: check the actual changes (read the changed files or the diff) against the user's request and the plan, and run relevant checks that haven't been run.
 If something is wrong, fix it now. Otherwise don't change anything: reply to the user with a short final summary of what was done and anything they need to know. Don't mention this review request.`;
@@ -47,13 +52,26 @@ If something is wrong, fix it now. Otherwise don't change anything: reply to the
 /** A quick message that takes more edits than this gets a review after all. */
 const MAX_QUICK_EDITS = 2;
 
-/** After Ultra runs out, new messages use the API key for this long before trying Ultra again. */
+/** Fallback API-key duration when Ultra's allowance error omits a reset time. */
 const ULTRA_RETRY_MS = 30 * 60_000;
 // Pi's wording for a used-up allowance (pi-ai utils/retry.ts).
 const ALLOWANCE_USED_UP =
   /reached (?:your monthly|today's) .*?(?:allowance|limit)|Monthly Google AI Ultra allowance reached/i;
+// Matches Google Interactions formatDuration output (e.g. "Resets in 12d 4h.").
+const RESET_DURATION = /Resets in (?:(\d+)d\s*)?(?:(\d+)h\s*)?(?:(\d+)m)?/i;
 // https://ai.google.dev/gemini-api/docs/thought-signatures
 const SKIP_THOUGHT_SIGNATURE = "skip_thought_signature_validator";
+
+/** Parses Pi's "Resets in ..." duration hint into milliseconds, or undefined when absent. */
+export function parseResetDelayMs(errorMessage: string | undefined): number | undefined {
+  if (!errorMessage) return undefined;
+  const match = RESET_DURATION.exec(errorMessage);
+  if (!match) return undefined;
+  const [, d, h, m] = match;
+  if (!d && !h && !m) return undefined;
+  const minutes = Number(d ?? 0) * 1440 + Number(h ?? 0) * 60 + Number(m ?? 0);
+  return minutes > 0 ? minutes * 60_000 : undefined;
+}
 
 const CLASSIFIER_PROVIDER = "omlx";
 /** The local model answers in about 0.3 s; past this, the message starts in plan. */
@@ -160,9 +178,17 @@ export default function (pi: ExtensionAPI) {
   let unreviewed = false;
   let current: Phase = "plan";
   let reviewRequested = false;
-  let reviews = 0;
   let useApiKey = false;
   let ultraDownUntil = 0;
+
+  const resetTurnState = () => {
+    newPrompt = false;
+    edited = false;
+    quickEdits = 0;
+    unreviewed = false;
+    current = "plan";
+    reviewRequested = false;
+  };
 
   const selected = (ctx: ExtensionContext) => ctx.model?.provider === PROVIDER && ctx.model.id === ID;
 
@@ -170,13 +196,11 @@ export default function (pi: ExtensionAPI) {
     provider: PROVIDER,
     id: ID,
     name: "Neon → Helium",
-    // Each phase has its own level (ROLES).
-    thinkingLevels: ["high"],
+    thinkingLevels: [...THINKING_LEVELS],
     contextWindow: 1_048_576,
     maxTokens: 65_536,
     async route(request, ctx): Promise<ModelRoute<State>> {
-      const pick = (phase: Phase): ModelRoute<State> => {
-        const { id, thinkingLevel } = ROLES[phase];
+      const pickModel = (id: string, thinkingLevel: RouterThinkingLevel): ModelRoute<State> => {
         const ultra = ctx.modelRegistry.find(ULTRA, id);
         if (!ultra || !ctx.modelRegistry.hasConfiguredAuth(ultra)) useApiKey = true;
         const provider = useApiKey ? API_KEY : ULTRA;
@@ -184,8 +208,14 @@ export default function (pi: ExtensionAPI) {
         if (!model) throw new Error(`${provider}/${id} is not in the model catalog`);
         return { model, thinkingLevel };
       };
-      // Compaction summaries and the like.
-      if (request.reason === "direct") return pick("build");
+      const pick = (phase: Phase): ModelRoute<State> => {
+        const requested = isRouterLevel(request.thinkingLevel) ? request.thinkingLevel : "high";
+        const capped = phase === "build" || phase === "quick";
+        const thinkingLevel: RouterThinkingLevel = capped ? (requested === "low" ? "low" : "medium") : requested;
+        return pickModel(ROLES[phase].id, thinkingLevel);
+      };
+      // Compaction and branch summaries.
+      if (request.reason === "direct") return pickModel(HELIUM.id, "low");
 
       let phase = request.state?.phase ?? "plan";
       const lastReply = request.messages.findLast((m) => m.role !== "user" && m.role !== "system");
@@ -196,7 +226,6 @@ export default function (pi: ExtensionAPI) {
         newPrompt = false;
         edited = false;
         reviewRequested = false;
-        reviews = 0;
         quickEdits = 0;
         useApiKey = Date.now() < ultraDownUntil;
         phase = await startPhase(request.messages, ctx, request.signal);
@@ -205,7 +234,7 @@ export default function (pi: ExtensionAPI) {
         edited = false;
         unreviewed = false;
         phase = "review";
-      } else if (edited && (phase === "plan" || phase === "review")) {
+      } else if (edited && phase === "plan") {
         phase = "build";
       }
 
@@ -222,15 +251,22 @@ export default function (pi: ExtensionAPI) {
     newPrompt = true;
   });
 
+  const onSessionChange = (_event: unknown, ctx: ExtensionContext) => {
+    resetTurnState();
+    if (ctx.hasUI) ctx.ui.setStatus(STATUS_KEY, undefined);
+  };
+  pi.on("session_start", onSessionChange);
+  pi.on("session_tree", onSessionChange);
+
   pi.on("tool_execution_end", (event, ctx) => {
     if (!selected(ctx) || event.isError || !EDIT_TOOLS.has(event.toolName)) return;
+    if (current === "review") return;
     edited = true;
     if (current !== "quick" || ++quickEdits > MAX_QUICK_EDITS) unreviewed = true;
   });
 
   pi.on("agent_before_settle", (event, ctx) => {
-    if (!selected(ctx) || event.outcome !== "completed" || !unreviewed || reviews >= MAX_REVIEWS) return;
-    reviews++;
+    if (!selected(ctx) || event.outcome !== "completed" || !unreviewed) return;
     reviewRequested = true;
     return {
       entries: [
@@ -249,7 +285,7 @@ export default function (pi: ExtensionAPI) {
     if (message.provider !== ULTRA || !ALLOWANCE_USED_UP.test(message.errorMessage ?? "")) return;
     const fallback = ctx.modelRegistry.find(API_KEY, message.model);
     if (!fallback || !ctx.modelRegistry.hasConfiguredAuth(fallback)) return;
-    ultraDownUntil = Date.now() + ULTRA_RETRY_MS;
+    ultraDownUntil = Date.now() + (parseResetDelayMs(message.errorMessage) ?? ULTRA_RETRY_MS);
     useApiKey = true;
     return {
       message: { ...message, errorMessage: "429 Google AI Ultra quota used up; switching to the Gemini API key" },
@@ -259,10 +295,6 @@ export default function (pi: ExtensionAPI) {
   pi.on("before_provider_request", (event, ctx) => (selected(ctx) ? signToolCalls(event.payload) : undefined));
 
   pi.on("model_select", (_event, ctx) => {
-    if (!selected(ctx) && ctx.hasUI) ctx.ui.setStatus(STATUS_KEY, undefined);
-  });
-
-  pi.on("session_start", (_event, ctx) => {
     if (!selected(ctx) && ctx.hasUI) ctx.ui.setStatus(STATUS_KEY, undefined);
   });
 }
