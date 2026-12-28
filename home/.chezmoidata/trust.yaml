@@ -3,7 +3,7 @@
 # directory holding repos. Claude and Antigravity list repos beneath each entry
 # (and Antigravity also trusts the root entries).
 # Rendered to absolute paths by .chezmoitemplates/trusted-dirs.tmpl; consumed by
-# modify_private_dot_claude.json.tmpl and
+# modify_private_dot_claude.json.py.tmpl and
 # dot_gemini/antigravity-cli/modify_private_settings.json.py.tmpl.
 trust:
   dirs:

@@ -1,6 +1,6 @@
 # Claude Code from Anthropic's native installer, which keeps it on the latest
 # release by updating itself in the background (autoUpdatesChannel in
-# run_after_18-claude-settings) in ~/.local/bin, which .chezmoidata/windows/path.yaml
+# dot_claude/modify_settings.json.py.tmpl) in ~/.local/bin, which .chezmoidata/windows/path.yaml
 # puts on PATH. Scoop's claude-code doesn't update itself. This installs it
 # only when it is missing.
 $ErrorActionPreference = 'Stop'

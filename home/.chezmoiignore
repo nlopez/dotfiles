@@ -5,6 +5,7 @@
 # ── Windows: an allowlist. Everything else in the tree is for macOS and Linux. ─
 # .omp is only here so .chezmoiremove can delete omp's old config: it skips
 # ignored paths. .config/atuin is atuin's config, shared with macOS and Linux. Documents holds the PowerShell profile.
+# .claude and .claude.json hold Claude Code's configuration, the same as on macOS and Linux.
 # .agents/AGENTS.md is the global agent rules; ~/.claude/CLAUDE.md, a symlink
 # elsewhere, imports it here (.chezmoiscripts/windows/run_after_41-claude-md.ps1).
 # .local/bin/trash moves files to the Recycle Bin. .local/libexec/agent-plugins
@@ -27,6 +28,16 @@
 !.claude
 .claude/*
 !.claude/.i-have-adhd-always
+!.claude/settings.json
+!.claude/settings.json.py
+!.claude/mods
+!.claude/mods/**
+!.claude/plugins
+.claude/plugins/*
+!.claude/plugins/installed_plugins.json
+!.claude/plugins/installed_plugins.json.py
+!.claude.json
+!.claude.json.py
 !.omp
 !.omp/**
 !.local

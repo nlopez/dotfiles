@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-# Managed by chezmoi — source: home/dot_claude/modify_settings.json.tmpl
+# Managed by chezmoi — source: home/dot_claude/modify_settings.json.py.tmpl
+# The same settings on macOS, Linux and Windows; the two env vars only Windows
+# needs are in its own block below.
+# The .py suffix runs this with python3 (chezmoi drops .py from the target):
+# Windows can't run a script by its shebang.
 # ⚠️  DO NOT EDIT ~/.claude/settings.json for these keys; they are reset on
 #     every `chezmoi apply`. All other keys are left untouched.
 #
@@ -15,11 +19,13 @@
 #             `rex skill setup` are kept),
 #             CLAUDE_CODE_EXPERIMENTAL_CODE_MODE (1 = Code Mode on),
 #             CLAUDE_CODE_PLUGIN_DIRS (the local pr-links and worktree-links mods),
+#             CLAUDE_CODE_USE_POWERSHELL_TOOL and PSModulePath (Windows only),
 #             permissions (agents.permissions.claude in .chezmoidata/agents.yaml;
 #             the agents.mcp tools have no allow rules here),
 #             autoMode (context for the auto mode classifier).
 # Undeclared plugins and marketplaces are removed by
-# .chezmoiscripts/run_after_20-claude-plugins-prune.sh.tmpl.
+# .chezmoiscripts/run_after_20-claude-plugins-prune.sh.tmpl and, on Windows,
+# .chezmoiscripts/windows/run_after_19-claude-plugins.ps1.tmpl.
 import os
 import re
 
@@ -39,10 +45,11 @@ current.setdefault("model", "claude-sonnet-5-5[1m]")
 current["theme"] = "auto"
 
 # Rex's own hooks are installed and kept current by `rex skill setup`
-# (.chezmoiscripts/run_after_56-rex-skill-setup.sh.tmpl), so their commands
+# (run_after_56-rex-skill-setup in .chezmoiscripts), so their commands
 # follow the installed Rex version. Collect them before the hooks key is
-# replaced, and add them back after.
-REX_COMMAND = re.compile(r"(?:^|[\s'\"/\\])rex(?:\s|$)")
+# replaced, and add them back after. Windows may name rex.exe or rex-server.exe,
+# in quotes.
+REX_COMMAND = re.compile(r"(?:^|[\s'\"/\\])rex(?:-server)?(?:\.exe)?['\"]?(?:\s|$)", re.IGNORECASE)
 rex_hooks = {}
 if isinstance(current.get("hooks"), dict):
     for event, groups in current["hooks"].items():
@@ -56,13 +63,15 @@ if isinstance(current.get("hooks"), dict):
             rex_hooks[event] = kept
 
 # Hooks: atuin's (the `atuin hook install claude-code` equivalent), which
-# records Claude's Bash commands in atuin history.
+# records Claude's Bash and PowerShell commands in atuin history.
 # Replacing the whole key drops hooks left by anything else except Rex's.
+# Forward slashes: on Windows, Claude Code runs hook commands through Git Bash,
+# which would read backslashes as escapes.
 atuin_hook = [{
-    "matcher": "^Bash$",
+    "matcher": "^(Bash|PowerShell)$",
     "hooks": [{
         "type": "command",
-        "command": os.path.expanduser("~/.local/bin/atuin") + " hook claude-code",
+        "command": {{ printf "%s hook claude-code" (includeTemplate "atuin-bin" . | replace "\\" "/") | quote }},
     }],
 }]
 current["hooks"] = {
@@ -78,7 +87,7 @@ if "/extensions/statusline.ts" in str((current.get("statusLine") or {}).get("com
     del current["statusLine"]
 
 current.setdefault("env", {})
-# The native install (.chezmoiscripts/run_after_03-claude-code.sh.tmpl) updates
+# The native install (run_after_03-claude-code in .chezmoiscripts) updates
 # itself in the background to each release as it ships.
 current["env"].pop("DISABLE_AUTOUPDATER", None)
 current["autoUpdatesChannel"] = "latest"
@@ -94,10 +103,29 @@ for name in (
 # Code Mode (https://code.claude.com/docs/en/code-mode). A 0 in the shell still
 # turns it off for one session.
 current["env"]["CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"] = "1"
+{{- if eq .chezmoi.os "windows" }}
+
+# The PowerShell tool, alongside Bash.
+current["env"]["CLAUDE_CODE_USE_POWERSHELL_TOOL"] = "1"
+{{- /* [Environment] is .NET, so this runs even where the PSModulePath inherited
+   from PowerShell 7 breaks 5.1's modules. */ -}}
+{{- if lookPath "powershell.exe" }}
+{{-   $psModulePath := output "powershell.exe" "-NoProfile" "-NonInteractive" "-Command" "(@('User', 'Machine') | ForEach-Object { [Environment]::GetEnvironmentVariable('PSModulePath', $_) } | Where-Object { $_ }) -join ';'" | trim }}
+{{-   if $psModulePath }}
+
+# PSModulePath as Windows itself sets it (User, then Machine), without
+# PowerShell 7's module paths. Claude started from pwsh inherits those, and
+# powershell.exe (5.1) run from the Bash tool then can't load its own modules
+# (Get-ExecutionPolicy, New-TemporaryFile: "module could not be loaded"). pwsh,
+# the PowerShell tool's shell, puts its own paths back in front.
+current["env"]["PSModulePath"] = {{ $psModulePath | toJson }}
+{{-   end }}
+{{- end }}
+{{- end }}
 
 # Local mods (function-hook plugins) deployed from dot_claude/mods/, loaded
 # from their folders; other folders already listed are kept.
-mods_dir = os.path.expanduser("~/.claude/mods")
+mods_dir = os.path.normpath(os.path.expanduser("~/.claude/mods"))
 mod_dirs = [os.path.join(mods_dir, name) for name in ("pr-links", "worktree-links")]
 plugin_dirs = [d for d in current["env"].get("CLAUDE_CODE_PLUGIN_DIRS", "").split(os.pathsep) if d]
 current["env"]["CLAUDE_CODE_PLUGIN_DIRS"] = os.pathsep.join(

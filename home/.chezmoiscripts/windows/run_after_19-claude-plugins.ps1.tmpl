@@ -1,6 +1,8 @@
-{{- /* Windows counterpart of run_onchange_after_18-claude-plugins.sh.tmpl. Renders
-   empty (chezmoi skips it) when each plugin of .chezmoitemplates/claude-plugins
-   is installed at user scope and no retired one is. */ -}}
+{{- /* Windows counterpart of run_onchange_after_18-claude-plugins.sh.tmpl and
+   run_after_20-claude-plugins-prune.sh.tmpl, from the same lists. Renders empty
+   (chezmoi skips it) when each plugin of .chezmoitemplates/claude-plugins is
+   installed at user scope and nothing undeclared is
+   (.chezmoitemplates/claude-plugins-undeclared). */ -}}
 {{- $installedJson := joinPath .chezmoi.homeDir ".claude" "plugins" "installed_plugins.json" -}}
 {{- $knownJson := joinPath .chezmoi.homeDir ".claude" "plugins" "known_marketplaces.json" -}}
 {{- $installed := dict -}}
@@ -13,20 +15,21 @@
 {{-   range get $installed .name | default list }}{{ if eq (get . "scope") "user" }}{{ $user = true }}{{ end }}{{ end -}}
 {{-   if not $user }}{{ $missing = append $missing . }}{{ end -}}
 {{- end -}}
-{{- $retired := list -}}
-{{- range list "context-mode@context-mode" -}}
-{{-   $name := . -}}
-{{-   range get $installed $name | default list }}{{ if eq (get . "scope") "user" }}{{ $retired = append $retired $name }}{{ end }}{{ end -}}
-{{- end -}}
-{{- if or $missing $retired -}}
-# Installs Claude Code plugins at user scope and uninstalls retired ones.
+{{- $undeclared := includeTemplate "claude-plugins-undeclared" . | fromJson -}}
+{{- if or $missing $undeclared.plugins $undeclared.marketplaces -}}
+# Installs the declared Claude Code plugins at user scope, and uninstalls every
+# user-scope plugin and marketplace that isn't declared. Declare a plugin in
+# .chezmoidata/claude.yaml, or for every harness in agents.yaml, to keep it.
 #
 # Pending changes:
 {{- range $missing }}
 #   install plugin {{ .name }}
 {{- end }}
-{{- range $retired }}
+{{- range $undeclared.plugins }}
 #   uninstall plugin {{ . }}
+{{- end }}
+{{- range $undeclared.marketplaces }}
+#   remove marketplace {{ . }}
 {{- end }}
 
 # The native install (run_after_03-claude-code) lives in ~/.local/bin, which this
@@ -50,13 +53,13 @@ if ($LASTEXITCODE -ne 0) { $failed = $true }
 & $claude plugin install '{{ .name }}' --scope user
 if ($LASTEXITCODE -ne 0) { $failed = $true }
 {{- end }}
-{{- range $retired }}
+{{- range $undeclared.plugins }}
 & $claude plugin uninstall '{{ . }}' --scope user
 if ($LASTEXITCODE -ne 0) { $failed = $true }
-{{-   if hasKey $known (splitList "@" . | last) }}
-& $claude plugin marketplace remove '{{ splitList "@" . | last }}'
+{{- end }}
+{{- range $undeclared.marketplaces }}
+& $claude plugin marketplace remove '{{ . }}'
 if ($LASTEXITCODE -ne 0) { $failed = $true }
-{{-   end }}
 {{- end }}
 if ($failed) { exit 1 }
 {{ end -}}

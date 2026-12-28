@@ -1,0 +1,31 @@
+{{- /* JSON {plugins, marketplaces}: the user-scope Claude Code plugins and known
+   marketplaces on this machine that aren't declared, which apply removes.
+   Declared: .chezmoitemplates/claude-plugins and the private claude.plugins,
+   plus the marketplaces they come from, the official one, and any that back a
+   plugin installed outside user scope (such as a managed one). */ -}}
+{{- $p := includeTemplate "private-data" . | fromYaml -}}
+{{- $private := not .headless -}}
+{{- $keep := list -}}
+{{- range includeTemplate "claude-plugins" . | fromJson }}{{ $keep = append $keep .name }}{{ end -}}
+{{- if $private }}{{ range ($p.claude.plugins | default list) }}{{ $keep = append $keep . }}{{ end }}{{ end -}}
+{{- $keepMarketplaces := list "claude-plugins-official" -}}
+{{- range $keep }}{{ $keepMarketplaces = append $keepMarketplaces (splitList "@" . | last) }}{{ end -}}
+{{- $installedJson := joinPath .chezmoi.homeDir ".claude/plugins/installed_plugins.json" -}}
+{{- $knownJson := joinPath .chezmoi.homeDir ".claude/plugins/known_marketplaces.json" -}}
+{{- $plugins := list -}}
+{{- if stat $installedJson -}}
+{{-   range $name, $installs := get (include $installedJson | fromJson) "plugins" | default dict -}}
+{{-     range $installs -}}
+{{-       if ne (get . "scope") "user" }}{{ $keepMarketplaces = append $keepMarketplaces (splitList "@" $name | last) }}{{ end -}}
+{{-       if and (eq (get . "scope") "user") (not (has $name $keep)) }}{{ $plugins = append $plugins $name }}{{ end -}}
+{{-     end -}}
+{{-   end -}}
+{{- end -}}
+{{- $plugins = $plugins | uniq | sortAlpha -}}
+{{- $marketplaces := list -}}
+{{- if stat $knownJson -}}
+{{-   range $name, $_ := include $knownJson | fromJson -}}
+{{-     if not (has $name $keepMarketplaces) }}{{ $marketplaces = append $marketplaces $name }}{{ end -}}
+{{-   end -}}
+{{- end -}}
+{{- dict "plugins" $plugins "marketplaces" $marketplaces | toJson -}}

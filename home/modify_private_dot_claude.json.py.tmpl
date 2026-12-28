@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-# Managed by chezmoi — source: home/modify_private_dot_claude.json.tmpl
+# Managed by chezmoi — source: home/modify_private_dot_claude.json.py.tmpl
+# The .py suffix runs this with python3 (chezmoi drops .py from the target):
+# Windows can't run a script by its shebang.
 # Target: ~/.claude.json.
 #
 # Pre-accepts the workspace trust dialog (projects[<dir>].hasTrustDialogAccepted)
@@ -10,24 +12,29 @@
 # canonical repo root. So parents can't be trusted; each repo is. That key is
 # <repo>/.bare for a bare-repo layout and <repo> for a normal clone, and
 # covers every worktree. Repos cloned later are picked up on the next apply.
+# Claude Code writes these keys with forward slashes on Windows too.
 # All other keys are left untouched.
 import base64
+import os
 
 {{ template "json-settings-emit.py" }}
 {{ template "trusted-repos.py" }}
 
-TRUSTED_ROOTS = json.loads(base64.b64decode("{{ includeTemplate "trusted-dirs.tmpl" . | b64enc }}").decode())
+TRUSTED_ROOTS = [
+    os.path.normpath(p)
+    for p in json.loads(base64.b64decode("{{ includeTemplate "trusted-dirs.tmpl" . | b64enc }}").decode())
+]
 
 current_raw = sys.stdin.read()
 current = load_settings(current_raw)
 
 projects = current.setdefault("projects", {})
 for path in list(projects):
-    if is_stale_worktree(path):
+    if is_stale_worktree(os.path.normpath(path)):
         del projects[path]
 
 for path in iter_trusted_repos(TRUSTED_ROOTS, include_bare=True):
-    entry = projects.setdefault(path, {})
+    entry = projects.setdefault(path.replace(os.sep, "/"), {})
     if entry.get("hasTrustDialogAccepted") is not True:
         entry["hasTrustDialogAccepted"] = True
 

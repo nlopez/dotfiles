@@ -1,11 +1,11 @@
-# Claude Code plugins for macOS and Linux only, besides the ones every harness
-# gets on every platform (agents.plugins in agents.yaml, same form).
+# Claude Code plugins on every platform, besides the ones every harness gets
+# (agents.plugins in agents.yaml, same form).
 # .chezmoiscripts/run_onchange_after_18-claude-plugins.sh.tmpl installs both at
 # user scope, and .chezmoiscripts/run_after_20-claude-plugins-prune.sh.tmpl
-# uninstalls anything else at user scope on apply. Windows installs
-# agents.plugins (.chezmoiscripts/windows/run_after_19-claude-plugins.ps1.tmpl)
-# and uninstalls only the retired plugins that script names.
-# Private plugins live in the encrypted private data (claude.plugins).
+# uninstalls anything else at user scope on apply. On Windows,
+# .chezmoiscripts/windows/run_after_19-claude-plugins.ps1.tmpl does both.
+# Private plugins live in the encrypted private data (claude.plugins), which
+# Windows and headless machines don't decrypt.
 claude:
   plugins:
   - name: cache-miss-detector@cache-miss-detector

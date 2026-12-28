@@ -5,8 +5,11 @@
 # ~/.claude/settings.json is the user settings file, so Claude records every
 # enabled plugin a second time at project scope for $HOME, and those entries
 # keep stale versions. The user-scope installs
-# (run_onchange_after_18-claude-plugins.sh.tmpl and friends) are the only ones
-# wanted.
+# (run_onchange_after_18-claude-plugins.sh.tmpl, and on Windows
+# run_after_19-claude-plugins.ps1.tmpl) are the only ones wanted.
+#
+# The .py suffix runs this with python3 (chezmoi drops .py from the target):
+# Windows can't run a script by its shebang.
 #
 # Receives the current installed_plugins.json on stdin, writes the replacement
 # to stdout. Unparseable input is passed through unchanged.
@@ -21,7 +24,13 @@ if not isinstance(plugins, dict):
     sys.stdout.write(current_raw)
     sys.exit(0)
 
-home = os.path.expanduser("~")
+
+def normalize(path):
+    # Windows paths differ in case and slashes; elsewhere this keeps case.
+    return os.path.normcase(os.path.normpath(path))
+
+
+home = normalize(os.path.expanduser("~"))
 for name, installs in list(plugins.items()):
     if not isinstance(installs, list):
         continue
@@ -31,7 +40,8 @@ for name, installs in list(plugins.items()):
         if not (
             isinstance(i, dict)
             and i.get("scope") == "project"
-            and i.get("projectPath") == home
+            and isinstance(i.get("projectPath"), str)
+            and normalize(i["projectPath"]) == home
         )
     ]
     if kept:
