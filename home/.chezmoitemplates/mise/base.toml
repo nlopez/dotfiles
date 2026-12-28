@@ -27,4 +27,4 @@
 # Google Antigravity's agent CLI. nixpkgs' antigravity-cli lags upstream by weeks,
 # and new Gemini models need a current release. The tarball's binary is named
 # `antigravity`; the documented command is `agy`.
-"github:google-antigravity/antigravity-cli[rename_exe=agy]" = "1.5.25"
+"github:google-antigravity/antigravity-cli[rename_exe=agy]" = "1.6.4"
