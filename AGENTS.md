@@ -5,8 +5,8 @@ This repo configures home machines. **No PRs** on nlopez/dotfiles: changes land 
 
 `~` is rendered from `home/` by chezmoi: always edit the source in a jj workspace, never `~`.
 
-The global `jj` rules apply, with `scripts/dotfiles.sh` as the integrator: it creates workspaces and is
-the only thing that pushes `main`.
+Work in a `jj` workspace of your own, with `scripts/dotfiles.sh` as the integrator: it creates workspaces
+and is the only thing that pushes `main`. Don't edit or run `jj` in another session's workspace.
 
 1. **Start**: `scripts/dotfiles.sh start <slot>` full-syncs `~/.local/share/chezmoi` and `~` with
    `origin/main` and creates the jj workspace `~/.local/share/chezmoi-ws-agent-<slot>`. If the session is

@@ -11,7 +11,7 @@ repos:
   hooks:
   - id: ruff-check
     args: [--fix]
-    files: &ruff-files \.py$|^home/dot_local/bin/executable_(agent-guard|rex-session-start|wait-files)$
+    files: &ruff-files \.py$|^home/dot_local/bin/executable_(rex-session-start|wait-files)$
   - id: ruff-format
     files: *ruff-files
 - repo: https://github.com/pre-commit/mirrors-prettier
@@ -42,12 +42,6 @@ repos:
     language: system
     entry: scripts/machine-guards.py --list --strict
     files: ^home/
-    pass_filenames: false
-  - id: agent-guards
-    name: agent-guards
-    language: system
-    entry: scripts/test-agent-guards.py
-    files: ^(home/dot_local/bin/executable_agent-guard|scripts/test-agent-guards\.py)$
     pass_filenames: false
   - id: wait-files-tests
     name: wait-files-tests

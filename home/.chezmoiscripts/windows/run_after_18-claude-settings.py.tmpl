@@ -1,5 +1,5 @@
 {{- /* Windows counterpart of the env keys, autoUpdatesChannel, statusLine, and
-   atuin and agent-guard hooks in dot_claude/modify_settings.json.tmpl, which .chezmoiignore keeps off Windows.
+   atuin hooks in dot_claude/modify_settings.json.tmpl, which .chezmoiignore keeps off Windows.
    Sets them in ~/.claude/settings.json and leaves every other key and hook
    alone. Renders empty (chezmoi skips it) when they are already set. */ -}}
 {{- $want := dict "CLAUDE_CODE_USE_POWERSHELL_TOOL" "1" "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE" "1" -}}
@@ -34,14 +34,11 @@
 {{-   end -}}
 {{-   if not $found }}{{ $hooksSet = false }}{{ end -}}
 {{- end -}}
-{{- /* Windows can't run agent-guard by its shebang, so name the interpreter. */ -}}
-{{- $python := lookPath "python3" | default "python3" | replace "\\" "/" -}}
-{{- $guardCmd := printf "%s %s/.local/bin/agent-guard" $python (.chezmoi.homeDir | replace "\\" "/") -}}
-{{- $guardMatcher := .agents.guard_matcher -}}
-{{- $wantGuard := list (dict "type" "command" "command" $guardCmd) | toJson -}}
 {{- $guardSet := false -}}
 {{- range $entry := get $hooks "PreToolUse" | default list -}}
-{{-   if and (eq (get $entry "matcher") $guardMatcher) (eq (get $entry "hooks" | toJson) $wantGuard) }}{{ $guardSet = true }}{{ end -}}
+{{-   range $hook := get $entry "hooks" | default list -}}
+{{-     if hasSuffix "/agent-guard" (get $hook "command" | default "") }}{{ $guardSet = true }}{{ end -}}
+{{-   end -}}
 {{- end -}}
 {{- $channelSet := eq (get $settings "autoUpdatesChannel") "latest" -}}
 {{- /* The statusline.ts that statusline-cmd runs elsewhere, by a path with forward
@@ -49,7 +46,7 @@
 {{- $statusLine := dict "type" "command" "command" (printf "node \"%s/.pi/agent/extensions/statusline.ts\" --no-prs" (.chezmoi.homeDir | replace "\\" "/")) "refreshInterval" 10 -}}
 {{- $statusLineSet := eq (get $settings "statusLine" | toJson) ($statusLine | toJson) -}}
 {{- $autoupdaterOff := hasKey $have "DISABLE_AUTOUPDATER" -}}
-{{- if or $set (not $hooksSet) (not $guardSet) (not $channelSet) (not $statusLineSet) $autoupdaterOff -}}
+{{- if or $set (not $hooksSet) $guardSet (not $channelSet) (not $statusLineSet) $autoupdaterOff -}}
 #!/usr/bin/env python3
 # Sets Claude Code's settings on Windows:
 #   env CLAUDE_CODE_USE_POWERSHELL_TOOL=1 gives Claude the PowerShell tool
@@ -70,7 +67,7 @@
 #   hooks: atuin's (the `atuin hook install claude-code` equivalent), which
 #   records Claude's Bash and PowerShell commands in atuin history. Earlier
 #   atuin hooks are replaced; other hooks, such as Rex's, are kept.
-#   agent-guard (~/.local/bin) checks each shell command and file edit first.
+#   The retired agent-guard hook is removed.
 import json
 import os
 
@@ -107,12 +104,6 @@ def is_atuin(entry):
     return any(isinstance(h, dict) and str(h.get("command", "")).endswith(" hook claude-code") for h in hooks or [])
 
 
-guard_entry = {
-    "matcher": {{ $guardMatcher | quote }},
-    "hooks": [{"type": "command", "command": {{ $guardCmd | quote }}}],
-}
-
-
 def is_guard(entry):
     hooks = entry.get("hooks") if isinstance(entry, dict) else None
     return any(isinstance(h, dict) and str(h.get("command", "")).endswith("/agent-guard") for h in hooks or [])
@@ -121,12 +112,12 @@ def is_guard(entry):
 hooks = settings.setdefault("hooks", {})
 for event in {{ $events | toJson }}:
     hooks[event] = [atuin_entry] + [e for e in hooks.get(event) or [] if not is_atuin(e)]
-hooks["PreToolUse"] = [atuin_entry, guard_entry] + [e for e in hooks["PreToolUse"][1:] if not is_guard(e)]
+hooks["PreToolUse"] = [e for e in hooks["PreToolUse"] if not is_guard(e)]
 {{- if not $hooksSet }}
 changed.append("atuin hooks")
 {{- end }}
-{{- if not $guardSet }}
-changed.append("agent-guard hook")
+{{- if $guardSet }}
+changed.append("agent-guard hook removed")
 {{- end }}
 
 os.makedirs(os.path.dirname(path), exist_ok=True)

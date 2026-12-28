@@ -11,12 +11,12 @@
 #             autoUpdatesChannel (latest),
 #             theme (auto = match the terminal's light/dark background),
 #             statusLine (shared ~/.pi/agent/extensions/statusline.ts),
-#             hooks (atuin, agent-guard; Rex's own hooks from
+#             hooks (atuin; Rex's own hooks from
 #             `rex skill setup` are kept),
 #             CLAUDE_CODE_PLUGIN_DIRS (the local pr-links and worktree-links mods),
-#             permissions (agents.permissions.claude and the agents.mcp tools
-#             in .chezmoidata/agents.yaml),
-#             autoMode (context and exceptions for the auto mode classifier).
+#             permissions (agents.permissions.claude in .chezmoidata/agents.yaml;
+#             the agents.mcp tools have no allow rules here),
+#             autoMode (context for the auto mode classifier).
 # Undeclared plugins and marketplaces are removed by
 # .chezmoiscripts/run_after_20-claude-plugins-prune.sh.tmpl.
 import os
@@ -55,7 +55,7 @@ if isinstance(current.get("hooks"), dict):
             rex_hooks[event] = kept
 
 # Hooks: atuin's (the `atuin hook install claude-code` equivalent), which
-# records Claude's Bash commands in atuin history, and the shared agent guard.
+# records Claude's Bash commands in atuin history.
 # Replacing the whole key drops hooks left by anything else except Rex's.
 atuin_hook = [{
     "matcher": "^Bash$",
@@ -67,18 +67,6 @@ atuin_hook = [{
 current["hooks"] = {
     event: atuin_hook for event in ("PreToolUse", "PostToolUse", "PostToolUseFailure")
 }
-
-# PreToolUse: block shell commands that skip git hooks or signing,
-# stage blindly, switch branches, or use non-read-only cloud
-# profiles, and file edits in main checkouts or with chat-narrating comments
-# (rules in ~/.local/bin/agent-guard, shared with agy).
-current["hooks"]["PreToolUse"] = atuin_hook + [{
-    "matcher": {{ .agents.guard_matcher | quote }},
-    "hooks": [{
-        "type": "command",
-        "command": os.path.expanduser("~/.local/bin/agent-guard"),
-    }],
-}]
 
 for event, groups in rex_hooks.items():
     current["hooks"][event] = current["hooks"].get(event, []) + groups
@@ -95,6 +83,14 @@ current.setdefault("env", {})
 # itself in the background to each release as it ships.
 current["env"].pop("DISABLE_AUTOUPDATER", None)
 current["autoUpdatesChannel"] = "latest"
+
+# Subagent model, agent teams and thinking budget stay at Claude Code's defaults.
+for name in (
+    "CLAUDE_CODE_SUBAGENT_MODEL",
+    "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS",
+    "MAX_THINKING_TOKENS",
+):
+    current["env"].pop(name, None)
 
 # Use Claude Code's stock direct tool calling instead of experimental Code Mode.
 current["env"].pop("CLAUDE_CODE_EXPERIMENTAL_CODE_MODE", None)
@@ -115,19 +111,16 @@ current["autoMode"] = {
         "$defaults",
         "Source control: github.com/nlopez and its repositories (homelab, dotfiles) are the user's own",
     ],
-    "allow": [
-        "$defaults",
-        "In nlopez/homelab, running scripts/pr-wait and scripts/pr-land on a pull request an agent "
-        "opened is allowed: the repo's AGENTS.md gives standing approval for that workflow. "
-        "pr-land merges only once ci-ok passes and every approval AGENTS.md requires is in place.",
-    ],
 }
 
-sync_permissions(
-    current,
-    json.loads({{ .agents.permissions.claude | toJson | quote }}),
-    json.loads({{ .agents.mcp | toJson | quote }}),
-    "mcp__{server}__{tool}",
-)
+# Auto mode's classifier decides on the shared MCP servers' tools, so remove
+# their allow rules rather than add them.
+claude_rules = json.loads({{ .agents.permissions.claude | toJson | quote }})
+claude_rules["retired"] += [
+    f"mcp__{server}__{tool}"
+    for server, tools in json.loads({{ .agents.mcp | toJson | quote }}).items()
+    for tool in tools
+]
+sync_permissions(current, claude_rules, {}, "")
 
 emit_settings(current, current_raw, ensure_ascii=False)

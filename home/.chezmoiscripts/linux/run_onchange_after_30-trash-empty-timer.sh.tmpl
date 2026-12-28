@@ -1,7 +1,6 @@
 #!/bin/bash
 
-# Agents trash instead of rm (agent-guard), so empty what has sat in the trash
-# for 30 days, daily. Reruns when either unit changes.
+# Empty what has sat in the trash for 30 days, daily. Reruns when either unit changes.
 # {{ include "dot_config/systemd/user/trash-empty.service" | sha256sum }}
 # {{ include "dot_config/systemd/user/trash-empty.timer" | sha256sum }}
 
