@@ -3,7 +3,7 @@ nix:
   # ~/.config/nix/packages/flake.nix). Renovate bumps it to the current
   # nixpkgs-unstable head (see renovate.json).
   # renovate: datasource=git-refs packageName=https://github.com/NixOS/nixpkgs branch=nixpkgs-unstable
-  nixpkgs_rev: 478c8314389ef60a6286b825d8ab363ab62f73bd
+  nixpkgs_rev: dc6ea0273c338051f4e9a3cbfc6f6525e1a04aa0
   # Unfree packages allowed in the set (matched against lib.getName / pname).
   unfree:
   - 1password-cli
