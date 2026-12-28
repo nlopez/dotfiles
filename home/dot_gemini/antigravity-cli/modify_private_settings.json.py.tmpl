@@ -12,6 +12,7 @@
 #             orchestrator.executor ("Gemini Helium (High)"),
 #             useG1Credits (True),
 #             statusLine (the retired statusline.ts command is removed),
+#             usageIndicators (["context", "quota", "reset"]),
 #             title (terminal title from conversation_title, so Rex tabs show
 #             the conversation name instead of Antigravity + cwd),
 #             useTerminalCursor (True, matching Pi's showHardwareCursor),
@@ -44,6 +45,10 @@ current["useG1Credits"] = True
 # shows. A status line configured any other way is kept.
 if "/extensions/statusline.ts" in str((current.get("statusLine") or {}).get("command", "")).replace("\\", "/"):
     del current["statusLine"]
+
+# Built-in usage indicators: show context window % on the prompt divider and
+# active model quota bar + reset countdown in the built-in status line.
+current["usageIndicators"] = ["context", "quota", "reset"]
 
 # Terminal window title: mirror the active conversation title via OSC 0/2
 # (empty before a conversation has one so Rex falls back to Antigravity + cwd).
