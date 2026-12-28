@@ -4,7 +4,7 @@ repos:
   hooks:
   - id: gitleaks
 - repo: https://github.com/astral-sh/ruff-pre-commit
-  rev: v0.17.6
+  rev: v0.17.8
   # Windows has no executable bit, so identify reads every file's shebang and tags
   # Python-shebang templates and modify_ scripts as python. List what macOS checks:
   # .py files plus the extensionless Python scripts git marks executable.
