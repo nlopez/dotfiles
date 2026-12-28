@@ -12,7 +12,7 @@
 #   scripts/dotfiles.sh status                   show handoffs, main, and what ~ holds
 #   scripts/dotfiles.sh integrate [<slot>|<bookmark>...]  stack the handoffs (default all) on local main
 #   scripts/dotfiles.sh apply                    validate the local main and apply it alone to ~
-#   scripts/dotfiles.sh push                     push main, only if ~ holds exactly that main
+#   scripts/dotfiles.sh push                     push main, only if ~ holds exactly that main, then clean
 #   scripts/dotfiles.sh clean                    remove workspaces whose handoffs are all pushed
 #   scripts/dotfiles.sh sync                     bring main and ~ to origin/main
 #
@@ -803,7 +803,10 @@ cmd_push() {
 	fi
 	git -C "$MAIN" push --quiet origin "$base:refs/heads/main" || die "push to main failed"
 	release_lock
-	echo "dotfiles: pushed main ($(git -C "$MAIN" rev-parse --short "$base")); clean removes the finished workspaces"
+	echo "dotfiles: pushed main ($(git -C "$MAIN" rev-parse --short "$base"))"
+	# In a process of its own, so a failed cleanup doesn't fail the push that's done.
+	[[ ! -d $MAIN/.jj ]] || bash "${BASH_SOURCE[0]}" clean ||
+		echo "dotfiles: main is pushed, but the cleanup failed; run clean" >&2
 }
 
 cmd_status() {

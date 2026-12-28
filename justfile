@@ -51,7 +51,7 @@ apply:
 [group('integrator')]
 try *slots: (integrate slots) apply
 
-# Push the applied main
+# Push the applied main, then clean
 [confirm("Did you check that ~ works with this main? Push it to origin? [y/N]")]
 [group('integrator')]
 push:

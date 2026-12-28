@@ -27,8 +27,9 @@ applied to `~` once as a whole, and is pushed only after the user confirms it wo
 1. `just integrate [<slot>...]` stacks the handoffs on the local `main`. Conflicting ones stay out and are named.
 2. `just apply` validates `main` and writes it, alone, to `~`. (`just try` runs steps 1 and 2.)
 3. **Wait for the user to confirm `~` works**, then `just push`. It refuses any `main` that `~` doesn't hold.
-   It prompts; use `just --yes push` only after that confirmation.
-4. `just clean` removes the workspaces whose handoffs are all pushed.
+   It prompts; use `just --yes push` only after that confirmation. It then removes the workspaces whose
+   handoffs are all pushed, except any with work not handed off or that you run it from; `just clean`
+   removes those later.
 
 **Rules:**
 

@@ -607,18 +607,22 @@ def parallel_handoffs_to_push(f: Fixture, expect):
     r = f.run("push")
     expect(r.returncode == 0, f"push should succeed: {r.stderr}")
     expect(git("rev-parse", "main", cwd=f.main) == git("rev-parse", "main", cwd=f.origin), "origin gets that main")
-    r = f.run("clean")
-    expect(r.returncode == 0 and not two.exists(), f"clean should remove the finished workspace: {r.stdout} {r.stderr}")
+    expect(not two.exists(), f"push should remove the finished workspace: {r.stdout} {r.stderr}")
     expect(one.exists() and three.exists(), "keeps those with work not handed off")
     expect((one / "home/dot_later").read_text() == "later\n", "should keep the later edit")
     # The same workspace goes round again.
     f.jj("describe", "-m", "add later", cwd=one)
     r = f.run("handoff", "later", "one")
     expect(r.returncode == 0, f"a second handoff should succeed: {r.stderr}")
-    for args in (("integrate", "one"), ("apply",), ("push",), ("clean",)):
+    for args in (("integrate", "one"), ("apply",)):
         r = f.run(*args)
         expect(r.returncode == 0, f"second round, {args[0]}: {r.stderr}")
-    expect(f.origin_head() == "add later" and not one.exists(), "second round pushed and cleaned")
+    # A push from inside the workspace leaves it for a later clean.
+    r = f.run("push", cwd=one)
+    expect(r.returncode == 0 and one.exists() and "this shell is inside it" in r.stdout, f"{r.stdout} {r.stderr}")
+    expect(f.origin_head() == "add later", "second round pushed")
+    r = f.run("clean")
+    expect(r.returncode == 0 and not one.exists(), f"clean should remove it: {r.stdout} {r.stderr}")
 
 
 @scenario
