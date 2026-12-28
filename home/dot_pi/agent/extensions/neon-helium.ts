@@ -57,6 +57,9 @@ const ULTRA_RETRY_MS = 30 * 60_000;
 // Pi's wording for a used-up allowance (pi-ai utils/retry.ts).
 const ALLOWANCE_USED_UP =
   /reached (?:your monthly|today's) .*?(?:allowance|limit)|Monthly Google AI Ultra allowance reached/i;
+// Google Interactions' MALFORMED_RESPONSE wording ("... Please retry the request.") misses
+// pi-ai's retry regex ("please retry your request" / "provider stopped with: malformed_response").
+const MALFORMED_RESPONSE = /malformed response that could not be parsed|provider stopped with: malformed_response/i;
 // Matches Google Interactions formatDuration output (e.g. "Resets in 12d 4h.").
 const RESET_DURATION = /Resets in (?:(\d+)d\s*)?(?:(\d+)h\s*)?(?:(\d+)m)?/i;
 // https://ai.google.dev/gemini-api/docs/thought-signatures
@@ -160,10 +163,10 @@ export function signToolCalls(payload: unknown): unknown {
   return changed ? { ...(payload as object), contents: signed } : undefined;
 }
 
-function formatStatus(phase: Phase, useApiKey: boolean, ctx: ExtensionContext): string {
+function formatStatus(phase: Phase, useApiKey: boolean, ctx: ExtensionContext, escalated = false): string {
   const theme = ctx.ui?.theme as { fg?: (color: string, text: string) => string } | undefined;
   const fg = (color: string, text: string) => (typeof theme?.fg === "function" ? theme.fg(color, text) : text);
-  const label = ROLES[phase].label;
+  const label = escalated ? NEON.label : ROLES[phase].label;
   const base = `${fg("accent", "◈")} ${fg("muted", phase)} ${fg("dim", "·")} ${label}`;
   return useApiKey ? `${base} ${fg("dim", "·")} ${fg("warning", "API key")}` : base;
 }
@@ -178,6 +181,7 @@ export default function (pi: ExtensionAPI) {
   let unreviewed = false;
   let current: Phase = "plan";
   let reviewRequested = false;
+  let escalatedToNeon = false;
   let useApiKey = false;
   let ultraDownUntil = 0;
 
@@ -188,6 +192,7 @@ export default function (pi: ExtensionAPI) {
     unreviewed = false;
     current = "plan";
     reviewRequested = false;
+    escalatedToNeon = false;
   };
 
   const selected = (ctx: ExtensionContext) => ctx.model?.provider === PROVIDER && ctx.model.id === ID;
@@ -210,6 +215,7 @@ export default function (pi: ExtensionAPI) {
       };
       const pick = (phase: Phase): ModelRoute<State> => {
         const requested = isRouterLevel(request.thinkingLevel) ? request.thinkingLevel : "high";
+        if (escalatedToNeon) return pickModel(NEON.id, requested);
         const capped = phase === "build" || phase === "quick";
         const thinkingLevel: RouterThinkingLevel = capped ? (requested === "low" ? "low" : "medium") : requested;
         return pickModel(ROLES[phase].id, thinkingLevel);
@@ -226,6 +232,7 @@ export default function (pi: ExtensionAPI) {
         newPrompt = false;
         edited = false;
         reviewRequested = false;
+        escalatedToNeon = false;
         quickEdits = 0;
         useApiKey = Date.now() < ultraDownUntil;
         phase = await startPhase(request.messages, ctx, request.signal);
@@ -233,15 +240,24 @@ export default function (pi: ExtensionAPI) {
         reviewRequested = false;
         edited = false;
         unreviewed = false;
+        escalatedToNeon = false;
         phase = "review";
       } else if (edited && phase === "plan") {
         phase = "build";
       }
 
+      if (
+        request.reason === "retry" &&
+        request.failed?.model.id === HELIUM.id &&
+        MALFORMED_RESPONSE.test(request.failed.message.errorMessage ?? "")
+      ) {
+        escalatedToNeon = true;
+      }
+
       current = phase;
       const route = pick(phase);
       if (ctx.hasUI) {
-        ctx.ui.setStatus(STATUS_KEY, formatStatus(phase, useApiKey, ctx));
+        ctx.ui.setStatus(STATUS_KEY, formatStatus(phase, useApiKey, ctx, escalatedToNeon));
       }
       return { ...route, state: phase === request.state?.phase ? request.state : { phase } };
     },
@@ -279,17 +295,37 @@ export default function (pi: ExtensionAPI) {
 
   // Pi never retries a used-up Ultra allowance, so the turn would stop there.
   // Reworded as a plain 429, Pi retries it and route() picks the API key.
+  // Google Interactions' MALFORMED_RESPONSE wording also misses Pi's retry regex;
+  // reword it so Pi retries, escalating Helium failures to Neon for the rest of the turn.
   pi.on("message_end", (event, ctx) => {
     const { message } = event;
     if (!selected(ctx) || message.role !== "assistant" || message.stopReason !== "error") return;
-    if (message.provider !== ULTRA || !ALLOWANCE_USED_UP.test(message.errorMessage ?? "")) return;
-    const fallback = ctx.modelRegistry.find(API_KEY, message.model);
-    if (!fallback || !ctx.modelRegistry.hasConfiguredAuth(fallback)) return;
-    ultraDownUntil = Date.now() + (parseResetDelayMs(message.errorMessage) ?? ULTRA_RETRY_MS);
-    useApiKey = true;
-    return {
-      message: { ...message, errorMessage: "429 Google AI Ultra quota used up; switching to the Gemini API key" },
-    };
+    if (message.provider === ULTRA && ALLOWANCE_USED_UP.test(message.errorMessage ?? "")) {
+      const fallback = ctx.modelRegistry.find(API_KEY, message.model);
+      if (!fallback || !ctx.modelRegistry.hasConfiguredAuth(fallback)) return;
+      ultraDownUntil = Date.now() + (parseResetDelayMs(message.errorMessage) ?? ULTRA_RETRY_MS);
+      useApiKey = true;
+      return {
+        message: { ...message, errorMessage: "429 Google AI Ultra quota used up; switching to the Gemini API key" },
+      };
+    }
+    if (MALFORMED_RESPONSE.test(message.errorMessage ?? "")) {
+      if (message.model === HELIUM.id) {
+        escalatedToNeon = true;
+        return {
+          message: {
+            ...message,
+            errorMessage: "Provider stopped with: malformed_response (Helium malformed response; retrying on Neon)",
+          },
+        };
+      }
+      return {
+        message: {
+          ...message,
+          errorMessage: `Provider stopped with: malformed_response (${message.errorMessage})`,
+        },
+      };
+    }
   });
 
   pi.on("before_provider_request", (event, ctx) => (selected(ctx) ? signToolCalls(event.payload) : undefined));

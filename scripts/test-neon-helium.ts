@@ -26,8 +26,8 @@ function load({ answer = "plan", ultra = true } = {}) {
   };
   let state: any;
   let lastThinkingLevel: string | undefined;
-  const route = async (reason: string, messages: any[], thinkingLevel = "high") => {
-    const result = await definition.route({ reason, messages, state, thinkingLevel }, ctx);
+  const route = async (reason: string, messages: any[], thinkingLevel = "high", failed?: any) => {
+    const result = await definition.route({ reason, messages, state, thinkingLevel, failed }, ctx);
     if (reason !== "direct") state = result.state;
     lastThinkingLevel = result.thinkingLevel;
     return `${result.model.provider}/${result.model.id}`;
@@ -211,5 +211,88 @@ describe("neon-helium", () => {
       out.contents[0].parts.map((p: any) => p.thoughtSignature),
       [undefined, "skip_thought_signature_validator", undefined],
     );
+  });
+
+  it("retries Helium malformed responses on Neon until the next prompt or review", async () => {
+    const pi = load();
+    const malformed = "Model generated a malformed response that could not be parsed. Please retry the request.";
+    await pi.prompt(user("add a flag"));
+    pi.edit();
+    assert.equal(await pi.route("continuation", [user("add a flag"), toolResult]), HELIUM);
+    const rewritten = pi.emit("message_end", {
+      message: {
+        role: "assistant",
+        stopReason: "error",
+        provider: "google-ai-ultra",
+        model: "gemini-helium",
+        errorMessage: malformed,
+      },
+    });
+    assert.match(rewritten.message.errorMessage, /provider stopped with: malformed_response/i);
+    assert.equal(await pi.route("retry", [user("add a flag"), toolResult]), NEON);
+    assert.equal(pi.thinkingLevel(), "high");
+    assert.equal(await pi.route("continuation", [user("add a flag"), toolResult]), NEON);
+    assert.equal(pi.thinkingLevel(), "high");
+    assert.equal(pi.settle().continue, true);
+
+    await pi.prompt(user("next task"));
+    pi.edit();
+    assert.equal(await pi.route("continuation", [user("next task"), toolResult]), HELIUM);
+  });
+
+  it("clears Helium escalation on session_start and session_tree", async () => {
+    const malformed = "Model generated a malformed response that could not be parsed. Please retry the request.";
+    for (const eventName of ["session_start", "session_tree"]) {
+      const pi = load();
+      await pi.prompt(user("add a flag"));
+      pi.edit();
+      pi.emit("message_end", {
+        message: {
+          role: "assistant",
+          stopReason: "error",
+          provider: "google-ai-ultra",
+          model: "gemini-helium",
+          errorMessage: malformed,
+        },
+      });
+      pi.emit(eventName);
+      assert.equal(await pi.route("continuation", [user("x"), toolResult]), NEON);
+      pi.edit();
+      assert.equal(await pi.route("continuation", [user("x"), toolResult]), HELIUM);
+    }
+  });
+
+  it("rewrites Neon malformed responses without escalating future Helium builds", async () => {
+    const pi = load();
+    const malformed = "Model generated a malformed response that could not be parsed. Please retry the request.";
+    await pi.prompt(user("add a flag"));
+    const rewritten = pi.emit("message_end", {
+      message: {
+        role: "assistant",
+        stopReason: "error",
+        provider: "google-ai-ultra",
+        model: "gemini-4-neon",
+        errorMessage: malformed,
+      },
+    });
+    assert.match(rewritten.message.errorMessage, /provider stopped with: malformed_response/i);
+    pi.edit();
+    assert.equal(await pi.route("continuation", [user("add a flag"), toolResult]), HELIUM);
+  });
+
+  it("escalates to Neon when route() receives a failed Helium malformed response", async () => {
+    const pi = load();
+    const malformed = "Model generated a malformed response that could not be parsed. Please retry the request.";
+    await pi.prompt(user("add a flag"));
+    pi.edit();
+    assert.equal(await pi.route("continuation", [user("add a flag"), toolResult]), HELIUM);
+    assert.equal(
+      await pi.route("retry", [user("add a flag"), toolResult], "high", {
+        model: { provider: "google-ai-ultra", id: "gemini-helium" },
+        message: { stopReason: "error", errorMessage: malformed },
+      }),
+      NEON,
+    );
+    assert.equal(pi.thinkingLevel(), "high");
   });
 });
