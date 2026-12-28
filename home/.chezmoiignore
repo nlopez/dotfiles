@@ -13,7 +13,8 @@
 # .gemini/antigravity-cli/settings.json, .gemini/config/mcp_config.json,
 # .gemini/config/hooks.json with its atuin-hook.py and rex-resume-hook.py,
 # .pi/agent/settings.json, .pi/agent/mcp.json, and
-# .pi/agent/extensions/neon-helium.ts configure agy and Pi on Windows.
+# .pi/agent/extensions/neon-helium.ts configure agy and Pi on Windows, with
+# .pi/agent/agents and .pi/agent/extensions/subagent for pi-subagents.
 # Excludes (!) beat every ignore, so .config/* keeps the rest of .config out.
 {{ if eq .chezmoi.os "windows" -}}
 *
@@ -81,6 +82,10 @@
 !.pi/agent/extensions/session-retitle.ts
 !.pi/agent/extensions/statusline.ts
 !.pi/agent/extensions/neon-helium.ts
+!.pi/agent/extensions/subagent
+!.pi/agent/extensions/subagent/**
+!.pi/agent/agents
+!.pi/agent/agents/**
 .chezmoiscripts/**
 !.chezmoiscripts/windows/**
 {{ else -}}

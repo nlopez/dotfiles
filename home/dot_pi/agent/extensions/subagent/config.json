@@ -1,0 +1,23 @@
+{
+  "missions": {
+    "enabled": false
+  },
+  "scheduledRuns": {
+    "enabled": false
+  },
+  "disabledFeatures": [
+    "agent-management",
+    "watchdog",
+    "panes",
+    "missions",
+    "lane-management",
+    "spawn-budget-grants",
+    "preflight",
+    "lane-metadata",
+    "gates",
+    "external-machines",
+    "extension-bindings",
+    "session-sharing",
+    "workflow-scripts"
+  ]
+}

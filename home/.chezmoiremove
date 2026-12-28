@@ -222,7 +222,6 @@ AppData/Local/omp
 # One-time: retired Pi orchestrator mode (pio / pi-subagents) (2026-12-27)
 .pi/agent/orchestrator.md
 .pi/agent/agents/implementer.md
-.pi/agent/agents
 
 # One-time: retired model-router and pstack (2026-12-28)
 .pi/agent/extensions/model-router.ts
