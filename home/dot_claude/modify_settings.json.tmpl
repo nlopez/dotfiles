@@ -10,7 +10,7 @@
 #             model (default Sonnet 5.5; a /model choice is kept),
 #             autoUpdatesChannel (latest),
 #             theme (auto = match the terminal's light/dark background),
-#             statusLine (shared ~/.pi/agent/extensions/statusline.ts),
+#             statusLine (the retired statusline.ts command is removed),
 #             hooks (atuin; Rex's own hooks from
 #             `rex skill setup` are kept),
 #             CLAUDE_CODE_PLUGIN_DIRS (the local pr-links and worktree-links mods),
@@ -71,13 +71,11 @@ current["hooks"] = {
 for event, groups in rex_hooks.items():
     current["hooks"][event] = current["hooks"].get(event, []) + groups
 
-# Status line: single TypeScript implementation shared with Pi and Antigravity.
-# refreshInterval (seconds) keeps an idle session's jj workspaces current.
-current["statusLine"] = {
-    "type": "command",
-    "command": {{ includeTemplate "statusline-cmd" . | trim }},
-    "refreshInterval": 10,
-}
+# Drop the retired shared statusline.ts command, so the built-in status line
+# shows. A status line configured any other way is kept.
+if "/extensions/statusline.ts" in str((current.get("statusLine") or {}).get("command", "")).replace("\\", "/"):
+    del current["statusLine"]
+
 current.setdefault("env", {})
 # The native install (.chezmoiscripts/run_after_03-claude-code.sh.tmpl) updates
 # itself in the background to each release as it ships.

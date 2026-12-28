@@ -41,12 +41,10 @@
 {{-   end -}}
 {{- end -}}
 {{- $channelSet := eq (get $settings "autoUpdatesChannel") "latest" -}}
-{{- /* The statusline.ts that statusline-cmd runs elsewhere, by a path with forward
-   slashes: Claude Code runs this command through Git Bash too. */ -}}
-{{- $statusLine := dict "type" "command" "command" (printf "node \"%s/.pi/agent/extensions/statusline.ts\" --no-prs" (.chezmoi.homeDir | replace "\\" "/")) "refreshInterval" 10 -}}
-{{- $statusLineSet := eq (get $settings "statusLine" | toJson) ($statusLine | toJson) -}}
+{{- /* The retired statusline.ts command is removed; any other status line is kept. */ -}}
+{{- $statusLineRetired := contains "/extensions/statusline.ts" (dig "statusLine" "command" "" $settings | replace "\\" "/") -}}
 {{- $autoupdaterOff := hasKey $have "DISABLE_AUTOUPDATER" -}}
-{{- if or $set (not $hooksSet) $guardSet (not $channelSet) (not $statusLineSet) $autoupdaterOff -}}
+{{- if or $set (not $hooksSet) $guardSet (not $channelSet) $statusLineRetired $autoupdaterOff -}}
 #!/usr/bin/env python3
 # Sets Claude Code's settings on Windows:
 #   env CLAUDE_CODE_USE_POWERSHELL_TOOL=1 gives Claude the PowerShell tool
@@ -61,9 +59,8 @@
 #   pwsh, the PowerShell tool's shell, puts its own paths back in front.
 #   autoUpdatesChannel latest: the native install (run_after_03-claude-code)
 #   updates itself to each release as it ships; DISABLE_AUTOUPDATER is dropped.
-#   statusLine: the status bar shared with macOS, Linux, Pi and Antigravity
-#   (~/.pi/agent/extensions/statusline.ts), also redrawn every 10 seconds, as
-#   an idle session's agent badge and jj workspaces change.
+#   statusLine: the retired statusline.ts command is removed, so the built-in
+#   status line shows.
 #   hooks: atuin's (the `atuin hook install claude-code` equivalent), which
 #   records Claude's Bash and PowerShell commands in atuin history. Earlier
 #   atuin hooks are replaced; other hooks, such as Rex's, are kept.
@@ -88,9 +85,9 @@ changed.append("DISABLE_AUTOUPDATER removed")
 settings["autoUpdatesChannel"] = "latest"
 changed.append("autoUpdatesChannel")
 {{- end }}
-{{- if not $statusLineSet }}
-settings["statusLine"] = json.loads({{ $statusLine | toJson | quote }})
-changed.append("statusLine")
+{{- if $statusLineRetired }}
+settings.pop("statusLine", None)
+changed.append("statusLine removed")
 {{- end }}
 
 atuin_entry = {

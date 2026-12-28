@@ -191,7 +191,10 @@ AppData/Local/usher-agent
 AppData/Roaming/usher
 {{ end -}}
 
-# One-time: Pi is a stock install apart from codemode, the statusline extension, and the Kagi MCP
+# One-time: Pi, Claude Code and Antigravity use their built-in status lines (2026-12-28)
+.pi/agent/extensions/statusline.ts
+
+# One-time: Pi is a stock install apart from codemode and the Kagi MCP
 # server (2026-12-07). The npm package install tree went with the
 # declared package list; package state (sessions, models.json, auth) and git package installs stay.
 .pi/agent/.i-have-adhd-always
