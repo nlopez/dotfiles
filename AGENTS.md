@@ -1,43 +1,57 @@
-# Agent Guidelines — chezmoi dotfiles
+# AGENTS.md
 
-This repo configures home machines. **No PRs** on nlopez/dotfiles: changes land directly on
-`main`, after the user confirms they work.
+Guidelines for AI coding agents working in this `chezmoi` dotfiles repository.
 
-`~` is rendered from `home/` by chezmoi: always edit the source in a jj workspace, never `~`.
+## Repository Purpose & Mental Model
 
-Work in a `jj` workspace of your own, with `scripts/dotfiles.sh` as the integrator: it creates workspaces
-and is the only thing that pushes `main`. Don't edit or run `jj` in another session's workspace.
+- This repo is the **source state** for `chezmoi`, not the live `$HOME` directory.
+- Edit files here (or via `chezmoi` source conventions), then verify with dry runs and diffs before applying.
+- Keep configurations portable across machines unless explicitly scoped by OS, architecture, or machine role.
 
-1. **Start**: `scripts/dotfiles.sh start <slot>` full-syncs `~/.local/share/chezmoi` and `~` with
-   `origin/main` and creates the jj workspace `~/.local/share/chezmoi-ws-agent-<slot>`. If the session is
-   already in a workspace, work there: run `scripts/dotfiles.sh sync`, then `jj new main`.
-2. **Iterate**: run every command from the workspace. `scripts/dotfiles.sh apply <workspace>` applies
-   its changes, described or not, to `~`: it runs `pre-commit` on the changed files and a Nix profile build
-   when Nix packages or kinds change first, and names the target when a local change stops chezmoi.
-   Don't run raw `chezmoi apply` from a workspace. `~` holds
-   `main` merged with every session's last apply, so applies don't undo each other; an apply whose
-   changes overlap another session's stops before writing `~`: rebase onto its changes or wait for it to
-   land or abort. Use `scripts/verify-dotfiles.sh` for sandbox renders and fleet checks.
-3. **Confirm and land**: describe every change (`jj describe`; `scripts/dotfiles.sh check <workspace>`
-   validates them without pushing), then **wait for the user to confirm the changes work as
-   intended**. Once they do, `scripts/dotfiles.sh land <workspace>` rebases onto `main@origin`,
-   validates, signs, fast-forwards `main` on origin, re-applies `~` (the new `main` plus the other
-   sessions' applies), and removes the workspace.
-4. **Abort**: `scripts/dotfiles.sh abort <workspace>` abandons a workspace: it drops the workspace's apply
-   from `~`, keeping the other sessions' applies, then deletes the workspace.
+## Chezmoi Naming & Attribute Conventions
 
-**Parallel sessions** share `~` as well as the repo, so `~` can differ from your workspace because of
-another session's apply:
+- Prefixes & suffixes (order matters):
+  - `dot_` -> `.` (e.g., `dot_zshrc` -> `~/.zshrc`)
+  - `private_` -> `0600` (files) or `0700` (directories)
+  - `readonly_` -> read-only permissions
+  - `executable_` -> `+x`
+  - `exact_` -> directory manages exact contents (removes unlisted entries on apply)
+  - `.tmpl` -> Go `text/template` evaluated by `chezmoi`
+  - `run_once_` / `run_onchange_` -> scripts executed on first run or when content/hash changes
+- Prefer `run_onchange_` with explicit content or checksum comments when package lists or tool configs change.
+- Update `.chezmoiignore` when adding OS-specific or host-specific templates that should be skipped elsewhere.
 
-- `check` and `land` compare your workspace with `~`. When they stop on "targets changed since chezmoi
-  last wrote them" and you didn't change that target, another session's apply did. Don't run the
-  `chezmoi apply --force` they suggest, and don't restore or delete the target by hand.
-- Find the session: `git for-each-ref refs/dotfiles/applied` lists the workspaces applied to `~`, and
-  `jj log -r 'working_copies() ~ @' --name-only` shows what each is changing. Tell the user which one it
-  is, wait for it to land or abort, then re-run `land`.
-- `land` prints "pushed ... to main" once your change is on `main`. If it stops before that, nothing
-  landed. If it stops after, only `~` is behind: resolve what it names, then run `scripts/dotfiles.sh sync`.
-- The user's go-ahead covers your workspace only. Never land, abort, or edit another session's.
+## Safety & Secrets Rules
 
-Ask first: `.chezmoiroot`, `.chezmoiignore`, age recipients or keys, removing config deployed to
-several machines, a new `.chezmoiexternal.toml` dependency.
+- **Never** commit plaintext API keys, tokens, SSH private keys, cookies, or `.env` files.
+- Keep secrets behind template helpers (e.g., `onepasswordRead`, `bitwardenFields`, `pass`, or age/GPG-encrypted files) and document any new required secret keys.
+- Do not hardcode personal emails, hostnames, or local usernames when template data (`chezmoi.os`, `chezmoi.arch`, `.chezmoidata.*`) can express them.
+- Preserve existing permissions (`private_`, `executable_`) when modifying or creating files.
+
+## Editing & Formatting Standards
+
+- Match existing shell conventions (`zsh` vs `bash` vs `fish`); quote variables and guard tool lookups with `command -v`.
+- Keep changes modular: split aliases, exports, completions, and OS-specific snippets rather than dumping everything into one profile file.
+- Validate syntax for edited formats where available:
+  - Shell scripts: `shellcheck` / `sh -n` / `zsh -n`
+  - JSON/YAML/TOML: native parser or linter
+  - Templates: `chezmoi execute-template < <file.tmpl>`
+
+## Verification Workflow
+
+Run these checks before finishing a task:
+
+1. Check source & template validity:
+   `chezmoi doctor`
+2. Preview rendered changes without touching `$HOME`:
+   `chezmoi diff`
+3. Verify target state safely:
+   `chezmoi apply --dry-run --verbose`
+4. Inspect git status for unintended generated artifacts or leaked secrets.
+
+Do **not** run `chezmoi apply` (without `--dry-run`) or mutate external accounts/vaults unless explicitly asked.
+
+## What Not to Touch
+
+- `.chezmoiroot` / `.chezmoiversion` / bootstrap scripts unless the task specifically targets setup.
+- Generated lockfiles, caches, or local machine overrides outside the repo.
