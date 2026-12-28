@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
 import { registerHooks } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { describe, it } from "node:test";
 
 // Stub `@earendil-works/pi-tui` so Node can load the extension outside Pi.
@@ -19,15 +23,20 @@ registerHooks({
 
 const {
   classifyPhysicalModel,
+  computeQuotaWindowStartMs,
+  estimateSessionQuotaPct,
+  estimateUltraApiCostUsd,
   fetchGoogleUltraQuota,
   findLatestRoutedPhysicalModel,
   formatGoogleUltraUsage,
   formatResetDuration,
   formatRightModelLabel,
+  formatSessionPct,
   formatUltraSignInExpired,
   formatUsedPct,
   inferRouterProfileGeminiContext,
   packStatusChips,
+  readAtuinUltraUsage,
   resolveActiveGeminiContext,
   resolveBillingLabel,
   sortExtensionStatuses,
@@ -48,6 +57,12 @@ describe("formatGoogleUltraUsage", () => {
       { billingMode: "ultra", now: NOW },
     );
     assert.equal(out, "✦ AI Ultra ▰▰▰▱▱▱ 52% used · resets 3d23h");
+
+    const withSession = formatGoogleUltraUsage(
+      { remainingPercentage: 45.3, resetTime: "2027-01-01T08:00:00Z" },
+      { billingMode: "ultra", sessionUsedPct: 0.04, now: NOW },
+    );
+    assert.equal(withSession, "✦ AI Ultra ▰▰▰▱▱▱ 55% used · session ~0.04% · resets 3d23h");
 
     const low = formatGoogleUltraUsage(
       { remainingPercentage: 97.3, resetTime: new Date(NOW + 90 * 60_000).toISOString() },
@@ -309,5 +324,104 @@ describe("footer formatting and status chip layout", () => {
       "✦ AI Ultra ▰▰▰▱▱▱ 52% used · resets 3d23h │ ⚙ 1 background (neon)",
       "● ADHD ON │ ◈ build · helium",
     ]);
+  });
+});
+
+describe("Atuin-weighted session quota estimation", () => {
+  it("formats small session percentages and computes monthly billing window start", () => {
+    assert.equal(formatSessionPct(0), "0%");
+    assert.equal(formatSessionPct(0.004), "<0.01%");
+    assert.equal(formatSessionPct(0.042), "0.04%");
+    assert.equal(formatSessionPct(1.24), "1.2%");
+    assert.equal(formatSessionPct(12.6), "13%");
+
+    assert.equal(computeQuotaWindowStartMs("2027-01-01T08:00:00Z"), Date.parse("2026-12-01T08:00:00Z"));
+    assert.equal(computeQuotaWindowStartMs("invalid"), undefined);
+  });
+
+  it("prices Ultra tokens using API-equivalent rates and estimates session share safely", () => {
+    const neonCost = estimateUltraApiCostUsd("gemini-4-neon", {
+      input: 1_000_000,
+      output: 100_000,
+      cacheRead: 2_000_000,
+    });
+    assert.equal(neonCost, 3 + 1.5 + 0.3);
+
+    const customCost = estimateUltraApiCostUsd(
+      "gemini-custom",
+      { input: 1_000_000 },
+      { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 0 },
+    );
+    assert.equal(customCost, 2);
+
+    assert.equal(estimateUltraApiCostUsd("unknown-model", { input: 1_000_000 }), 0);
+
+    // Normal multi-machine split: 54.7% * (0.10 / 148.04)
+    const pct = estimateSessionQuotaPct({
+      accountUsedPct: 54.7,
+      sessionCostUsd: 0.1,
+      atuinTotalCostUsd: 148.04,
+    });
+    assert.ok(pct !== undefined && Math.abs(pct - 0.03695) < 0.0001);
+
+    // Unflushed current session larger than Atuin total clamps denominator safely.
+    assert.equal(
+      estimateSessionQuotaPct({
+        accountUsedPct: 10,
+        sessionCostUsd: 5,
+        atuinTotalCostUsd: 2,
+      }),
+      10,
+    );
+
+    assert.equal(estimateSessionQuotaPct({ accountUsedPct: 0, sessionCostUsd: 1, atuinTotalCostUsd: 10 }), undefined);
+    assert.equal(estimateSessionQuotaPct({ accountUsedPct: 10, sessionCostUsd: 0, atuinTotalCostUsd: 10 }), undefined);
+  });
+
+  it("reads google-ai-ultra token totals from a read-only Atuin threads.db", () => {
+    assert.equal(readAtuinUltraUsage({ sinceMs: 0, dbPath: "/nonexistent/threads.db" }), undefined);
+
+    const dir = mkdtempSync(join(tmpdir(), "atuin-ultra-test-"));
+    const dbPath = join(dir, "threads.db");
+    try {
+      const db = new DatabaseSync(dbPath);
+      db.exec(`
+        CREATE TABLE interned (id INTEGER PRIMARY KEY, value TEXT NOT NULL UNIQUE);
+        CREATE TABLE messages (
+          id INTEGER PRIMARY KEY,
+          provider INTEGER,
+          model INTEGER,
+          timestamp INTEGER NOT NULL,
+          usage_present INTEGER NOT NULL,
+          usage_input INTEGER NOT NULL,
+          usage_output INTEGER NOT NULL,
+          usage_cache_read INTEGER NOT NULL,
+          usage_cache_write INTEGER NOT NULL
+        );
+        INSERT INTO interned (id, value) VALUES
+          (1, 'google-ai-ultra'),
+          (2, 'google'),
+          (3, 'gemini-4-neon'),
+          (4, 'gemini-helium');
+        INSERT INTO messages VALUES
+          (1, 1, 3, ${Date.parse("2026-12-10T00:00:00Z")}, 1, 1000, 200, 5000, 0),
+          (2, 1, 3, ${Date.parse("2026-11-15T00:00:00Z")}, 1, 9999, 999, 9999, 0),
+          (3, 1, 4, ${Date.parse("2026-12-20T00:00:00Z")}, 1, 500, 100, 1000, 0),
+          (4, 2, 3, ${Date.parse("2026-12-20T00:00:00Z")}, 1, 8000, 800, 8000, 0),
+          (5, 1, 4, ${Date.parse("2026-12-21T00:00:00Z")}, 0, 7777, 777, 7777, 0);
+      `);
+      db.close();
+
+      const rows = readAtuinUltraUsage({
+        sinceMs: Date.parse("2026-12-01T08:00:00Z"),
+        dbPath,
+      });
+      assert.deepEqual(rows?.sort((a, b) => a.modelId.localeCompare(b.modelId)), [
+        { modelId: "gemini-4-neon", input: 1000, output: 200, cacheRead: 5000, cacheWrite: 0 },
+        { modelId: "gemini-helium", input: 500, output: 100, cacheRead: 1000, cacheWrite: 0 },
+      ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

@@ -8,6 +8,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import type { ExtensionAPI, ExtensionContext, SessionEntry } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 
@@ -21,6 +22,7 @@ const QUOTA_TTL_MS = 60_000;
 const TURN_COOLDOWN_MS = 10_000;
 const STALE_QUOTA_MAX_AGE_MS = 15 * 60_000;
 const IDLE_REFRESH_MS = 60_000;
+const ATUIN_CACHE_TTL_MS = 60_000;
 const BAR_WIDTH = 6;
 const GEMINI_PROVIDERS = new Set([
   "google-ai-ultra",
@@ -30,6 +32,28 @@ const GEMINI_PROVIDERS = new Set([
   "google-antigravity",
 ]);
 const VIRTUAL_GEMINI_HINT_RE = /\b(gemini|neon|helium|hydrogen|carbon)\b/i;
+
+export type TokenPricesPerMillion = {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+};
+
+export type UltraModelTokenUsage = {
+  modelId: string;
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+};
+
+// Fallback API-equivalent rates (USD / 1M tokens) matching `models-store.json` for `google`.
+export const DEFAULT_GEMINI_PRICES: Record<string, TokenPricesPerMillion> = {
+  "gemini-4-neon": { input: 3, output: 15, cacheRead: 0.15, cacheWrite: 0 },
+  "gemini-helium": { input: 1.5, output: 7.5, cacheRead: 0.075, cacheWrite: 0 },
+  "gemini-4-hydrogen": { input: 1.5, output: 7.5, cacheRead: 0.075, cacheWrite: 0 },
+};
 
 function compactProvider(provider: string): string {
   return provider === GOOGLE_ULTRA_PROVIDER ? "ultra" : provider;
@@ -138,6 +162,110 @@ export function formatUsedPct(usedPct: number): string {
   return `${Math.round(clamped)}%`;
 }
 
+export function formatSessionPct(pct: number): string {
+  const clamped = Math.max(0, Math.min(100, pct));
+  if (clamped <= 0) return "0%";
+  if (clamped < 0.01) return "<0.01%";
+  if (clamped < 1) return `${clamped.toFixed(2)}%`;
+  return formatUsedPct(clamped);
+}
+
+export function computeQuotaWindowStartMs(resetTime: string | undefined): number | undefined {
+  if (!resetTime) return undefined;
+  const resetMs = Date.parse(resetTime);
+  if (!Number.isFinite(resetMs)) return undefined;
+  const d = new Date(resetMs);
+  return Date.UTC(
+    d.getUTCFullYear(),
+    d.getUTCMonth() - 1,
+    d.getUTCDate(),
+    d.getUTCHours(),
+    d.getUTCMinutes(),
+    d.getUTCSeconds(),
+    d.getUTCMilliseconds(),
+  );
+}
+
+export function estimateUltraApiCostUsd(
+  modelId: string,
+  usage: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number },
+  priceOverride?: TokenPricesPerMillion,
+): number {
+  const price = priceOverride ?? DEFAULT_GEMINI_PRICES[modelId];
+  if (!price) return 0;
+  const input = typeof usage.input === "number" && Number.isFinite(usage.input) ? Math.max(0, usage.input) : 0;
+  const output = typeof usage.output === "number" && Number.isFinite(usage.output) ? Math.max(0, usage.output) : 0;
+  const cacheRead =
+    typeof usage.cacheRead === "number" && Number.isFinite(usage.cacheRead) ? Math.max(0, usage.cacheRead) : 0;
+  const cacheWrite =
+    typeof usage.cacheWrite === "number" && Number.isFinite(usage.cacheWrite) ? Math.max(0, usage.cacheWrite) : 0;
+  return (
+    (input * price.input + output * price.output + cacheRead * price.cacheRead + cacheWrite * price.cacheWrite) / 1e6
+  );
+}
+
+export function estimateSessionQuotaPct(params: {
+  accountUsedPct: number;
+  sessionCostUsd: number;
+  atuinTotalCostUsd: number;
+}): number | undefined {
+  const { accountUsedPct, sessionCostUsd, atuinTotalCostUsd } = params;
+  if (!Number.isFinite(accountUsedPct) || accountUsedPct <= 0) return undefined;
+  if (!Number.isFinite(sessionCostUsd) || sessionCostUsd <= 0) return undefined;
+  const denom = Math.max(Number.isFinite(atuinTotalCostUsd) ? atuinTotalCostUsd : 0, sessionCostUsd);
+  if (denom <= 0) return undefined;
+  return Math.max(0, Math.min(accountUsedPct, accountUsedPct * (sessionCostUsd / denom)));
+}
+
+export function defaultAtuinThreadsDbPath(): string {
+  return process.env.ATUIN_THREADS_DB || join(homedir(), ".local", "share", "atuin", "threads.db");
+}
+
+export function readAtuinUltraUsage(options: { sinceMs: number; dbPath?: string }): UltraModelTokenUsage[] | undefined {
+  const dbPath = options.dbPath ?? defaultAtuinThreadsDbPath();
+  if (!dbPath || !existsSync(dbPath)) return undefined;
+  let db: DatabaseSync | undefined;
+  try {
+    db = new DatabaseSync(dbPath, { readOnly: true });
+    const rows = db
+      .prepare(
+        `
+        SELECT
+          m.value AS model_id,
+          COALESCE(SUM(msg.usage_input), 0) AS input_tok,
+          COALESCE(SUM(msg.usage_output), 0) AS output_tok,
+          COALESCE(SUM(msg.usage_cache_read), 0) AS cache_read,
+          COALESCE(SUM(msg.usage_cache_write), 0) AS cache_write
+        FROM messages msg
+        JOIN interned p ON msg.provider = p.id
+        JOIN interned m ON msg.model = m.id
+        WHERE msg.usage_present = 1
+          AND p.value = ?
+          AND msg.timestamp >= ?
+        GROUP BY m.value
+      `,
+      )
+      .all(GOOGLE_ULTRA_PROVIDER, Math.trunc(options.sinceMs)) as Array<Record<string, unknown>>;
+    return rows
+      .filter((row) => typeof row.model_id === "string" && row.model_id.length > 0)
+      .map((row) => ({
+        modelId: String(row.model_id),
+        input: Number(row.input_tok) || 0,
+        output: Number(row.output_tok) || 0,
+        cacheRead: Number(row.cache_read) || 0,
+        cacheWrite: Number(row.cache_write) || 0,
+      }));
+  } catch {
+    return undefined;
+  } finally {
+    try {
+      db?.close();
+    } catch {
+      // Ignore close errors on read-only DB handle.
+    }
+  }
+}
+
 export function usageSeverityColor(usedPct: number): "success" | "warning" | "error" {
   if (usedPct >= 90) return "error";
   if (usedPct >= 70) return "warning";
@@ -159,29 +287,34 @@ export function formatGoogleUltraUsage(
   options: {
     billingMode?: GeminiBillingMode;
     provider?: string;
+    sessionUsedPct?: number;
     theme?: ThemeLike;
     now?: number;
   } = {},
 ): string {
-  const { billingMode = "ultra", provider, theme, now = Date.now() } = options;
+  const { billingMode = "ultra", provider, sessionUsedPct, theme, now = Date.now() } = options;
   if (typeof quota.remainingPercentage !== "number" || !Number.isFinite(quota.remainingPercentage)) return "";
   const remaining = Math.max(0, Math.min(100, quota.remainingPercentage));
   const usedPct = Math.max(0, Math.min(100, 100 - remaining));
   const pctText = `${formatUsedPct(usedPct)} used`;
   const levelColor = usageSeverityColor(usedPct);
+  const sessionPart =
+    typeof sessionUsedPct === "number" && Number.isFinite(sessionUsedPct) && sessionUsedPct > 0
+      ? ` ${fg(theme, "dim", `· session ~${formatSessionPct(sessionUsedPct)}`)}`
+      : "";
   const reset = formatResetDuration(quota.resetTime, now);
   const resetPart = reset ? ` ${fg(theme, "dim", `· resets ${reset}`)}` : "";
 
   if (billingMode === "api-key") {
     return (
       `${fg(theme, "accent", "✦")} ${fg(theme, "warning", "Gemini API key")} ${fg(theme, "dim", "·")} ` +
-      `${fg(theme, "muted", "AI Ultra")} ${fg(theme, levelColor, pctText)}${resetPart}`
+      `${fg(theme, "muted", "AI Ultra")} ${fg(theme, levelColor, pctText)}${sessionPart}${resetPart}`
     );
   }
   if (billingMode === "other-gemini" && provider) {
     return (
       `${fg(theme, "accent", "✦")} ${fg(theme, "muted", provider)} ${fg(theme, "dim", "·")} ` +
-      `${fg(theme, "muted", "AI Ultra")} ${fg(theme, levelColor, pctText)}${resetPart}`
+      `${fg(theme, "muted", "AI Ultra")} ${fg(theme, levelColor, pctText)}${sessionPart}${resetPart}`
     );
   }
   const bar = formatUsageBar(usedPct, theme);
@@ -189,7 +322,7 @@ export function formatGoogleUltraUsage(
     theme,
     levelColor,
     pctText,
-  )}${resetPart}`;
+  )}${sessionPart}${resetPart}`;
 }
 
 export function formatUltraSignInExpired(theme?: ThemeLike): string {
@@ -491,16 +624,52 @@ export default function googleAiUltraUsageExtension(pi: ExtensionAPI) {
   let requestRender: (() => void) | undefined;
   let idleTimer: ReturnType<typeof setInterval> | undefined;
   let routerHintCache: { key: string; hint: ActiveGeminiContext | undefined } | undefined;
+  let atuinUsageCache: { sinceMs: number; totalCostUsd: number; fetchedAt: number } | undefined;
   let statsCache:
     | {
         sessionId: string;
         leafId: string | null;
         entryCount: number;
+        windowStartMs: number | undefined;
         totals: UsageTotals;
+        sessionUltraCostUsd: number;
         latestCacheHitRate: number | undefined;
       }
     | undefined;
   const autoCompactEnabled = readAutoCompactEnabled();
+
+  function lookupGeminiPrice(ctx: ExtensionContext, modelId: string): TokenPricesPerMillion | undefined {
+    const apiModel = ctx.modelRegistry.find(GOOGLE_API_PROVIDER, modelId) as
+      | { cost?: Partial<TokenPricesPerMillion> }
+      | undefined;
+    if (apiModel?.cost && typeof apiModel.cost.input === "number" && typeof apiModel.cost.output === "number") {
+      return {
+        input: apiModel.cost.input,
+        output: apiModel.cost.output,
+        cacheRead: typeof apiModel.cost.cacheRead === "number" ? apiModel.cost.cacheRead : 0,
+        cacheWrite: typeof apiModel.cost.cacheWrite === "number" ? apiModel.cost.cacheWrite : 0,
+      };
+    }
+    return DEFAULT_GEMINI_PRICES[modelId];
+  }
+
+  function getAtuinTotalCostUsd(ctx: ExtensionContext, sinceMs: number): number | undefined {
+    if (
+      atuinUsageCache &&
+      atuinUsageCache.sinceMs === sinceMs &&
+      Date.now() - atuinUsageCache.fetchedAt < ATUIN_CACHE_TTL_MS
+    ) {
+      return atuinUsageCache.totalCostUsd;
+    }
+    const rows = readAtuinUltraUsage({ sinceMs });
+    if (!rows) return undefined;
+    let totalCostUsd = 0;
+    for (const row of rows) {
+      totalCostUsd += estimateUltraApiCostUsd(row.modelId, row, lookupGeminiPrice(ctx, row.modelId));
+    }
+    atuinUsageCache = { sinceMs, totalCostUsd, fetchedAt: Date.now() };
+    return totalCostUsd;
+  }
 
   function getUltraAuthModel(ctx: ExtensionContext) {
     if (ctx.model?.provider === GOOGLE_ULTRA_PROVIDER) return ctx.model;
@@ -555,9 +724,24 @@ export default function googleAiUltraUsageExtension(pi: ExtensionAPI) {
       ctx.ui.setStatus(STATUS_KEY, undefined);
       return;
     }
+    const windowStartMs = computeQuotaWindowStartMs(cachedQuota.quota.resetTime);
+    let sessionUsedPct: number | undefined;
+    if (windowStartMs !== undefined) {
+      const { sessionUltraCostUsd } = getSessionStats(ctx, windowStartMs);
+      const atuinTotalCostUsd = getAtuinTotalCostUsd(ctx, windowStartMs);
+      if (atuinTotalCostUsd !== undefined && sessionUltraCostUsd > 0) {
+        const accountUsedPct = Math.max(0, Math.min(100, 100 - cachedQuota.quota.remainingPercentage));
+        sessionUsedPct = estimateSessionQuotaPct({
+          accountUsedPct,
+          sessionCostUsd: sessionUltraCostUsd,
+          atuinTotalCostUsd,
+        });
+      }
+    }
     const formatted = formatGoogleUltraUsage(cachedQuota.quota, {
       billingMode: active.billingMode,
       provider: active.provider,
+      sessionUsedPct,
       theme,
     });
     ctx.ui.setStatus(STATUS_KEY, formatted || undefined);
@@ -605,7 +789,10 @@ export default function googleAiUltraUsageExtension(pi: ExtensionAPI) {
     })();
   }
 
-  function getSessionStats(ctx: ExtensionContext): { totals: UsageTotals; latestCacheHitRate: number | undefined } {
+  function getSessionStats(
+    ctx: ExtensionContext,
+    windowStartMs?: number,
+  ): { totals: UsageTotals; sessionUltraCostUsd: number; latestCacheHitRate: number | undefined } {
     const sm = ctx.sessionManager;
     const entries = sm.getEntries();
     const sessionId = sm.getSessionId();
@@ -615,17 +802,29 @@ export default function googleAiUltraUsageExtension(pi: ExtensionAPI) {
       statsCache &&
       statsCache.sessionId === sessionId &&
       statsCache.leafId === leafId &&
-      statsCache.entryCount === entryCount
+      statsCache.entryCount === entryCount &&
+      statsCache.windowStartMs === windowStartMs
     ) {
-      return { totals: statsCache.totals, latestCacheHitRate: statsCache.latestCacheHitRate };
+      return {
+        totals: statsCache.totals,
+        sessionUltraCostUsd: statsCache.sessionUltraCostUsd,
+        latestCacheHitRate: statsCache.latestCacheHitRate,
+      };
     }
     const totals: UsageTotals = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
+    let sessionUltraCostUsd = 0;
     let latestCacheHitRate: number | undefined;
     for (const entry of entries) {
       if (entry.type === "usage") {
         addUsage(totals, asRecord((entry as unknown as { usage?: unknown }).usage));
       } else if (entry.type === "message") {
-        const msg = entry.message as unknown as { role?: string; usage?: Record<string, unknown> };
+        const msg = entry.message as unknown as {
+          role?: string;
+          provider?: string;
+          model?: string;
+          timestamp?: number;
+          usage?: Record<string, unknown>;
+        };
         if (msg.role === "assistant" && msg.usage) {
           addUsage(totals, msg.usage);
           const input = typeof msg.usage.input === "number" ? msg.usage.input : 0;
@@ -633,6 +832,31 @@ export default function googleAiUltraUsageExtension(pi: ExtensionAPI) {
           const cacheWrite = typeof msg.usage.cacheWrite === "number" ? msg.usage.cacheWrite : 0;
           const promptTokens = input + cacheRead + cacheWrite;
           latestCacheHitRate = promptTokens > 0 ? (cacheRead / promptTokens) * 100 : undefined;
+          if (msg.provider === GOOGLE_ULTRA_PROVIDER && typeof msg.model === "string") {
+            const entryTs =
+              typeof msg.timestamp === "number"
+                ? msg.timestamp
+                : typeof (entry as unknown as { timestamp?: string }).timestamp === "string"
+                  ? Date.parse((entry as unknown as { timestamp: string }).timestamp)
+                  : undefined;
+            if (
+              windowStartMs === undefined ||
+              entryTs === undefined ||
+              !Number.isFinite(entryTs) ||
+              entryTs >= windowStartMs
+            ) {
+              sessionUltraCostUsd += estimateUltraApiCostUsd(
+                msg.model,
+                {
+                  input: typeof msg.usage.input === "number" ? msg.usage.input : 0,
+                  output: typeof msg.usage.output === "number" ? msg.usage.output : 0,
+                  cacheRead: typeof msg.usage.cacheRead === "number" ? msg.usage.cacheRead : 0,
+                  cacheWrite: typeof msg.usage.cacheWrite === "number" ? msg.usage.cacheWrite : 0,
+                },
+                lookupGeminiPrice(ctx, msg.model),
+              );
+            }
+          }
         } else if (msg.role === "toolResult" && msg.usage) {
           addUsage(totals, msg.usage);
         }
@@ -640,8 +864,8 @@ export default function googleAiUltraUsageExtension(pi: ExtensionAPI) {
         addUsage(totals, asRecord((entry as unknown as { usage?: unknown }).usage));
       }
     }
-    statsCache = { sessionId, leafId, entryCount, totals, latestCacheHitRate };
-    return { totals, latestCacheHitRate };
+    statsCache = { sessionId, leafId, entryCount, windowStartMs, totals, sessionUltraCostUsd, latestCacheHitRate };
+    return { totals, sessionUltraCostUsd, latestCacheHitRate };
   }
 
   function installFooter(ctx: ExtensionContext): void {
