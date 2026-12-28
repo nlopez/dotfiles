@@ -25,6 +25,7 @@ type State = { phase: Phase };
 
 const PROVIDER = "router";
 const ID = "neon-helium";
+const STATUS_KEY = "neon-helium";
 const ULTRA = "google-ai-ultra";
 const API_KEY = "google";
 
@@ -141,6 +142,14 @@ export function signToolCalls(payload: unknown): unknown {
   return changed ? { ...(payload as object), contents: signed } : undefined;
 }
 
+function formatStatus(phase: Phase, useApiKey: boolean, ctx: ExtensionContext): string {
+  const theme = ctx.ui?.theme as { fg?: (color: string, text: string) => string } | undefined;
+  const fg = (color: string, text: string) => (typeof theme?.fg === "function" ? theme.fg(color, text) : text);
+  const label = ROLES[phase].label;
+  const base = `${fg("accent", "◈")} ${fg("muted", phase)} ${fg("dim", "·")} ${label}`;
+  return useApiKey ? `${base} ${fg("dim", "·")} ${fg("warning", "API key")}` : base;
+}
+
 export default function (pi: ExtensionAPI) {
   /** The user sent a prompt that hasn't been routed yet (steering messages don't set this). */
   let newPrompt = false;
@@ -203,7 +212,7 @@ export default function (pi: ExtensionAPI) {
       current = phase;
       const route = pick(phase);
       if (ctx.hasUI) {
-        ctx.ui.setStatus(PROVIDER, `${phase}: ${ROLES[phase].label}${useApiKey ? " (API key)" : ""}`);
+        ctx.ui.setStatus(STATUS_KEY, formatStatus(phase, useApiKey, ctx));
       }
       return { ...route, state: phase === request.state?.phase ? request.state : { phase } };
     },
@@ -249,7 +258,11 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("before_provider_request", (event, ctx) => (selected(ctx) ? signToolCalls(event.payload) : undefined));
 
-  pi.on("model_select", (event, ctx) => {
-    if (event.model.provider !== PROVIDER && ctx.hasUI) ctx.ui.setStatus(PROVIDER, undefined);
+  pi.on("model_select", (_event, ctx) => {
+    if (!selected(ctx) && ctx.hasUI) ctx.ui.setStatus(STATUS_KEY, undefined);
+  });
+
+  pi.on("session_start", (_event, ctx) => {
+    if (!selected(ctx) && ctx.hasUI) ctx.ui.setStatus(STATUS_KEY, undefined);
   });
 }
