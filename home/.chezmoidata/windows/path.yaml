@@ -18,5 +18,4 @@ windows_path:
   - '%LOCALAPPDATA%\Microsoft\WindowsApps'
   - '%LOCALAPPDATA%\Superlogical\Rex'
   - '%LOCALAPPDATA%\Superlogical\Rex\bin'
-  - '%LOCALAPPDATA%\omp'
   - '%USERPROFILE%\.dotnet\tools'

@@ -68,7 +68,7 @@ agents:
   - name: i-have-adhd@i-have-adhd
     repo: ayghri/i-have-adhd
   # MCP servers (defined in .chezmoitemplates/public-mcp-servers) that every
-  # harness gets alike: Claude Code, Pi, omp and Antigravity
+  # harness gets alike: Claude Code, Pi and Antigravity
   # (.chezmoitemplates/agent-mcp-servers). Each lists its read-only tools,
   # which .chezmoitemplates/agent-permissions.py allows without asking in
   # Antigravity (mcp(<server>/<tool>)). Claude Code has no allow rules for
@@ -107,7 +107,7 @@ agents:
     - search_documentation
     # Read-only Proton Mail through the homelab's Bridge (private-data
     # mcp_servers; token from the keychain via proton-mail-mcp-headers). Only
-    # where private data decrypts; Pi, omp and Antigravity skip it (no
+    # where private data decrypts; Pi and Antigravity skip it (no
     # headersHelper).
     proton-mail:
     - list_mailboxes

@@ -11,12 +11,3 @@ omlx:
   # Face, same name in oMLX). Pi's session-name extension asks it for titles
   # (dot_pi/agent/configs/session-name.json); run_onchange_after_58 downloads it.
   title_model: gemma-4-e2b-it-4bit
-  # Tailscale Serve frontend port exposing oMLX to the tailnet
-  # (run_after_18-omlx-tailscale-serve.sh.tmpl): oMLX itself stays bound to
-  # 127.0.0.1 and Serve proxies to it with a Let's Encrypt cert. 8443, not
-  # 443: Kiri.app holds *:443 on the Macs.
-  serve_port: 8443
-  # The Mac whose oMLX serves models to home-pc (Windows) machines, by its
-  # tailnet MagicDNS name: home-pc's omp reaches it at
-  # https://<remote_host>:<serve_port>/v1 (modify_private_models.yml).
-  remote_host: vertin.macaroni-pirate.ts.net

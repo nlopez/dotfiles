@@ -189,6 +189,9 @@ AppData/Local/Programs/usher
 AppData/Local/usher
 AppData/Local/usher-agent
 AppData/Roaming/usher
+
+# One-time (Windows): retired omp (2026-12-28)
+AppData/Local/omp
 {{ end -}}
 
 # One-time: Pi, Claude Code and Antigravity use their built-in status lines (2026-12-28)
@@ -229,3 +232,12 @@ AppData/Roaming/usher
 .local/bin/agent-guard
 .local/bin/claude-freehand
 .local/libexec/claude-freehand
+
+# One-time: retired omp (2026-12-28). ~/.local/bin/omp is the copy its updater
+# installed. Its sessions, history and logins in ~/.omp stay.
+.local/bin/omp
+.omp/agent/config.yml
+.omp/agent/models.yml
+.omp/agent/mcp.json
+.omp/agent/extensions/atuin.ts
+.omp/agent/extensions/rex.ts

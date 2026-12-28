@@ -5,7 +5,7 @@
      register these and remove every other user-scope server.
 
      Only kagi and atuin, from public-mcp-servers. The other harnesses
-     (Pi, omp, Antigravity) keep their own lists. */ -}}
+     (Pi, Antigravity) keep their own lists. */ -}}
 {{- $public := includeTemplate "public-mcp-servers" . | fromJson -}}
 {{- $s := dict -}}
 {{- range $k := list "kagi" "atuin" -}}
