@@ -6,8 +6,8 @@
 # overwritten by chezmoi on every apply.
 #
 # Pi runs as a stock install apart from the packages below. This script sets
-# the startup model, thinking/UI preferences, showHardwareCursor, packages, and
-# (on Windows) shellPath, and removes the keys earlier versions of this file
+# the startup model, thinking/UI preferences, showHardwareCursor, packages,
+# compaction for the routed models, and (on Windows) shellPath, and removes the keys earlier versions of this file
 # managed (theme, codemode, defaultTools, compaction reserve, and so on),
 # leaving Pi's own state keys (changelog versions) untouched.
 import os
@@ -29,11 +29,6 @@ for key in (
 ):
     current.pop(key, None)
 
-# Reset saved model if it still points at the removed virtual router provider.
-if current.get("defaultProvider") == "router":
-    current.pop("defaultProvider", None)
-    current.pop("defaultModel", None)
-
 # Startup model and thinking level are only seeded when missing so /model and
 # /thinking changes persist.
 # hideThinkingBlock is left to Pi, so toggling it persists too.
@@ -43,10 +38,15 @@ current.setdefault("defaultThinkingLevel", "medium")
 
 compaction = dict(current.get("compaction") or {})
 compaction.pop("reserveTokens", None)
-if compaction:
-    current["compaction"] = compaction
-else:
-    current.pop("compaction", None)
+# Compact the models router/neon-helium runs on (extensions/neon-helium.ts) while
+# a full 64K response still fits; other models keep Pi's default reserve.
+overrides = dict(compaction.get("modelOverrides") or {})
+for provider in ("google-ai-ultra", "google"):
+    for model in ("gemini-4-neon", "gemini-helium"):
+        key = f"{provider}/{model}"
+        overrides[key] = {**(overrides.get(key) or {}), "reserveTokens": 65536}
+compaction["modelOverrides"] = overrides
+current["compaction"] = compaction
 
 current["skills"] = []
 current["showHardwareCursor"] = True

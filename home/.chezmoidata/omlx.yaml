@@ -9,5 +9,7 @@ omlx:
   port: 9001
   # The local session-title model: a small MLX model (mlx-community/ on Hugging
   # Face, same name in oMLX). Pi's session-name extension asks it for titles
-  # (dot_pi/agent/configs/session-name.json); run_onchange_after_58 downloads it.
+  # (dot_pi/agent/configs/session-name.json), and router/neon-helium asks it which
+  # phase a prompt starts in (dot_pi/agent/extensions/neon-helium.ts);
+  # run_onchange_after_58 downloads it.
   title_model: gemma-4-e2b-it-4bit
