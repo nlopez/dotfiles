@@ -23,7 +23,15 @@ sys.path.insert(0, str(Path(__file__).parent))
 # Importing chezmoi_lib writes no bytecode: __pycache__ would leave the worktree dirty.
 sys.dont_write_bytecode = True
 
-from chezmoi_lib import REPO, UNIX_OSES, build_data, chezmoi_root, load_kinds, print_verbose, render_template  # noqa: E402
+from chezmoi_lib import (  # noqa: E402
+    REPO,
+    UNIX_OSES,
+    build_data,
+    chezmoi_root,
+    load_kinds,
+    print_verbose,
+    render_template,
+)
 
 # Templates run scripts/package-plan.py and scripts/macos-plan.py at render
 # time; this makes them report a pending change instead of probing the host,
