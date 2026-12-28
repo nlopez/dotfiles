@@ -16,7 +16,7 @@
 "github:nlopez/atuin" = "18.28.0-nlopez.1"
 # Abbreviation expansion in zsh; not in nixpkgs. It runs on every space, so
 # ~/.local/bin/zabrze links to the binary instead of a shim.
-"github:Ryooooooga/zabrze" = "0.7.3"
+"github:Ryooooooga/zabrze" = "0.7.4"
 "pypi:unique-namer" = "1.6.2"
 # Freehand agent harness (microsoft/FreeHand): one bash tool, model-managed context.
 "pypi:freehand-ai" = "0.1.5"
