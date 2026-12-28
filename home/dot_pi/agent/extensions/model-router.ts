@@ -2,7 +2,7 @@
  * Registers virtual models under `router` that plan on one model and implement
  * with DeepSeek V4.1 Flash Ultra-fast on Fireworks:
  *
- * - `router/neon-deepseek`: Gemini 4 Neon plans.
+ * - `router/neon-deepseek`: Gemini 4 Neon plans at high thinking.
  * - `router/opus-deepseek`: Claude Opus 5.6 plans at medium thinking, through
  *   the Claude Code CLI and the Claude subscription (pi-claude-code).
  * - `router/fable-deepseek`: the newest Claude Fable plans at high thinking,
@@ -95,7 +95,7 @@ const ROUTES: Route[] = [
   {
     id: "neon-deepseek",
     name: "Neon → DeepSeek",
-    plan: { provider: "google", id: "gemini-4-neon", label: "neon" },
+    plan: { provider: "google", id: "gemini-4-neon", label: "neon", thinkingLevel: "high" },
   },
   {
     id: "opus-deepseek",
