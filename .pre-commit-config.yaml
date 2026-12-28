@@ -98,3 +98,8 @@ repos:
     types: [yaml]
     # modify_ files are chezmoi templates or scripts that emit YAML, not YAML.
     exclude: /modify_[^/]*$
+  - id: arbitre
+    name: arbitre
+    language: system
+    entry: arbitre
+    files: ^\.github/workflows/.*\.ya?ml$
