@@ -32,7 +32,14 @@ STUB = """#!/bin/sh
 echo "{name} $*" >> {log}
 case "$*" in
 source-path) [ -n "$CHEZMOI_SOURCE_FAILS" ] && exit 1; echo "$CHEZMOI_SOURCE" ;;
-*target-path*) for a; do case "$a" in */modify_private_dot_claude.json.tmpl) echo /h/.claude.json ;; esac; done ;;
+*target-path*)
+  for a; do
+    case "$a" in
+      */modify_private_dot_claude.json.tmpl) echo /h/.claude.json ;;
+      */modify_private_settings.json.py.tmpl) echo /h/settings.json.py ;;
+    esac
+  done
+  ;;
 *status*) [ -f {status} ] && cat {status} ;;
 run*) [ -n "$PRE_COMMIT_FAILS" ] && exit 1 ;;
 *apply*) [ -n "$APPLY_FAILS" ] && exit 1 ;;
@@ -77,6 +84,7 @@ class Fixture:
         (self.main / "home").mkdir()
         (self.main / "home/dot_zshrc").write_text("z\n")
         (self.main / "home/modify_private_dot_claude.json.tmpl").write_text("m\n")
+        (self.main / "home/modify_private_settings.json.py.tmpl").write_text("m\n")
         git("add", ".", cwd=self.main)
         git("commit", "--quiet", "-m", "a", cwd=self.main)
         git("push", "--quiet", "origin", "HEAD:main", cwd=self.main)
@@ -372,15 +380,18 @@ def apply_refusals(f: Fixture, expect):
         f"main checkout should stop: {r.stderr}",
     )
     # A conflict fails chezmoi apply; the status render runs only then, to name it.
-    f.status.write_text("MM /h/.claude.json\nMM /h/.zshrc\n", newline="\n")
+    f.status.write_text("MM /h/.claude.json\nMM /h/settings.json\nMM /h/.zshrc\n", newline="\n")
     r = f.run("preview", sh(f.wt), APPLY_FAILS="1")
     expect(
-        r.returncode == 1 and "MM /h/.zshrc" in r.stderr and ".claude.json" not in r.stderr,
+        r.returncode == 1
+        and "MM /h/.zshrc" in r.stderr
+        and ".claude.json" not in r.stderr
+        and "settings.json" not in r.stderr,
         f"only the changed plain target should be named: {r.stderr}",
     )
     expect(f"{sh(f.tree)} status" in f.calls(), f"a failed apply checks for conflicts: {f.calls()}")
     expect(f.applied() == [] and not f.lock.exists(), f"a failed apply records nothing: {f.applied()}")
-    f.status.write_text("MM /h/.claude.json\n", newline="\n")
+    f.status.write_text("MM /h/.claude.json\nMM /h/settings.json\n", newline="\n")
     r = f.run("preview", sh(f.wt), APPLY_FAILS="1")
     expect(r.returncode == 1 and "apply failed" in r.stderr, f"a failure without a conflict says so: {r.stderr}")
     f.reset_calls()

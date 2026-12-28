@@ -134,7 +134,8 @@ discard it with \`chezmoi apply --force <target>\`."
 	if ((${#sources[@]})); then
 		targets="$("$CHEZMOI" ${src[@]+"${src[@]}"} target-path "${sources[@]}")" || die "$CHEZMOI target-path failed"
 		while IFS= read -r line; do
-			[[ $'\n'$targets$'\n' == *$'\n'"${line:3}"$'\n'* ]] || kept+="$line"$'\n'
+			# chezmoi target-path keeps the interpreter extension (.py) that status/apply strip.
+			[[ $'\n'$targets$'\n' == *$'\n'"${line:3}"$'\n'* || $'\n'$targets$'\n' == *$'\n'"${line:3}.py"$'\n'* ]] || kept+="$line"$'\n'
 		done <<<"${conflicts%$'\n'}"
 		conflicts=$kept
 	fi
