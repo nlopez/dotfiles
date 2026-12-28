@@ -3,7 +3,7 @@
  * in one conversation, like Antigravity's Orchestrator.
  *
  * - plan (Neon, high): explores, plans and makes the first edit.
- * - build (Helium, high): takes over after the first successful `edit` or
+ * - build (Helium, medium): takes over after the first successful `edit` or
  *   `write`, codemode scripts included. Edits made through bash don't count.
  * - review (Neon, high): once Helium is done, Neon checks the changes. A fix it
  *   starts goes back to Helium, for at most MAX_REVIEWS reviews per message.
@@ -33,7 +33,7 @@ const NEON = { id: "gemini-4-neon", label: "neon" };
 const HELIUM = { id: "gemini-helium", label: "helium" };
 const ROLES = {
   plan: { ...NEON, thinkingLevel: "high" },
-  build: { ...HELIUM, thinkingLevel: "high" },
+  build: { ...HELIUM, thinkingLevel: "medium" },
   review: { ...NEON, thinkingLevel: "high" },
   quick: { ...HELIUM, thinkingLevel: "medium" },
 } as const;

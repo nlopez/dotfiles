@@ -25,14 +25,17 @@ function load({ answer = "plan", ultra = true } = {}) {
     },
   };
   let state: any;
+  let lastThinkingLevel: string | undefined;
   const route = async (reason: string, messages: any[]) => {
     const result = await definition.route({ reason, messages, state }, ctx);
     if (reason !== "direct") state = result.state;
+    lastThinkingLevel = result.thinkingLevel;
     return `${result.model.provider}/${result.model.id}`;
   };
   return {
     route,
     phase: () => state.phase,
+    thinkingLevel: () => lastThinkingLevel,
     emit: (name: string, event: any = {}) => handlers[name](event, ctx),
     prompt: (...messages: any[]) => {
       handlers.before_agent_start({}, ctx);
@@ -50,12 +53,15 @@ describe("neon-helium", () => {
   it("plans on Neon, builds on Helium after the first edit, then reviews on Neon", async () => {
     const pi = load();
     assert.equal(await pi.prompt(user("add a flag")), NEON);
+    assert.equal(pi.thinkingLevel(), "high");
     assert.equal(await pi.route("continuation", [user("add a flag"), toolResult]), NEON);
     pi.edit();
     assert.equal(await pi.route("continuation", [user("add a flag"), toolResult]), HELIUM);
+    assert.equal(pi.thinkingLevel(), "medium");
     assert.equal(pi.settle().continue, true);
     assert.equal(await pi.route("continuation", [user("add a flag"), reply("done"), user("review")]), NEON);
     assert.equal(pi.phase(), "review");
+    assert.equal(pi.thinkingLevel(), "high");
     assert.equal(pi.settle(), undefined);
   });
 
