@@ -14,7 +14,6 @@
 #             hooks (atuin, agent-guard; Rex's own hooks from
 #             `rex skill setup` are kept),
 #             CLAUDE_CODE_PLUGIN_DIRS (the local pr-links and worktree-links mods),
-#             CLAUDE_CODE_EXPERIMENTAL_CODE_MODE (Code Mode on),
 #             permissions (agents.permissions.claude and the agents.mcp tools
 #             in .chezmoidata/agents.yaml),
 #             autoMode (context and exceptions for the auto mode classifier).
@@ -97,12 +96,8 @@ current.setdefault("env", {})
 current["env"].pop("DISABLE_AUTOUPDATER", None)
 current["autoUpdatesChannel"] = "latest"
 
-# Code Mode (https://code.claude.com/docs/en/code-mode): Claude calls its tools from
-# JavaScript through the REPL tool. Claude Code reads the variable only from user
-# settings or the shell, and a 0 anywhere wins, so
-# CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=0 claude starts a session without it. A Code
-# Mode session resumes only with Code Mode on.
-current["env"]["CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"] = "1"
+# Use Claude Code's stock direct tool calling instead of experimental Code Mode.
+current["env"].pop("CLAUDE_CODE_EXPERIMENTAL_CODE_MODE", None)
 
 # Local mods (function-hook plugins) deployed from dot_claude/mods/, loaded
 # from their folders; other folders already listed are kept.

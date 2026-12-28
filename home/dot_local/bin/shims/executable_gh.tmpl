@@ -110,10 +110,13 @@ for a in "$@"; do
   esac
 done
 # `gh auth` manages the stored accounts itself; only token lookups are routed.
-if [ "$sub" = auth ]; then
-  case $sub2 in token|git-credential) ;; *) route= ;; esac
-  for a in "$@"; do case $a in -u|--user|--user=*) route= ;; esac; done
-fi
+# Local help/version commands need no GitHub token or repo lookup.
+case $sub in
+  ''|help|version) route= ;;
+  auth)
+    case $sub2 in token|git-credential) ;; *) route= ;; esac
+    for a in "$@"; do case $a in -u|--user|--user=*) route= ;; esac; done ;;
+esac
 {{- if $agents }}
 # $agent: a coding agent is calling, on an agent-linux account or with the
 # agents' GH_CONFIG_DIR (~/.config/shell/env).
@@ -140,9 +143,12 @@ if [ -n "$route" ]; then
     done
   fi
   [ -z "$owner" ] && [ "$sub" = api ] && target=$(api_target "$@") && owner=${target%%/*}
-  origin=$(git remote get-url origin 2>/dev/null)
-  origin_owner=$(owner_of "$origin")
-  [ -z "$owner" ] && owner=$origin_owner && target=$origin
+  origin='' origin_owner=''
+  if [ -z "$owner" ] || [ -z "${agent:-}" ]; then
+    origin=$(git remote get-url origin 2>/dev/null)
+    origin_owner=$(owner_of "$origin")
+    [ -z "$owner" ] && owner=$origin_owner && target=$origin
+  fi
 {{- if $agents }}
   # Coding agents: a repository the node's tailnet grant names gets an
   # hour-long GitHub App token for just that repository from agent-broker
@@ -178,7 +184,8 @@ if [ -n "$route" ]; then
     # machines (rather than through agent-broker): use the human's stored login.
     # Unset BASH_ENV too so a bash-wrapped gh (Nix) doesn't re-source shell/env
     # and point GH_CONFIG_DIR back at the agents' dir.
-    direct_repo=$(repo_of "$target" | tr '[:upper:]' '[:lower:]')
+    direct_repo=
+    [ -n "$target" ] && direct_repo=$(repo_of "$target" | tr '[:upper:]' '[:lower:]')
     case $direct_repo in
       {{ range $i, $r := . }}{{ if $i }}|{{ end }}{{ $r | lower }}{{ end }})
         tok=$(unset GH_CONFIG_DIR BASH_ENV; "$real" auth token --hostname github.com --user {{ $.agents.github.login }} 2>/dev/null)
@@ -207,9 +214,11 @@ if [ -n "$route" ]; then
       case "$*" in *'{owner}'*|*'{repo}'*) ;; *) target= ;; esac
     fi
     tok=
-    repo=$(repo_of "$target") && [ "$sub $sub2" != "auth token" ] &&
-      tok=$("$HOME/.local/bin/gh-broker-token" --repo "$repo" 2>/dev/null)
-    [ -n "$tok" ] || tok=$("$HOME/.local/bin/gh-broker-token")
+    if repo=$(repo_of "$target") && [ "$sub $sub2" != "auth token" ]; then
+      tok=$("$HOME/.local/bin/gh-broker-token" --repo "$repo" --fallback 2>/dev/null)
+    else
+      tok=$("$HOME/.local/bin/gh-broker-token")
+    fi
     if [ -z "$tok" ]; then
       # Without a token gh would use the human's login from the Keychain, so
       # give it one that GitHub refuses; commands that need none still work.

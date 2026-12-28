@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -I -S
 """Antigravity PreToolUse/PostToolUse hook that records shell commands in Atuin."""
 
 import contextlib
@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 
 STALE_SECONDS = 86400
+SWEEP_INTERVAL_SECONDS = 3600
 EXIT_RE = re.compile(r"exit (?:status|code) (\d+)")
 
 
@@ -39,9 +40,18 @@ def state_file(call_id: str) -> Path:
 
 
 def sweep_stale(directory: Path) -> None:
-    cutoff = time.time() - STALE_SECONDS
+    stamp = directory / ".swept"
+    now = time.time()
+    try:
+        if now - stamp.stat().st_mtime < SWEEP_INTERVAL_SECONDS:
+            return
+    except OSError:
+        pass
+    cutoff = now - STALE_SECONDS
     try:
         for entry in directory.iterdir():
+            if entry == stamp:
+                continue
             try:
                 if entry.is_file() and entry.stat().st_mtime < cutoff:
                     entry.unlink(missing_ok=True)
@@ -49,6 +59,8 @@ def sweep_stale(directory: Path) -> None:
                 pass
     except OSError:
         pass
+    with contextlib.suppress(OSError):
+        stamp.touch()
 
 
 def parse_exit_code(error: str) -> int:

@@ -217,3 +217,7 @@ AppData/Roaming/usher
 .pi/agent/orchestrator.md
 .pi/agent/agents/implementer.md
 .pi/agent/agents
+
+# One-time: retired model-router and pstack (2026-12-28)
+.pi/agent/extensions/model-router.ts
+.claude/rules/pstack-models.md

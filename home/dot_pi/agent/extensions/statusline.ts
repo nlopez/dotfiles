@@ -851,10 +851,9 @@ export default function (pi: ExtensionAPI) {
       getEntryCount?(): number;
       getEntries(): Array<Record<string, any>>;
     };
-    const entries = sm.getEntries();
     const sessionId = sm.getSessionId();
     const leafId = sm.getLeafId();
-    const entryCount = typeof sm.getEntryCount === "function" ? sm.getEntryCount() : entries.length;
+    const entryCount = typeof sm.getEntryCount === "function" ? sm.getEntryCount() : sm.getEntries().length;
     if (
       usageCache &&
       usageCache.sessionId === sessionId &&
@@ -863,7 +862,7 @@ export default function (pi: ExtensionAPI) {
     ) {
       return usageCache.summary;
     }
-    const summary = summarizeSessionUsage(entries);
+    const summary = summarizeSessionUsage(sm.getEntries());
     usageCache = { sessionId, leafId, entryCount, summary };
     return summary;
   }
@@ -877,8 +876,7 @@ export default function (pi: ExtensionAPI) {
     };
     const sessionId = sm.getSessionId();
     const leafId = sm.getLeafId();
-    const entries = sm.getEntries();
-    const entryCount = typeof sm.getEntryCount === "function" ? sm.getEntryCount() : entries.length;
+    const entryCount = typeof sm.getEntryCount === "function" ? sm.getEntryCount() : sm.getEntries().length;
     if (
       claudeCodeLimitCache &&
       claudeCodeLimitCache.sessionId === sessionId &&
@@ -887,7 +885,7 @@ export default function (pi: ExtensionAPI) {
     ) {
       return claudeCodeLimitCache.details;
     }
-    const details = latestClaudeCodeRateLimit(entries);
+    const details = latestClaudeCodeRateLimit(sm.getEntries());
     claudeCodeLimitCache = { sessionId, leafId, entryCount, details };
     return details;
   }

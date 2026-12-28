@@ -1,16 +1,14 @@
 #!/usr/bin/env python3
 # Managed by chezmoi — source: home/dot_pi/agent/modify_models.json.py.tmpl
 # Manages providers.omlx in Pi's models.json: the local title model session-name
-# asks (.chezmoidata/omlx.yaml) and the Clef Flash decision model the router asks
-# (.chezmoidata/clef.yaml), on the Mac that serves oMLX. Other providers are left
-# alone.
+# asks (.chezmoidata/omlx.yaml), on the Mac that serves oMLX. Other providers
+# are left alone.
 {{ template "json-settings-emit.py" }}
 
 current_raw = sys.stdin.read()
 current = load_settings(current_raw)
 providers = dict(current.get("providers") or {})
 changed = False
-# Clef moved from its own server to oMLX's /v1/systemone endpoint.
 changed |= providers.pop("clef", None) is not None
 {{- if eq (includeTemplate "machine-name" .) .omlx.host }}
 providers["omlx"] = {
@@ -28,15 +26,6 @@ providers["omlx"] = {
             "contextWindow": 131072,
             "maxTokens": 2048,
         },
-{{- if eq (includeTemplate "machine-name" .) .clef.host }}
-        {
-            "type": "classifier",
-            "id": "clef-flash-4bit",
-            "name": "Clef Flash (local)",
-            "api": "typesafe-system-one",
-            "contextWindow": 16384,
-        },
-{{- end }}
     ],
 }
 changed = True

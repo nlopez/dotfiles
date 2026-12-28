@@ -17,10 +17,9 @@
  * session and after /clear or compaction: AGENTS.md files and one line per skill, a repository's only in a folder you
  * trust. Claude Code's own AGENTS.md loader is turned off, so that it does not add them a second time.
  *
- * Code Mode (https://code.claude.com/docs/en/code-mode) is on by default: Claude calls Bash, Kagi, atuin and Linear
- * from JavaScript through the REPL tool. CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=0 in the shell turns it off; an unset or
- * empty variable leaves it on. Print mode follows the same value, since it goes into --settings. A session resumes only
- * in the mode it started in, so resume one started with the variable at 0 with it at 0 again.
+ * Code Mode (https://code.claude.com/docs/en/code-mode) is off by default: Claude calls Bash, Kagi, atuin and Linear
+ * directly. CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 in the shell turns it on. A session resumes only in the mode it
+ * started in, so resume one started with the variable at 1 with it at 1 again.
  * Without Code Mode, REPL in --tools adds no tool. Any --tools list leaves out background code, but Bash run in the
  * background from code still works.
  *
@@ -166,7 +165,7 @@ function flags(given: readonly string[]): string[] {
 
   const config = object(JSON.parse(readFileSync(join(lib, "config.json"), "utf8")));
   const user = userSettings();
-  const codeMode = process.env.CLAUDE_CODE_EXPERIMENTAL_CODE_MODE || "1";
+  const codeMode = process.env.CLAUDE_CODE_EXPERIMENTAL_CODE_MODE || "0";
   const psModulePath = object(user.env).PSModulePath;
   // The exec form: no shell, so no quoting, and the same node on every platform.
   const run = (matcher: string, script: string, ...args: string[]) => ({

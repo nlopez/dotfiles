@@ -120,10 +120,10 @@ function exitCodeFromResult(result: unknown, isError: boolean): number {
 
 export default function atuinPiExtension(pi: ExtensionAPI) {
 	// Atuin history IDs for in-flight bash tool calls, keyed by tool call ID.
-	const pending = new Map<string, string>();
+	const pending = new Map<string, Promise<string | undefined>>();
 
-	pi.on("session_start", async (_event, ctx: ExtensionContext) => {
-		await sessionStarted(ctx.sessionManager.getSessionId(), ctx.cwd);
+	pi.on("session_start", (_event, ctx: ExtensionContext) => {
+		void sessionStarted(ctx.sessionManager.getSessionId(), ctx.cwd);
 	});
 
 	// Observe bash executions through events instead of registering a bash
@@ -131,23 +131,25 @@ export default function atuinPiExtension(pi: ExtensionAPI) {
 	// their own bash tool (sandboxes, RTK, remote runners), while events
 	// fire no matter which extension's bash tool ends up executing the
 	// command.
-	pi.on("tool_call", async (event, ctx: ExtensionContext) => {
+	pi.on("tool_call", (event, ctx: ExtensionContext) => {
 		if (event.toolName !== "bash") return;
 
 		const command = (event.input as { command?: unknown }).command;
 		if (typeof command !== "string" || command.length === 0) return;
 
-		const historyId = await startHistory(pi, ctx.cwd, command);
-		if (historyId) pending.set(event.toolCallId, historyId);
+		pending.set(event.toolCallId, startHistory(pi, ctx.cwd, command));
 	});
 
 	// tool_execution_end also fires when another extension blocks the call,
 	// unlike tool_result, so entries started above are always closed.
-	pi.on("tool_execution_end", async (event, ctx: ExtensionContext) => {
+	pi.on("tool_execution_end", (event, ctx: ExtensionContext) => {
 		const historyId = pending.get(event.toolCallId);
 		if (!historyId) return;
 		pending.delete(event.toolCallId);
 
-		await endHistory(pi, ctx.cwd, historyId, exitCodeFromResult(event.result, event.isError));
+		const exitCode = exitCodeFromResult(event.result, event.isError);
+		void historyId.then((id) => {
+			if (id) return endHistory(pi, ctx.cwd, id, exitCode);
+		});
 	});
 }

@@ -6,10 +6,9 @@
 #
 # Receives the current mcp_config.json on stdin, writes the replacement to stdout.
 #
-# Configures: public MCP servers (.chezmoitemplates/public-mcp-servers) and
-#             private MCP servers (.chezmoitemplates/private-mcp-servers),
-#             matching Claude Code. HTTP servers sign in with OAuth through
-#             /mcp > Authenticate.
+# Configures: kagi and atuin MCP servers, matching Claude Code
+#             (.chezmoitemplates/claude-mcp-servers). HTTP servers sign in with
+#             OAuth through /mcp > Authenticate.
 #
 # The .py suffix runs this with python3 (chezmoi's interpreter for .py, which
 # it drops from the target name): Windows can't run a script by its shebang.
@@ -17,10 +16,19 @@ import base64
 
 {{ template "json-settings-emit.py" }}
 
-{{- $servers := merge (includeTemplate "public-mcp-servers" . | fromJson) (includeTemplate "private-mcp-servers" . | fromJson) }}
+{{- $public := includeTemplate "public-mcp-servers" . | fromJson }}
+{{- $private := includeTemplate "private-mcp-servers" . | fromJson }}
+{{- $servers := dict }}
+{{- range $k := list "kagi" "atuin" }}
+{{-   if hasKey $public $k }}{{ $_ := set $servers $k (get $public $k) }}{{ end }}
+{{- end }}
+{{- $drop := includeTemplate "mcp-retired" . | fromJson }}
+{{- range $k, $_ := merge (dict) $public $private }}
+{{-   if not (hasKey $servers $k) }}{{ $drop = append $drop $k }}{{ end }}
+{{- end }}
 
 MANAGED = json.loads(base64.b64decode("{{ $servers | toJson | b64enc }}").decode())
-DROP = set(json.loads(base64.b64decode("{{ includeTemplate "mcp-retired" . | b64enc }}").decode()))
+DROP = set(json.loads(base64.b64decode("{{ $drop | toJson | b64enc }}").decode()))
 PRESERVE = ("disabled", "enabledTools", "disabledTools", "tools", "timeoutSeconds")
 
 current_raw = sys.stdin.read()

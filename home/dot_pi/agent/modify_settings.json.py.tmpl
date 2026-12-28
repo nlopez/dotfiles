@@ -5,10 +5,10 @@
 # DO NOT EDIT ~/.pi/agent/settings.json directly. The keys below are
 # overwritten by chezmoi on every apply.
 #
-# Pi runs as a stock install apart from the codemode tool and the packages
-# below. This script sets the startup model, thinking/UI preferences,
-# defaultTools, showHardwareCursor, packages, and (on Windows) shellPath,
-# and removes the keys earlier versions of this file managed (theme and so on),
+# Pi runs as a stock install apart from the packages below. This script sets
+# the startup model, thinking/UI preferences, showHardwareCursor, packages, and
+# (on Windows) shellPath, and removes the keys earlier versions of this file
+# managed (theme, codemode, defaultTools, compaction reserve, and so on),
 # leaving Pi's own state keys (changelog versions) untouched.
 import os
 
@@ -24,8 +24,15 @@ for key in (
     "npmCommand",
     "enableSkillCommands",
     "contextMode",
+    "defaultTools",
+    "codemode",
 ):
     current.pop(key, None)
+
+# Reset saved model if it still points at the removed virtual router provider.
+if current.get("defaultProvider") == "router":
+    current.pop("defaultProvider", None)
+    current.pop("defaultModel", None)
 
 # Startup model and thinking level are only seeded when missing so /model and
 # /thinking changes persist.
@@ -35,12 +42,13 @@ current.setdefault("defaultModel", "gemini-4-hydrogen")
 current.setdefault("defaultThinkingLevel", "medium")
 
 compaction = dict(current.get("compaction") or {})
-compaction["reserveTokens"] = 65536
-current["compaction"] = compaction
+compaction.pop("reserveTokens", None)
+if compaction:
+    current["compaction"] = compaction
+else:
+    current.pop("compaction", None)
 
 current["skills"] = []
-current["defaultTools"] = ["+codemode", "+tool_search"]
-current["codemode"] = {"mode": "on"}
 current["showHardwareCursor"] = True
 terminal = dict(current.get("terminal") or {})
 terminal["showTerminalProgress"] = True
@@ -62,15 +70,8 @@ current["packages"] = [
     "npm:@nicknisi/pi-answer",
     "npm:@nicknisi/pi-btw",
     "npm:@nicknisi/pi-handoff",
-    "npm:@nicknisi/pi-llm-council",
-{{- if ne .chezmoi.os "windows" }}
-    "npm:@nicknisi/pi-relay",
-{{- end }}
-    "npm:@nicknisi/pi-subagents",
-    "npm:@nicknisi/pi-orchestrate",
     "npm:@nicknisi/pi-save-md",
     "npm:@nicknisi/pi-pin-last-prompt",
-    "npm:@nicknisi/pi-recap",
     "npm:@nicknisi/pi-turn-timer",
     "npm:@nicknisi/pi-session-name",
 ]

@@ -1,5 +1,5 @@
 {{- if and .agents.github.enabled (has .kind (list "home-mac" "home-server" "agent-linux")) -}}
-#!{{ includeTemplate "nix-profile" . }}/bin/python3 -I
+#!{{ includeTemplate "nix-profile" . }}/bin/python3 -I -S
 """Signs commits and tags with OpenBao's transit key nlopez-agent-git, whose
 private half never leaves OpenBao (homelab ACCESS.md). ~/.config/git/ssh-sign,
 git's gpg.ssh.program, sends it the signatures for that key.
@@ -105,7 +105,7 @@ def token_commands():
     any other repository."""
     sibling = pathlib.Path(__file__).resolve().parent / "bao-tailnet-token"
     if sibling.is_file():
-        yield [sys.executable, "-I", str(sibling)]
+        yield [sys.executable, "-I", "-S", str(sibling)]
     seen = set()
     for d in os.environ.get("PATH", "").split(os.pathsep):
         path = pathlib.Path(d) / "bao-tailnet-token"

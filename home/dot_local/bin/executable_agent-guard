@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -I -S
 """Single PreToolUse guard for agent tool calls.
 
 Shell commands are refused when they:
@@ -36,10 +36,24 @@ the reason on stderr blocks) and Antigravity (stdin {"hookEventName": "PreToolUs
 import json
 import os
 import re
-import shlex
 import sys
-import tempfile
 from collections.abc import Iterable, Iterator, Mapping
+
+
+def cache(fn):
+    """Memoize fn by its arguments for this process, like functools.cache."""
+    memo = {}
+
+    def wrapper(*args):
+        try:
+            return memo[args]
+        except KeyError:
+            value = fn(*args)
+            memo[args] = value
+            return value
+
+    wrapper.cache_clear = memo.clear
+    return wrapper
 
 
 class Ask(str):
@@ -485,6 +499,7 @@ def read_head_branch(gitdir: str) -> str | None:
     return first[len(prefix) :] if first.startswith(prefix) else None
 
 
+@cache
 def _existing_realpath(path: str) -> str | None:
     d = os.path.abspath(path)
     while not os.path.isdir(d):
@@ -496,16 +511,19 @@ def _existing_realpath(path: str) -> str | None:
 
 
 # Repos under these are throwaway clones that no other session or person works in.
-SCRATCH_ROOTS = tuple({os.path.realpath(d) for d in ("/tmp", "/var/tmp", tempfile.gettempdir()) if os.path.isdir(d)})
+_TEMP = os.environ.get("TMPDIR") or os.environ.get("TEMP") or os.environ.get("TMP") or "/tmp"
+SCRATCH_ROOTS = tuple({os.path.realpath(d) for d in ("/tmp", "/var/tmp", _TEMP) if os.path.isdir(d)})
 # Points git at a repo other than the one in its directory.
 REPO_OVERRIDE = re.compile(r"--git-dir\b|--work-tree\b|\bGIT_(?:DIR|WORK_TREE)\b")
 
 
+@cache
 def is_scratch(path: str) -> bool:
     real = os.path.realpath(path)
     return any(real.startswith(root + os.sep) for root in SCRATCH_ROOTS)
 
 
+@cache
 def main_checkout_root(path: str) -> str | None:
     """Return the main checkout root containing path, or None if in a linked worktree, a scratch repo or outside git."""
     if is_scratch(path):
@@ -536,6 +554,7 @@ def main_checkout_message(top: str) -> str:
     return WORKSPACE_REASON.format(top=top, setup=setup)
 
 
+@cache
 def linked_worktree_info(path: str) -> tuple[str, str, str | None] | None:
     """Return (worktree_root, common_gitdir, branch) if path is in a linked worktree, else None."""
     d = _existing_realpath(path)
@@ -869,11 +888,13 @@ def jj_block(words: list[str], cwd: str | None, env: Mapping[str, str] | None = 
 
 # `$(mktemp -d)` stands for a directory of its own under the temp directory.
 MKTEMP = re.compile(r"\$\(\s*mktemp\s+-d\s*\)")
-MKTEMP_DIR = os.path.join(tempfile.gettempdir(), "agent-guard-mktemp").replace("\\", "/")
+MKTEMP_DIR = os.path.join(_TEMP, "agent-guard-mktemp").replace("\\", "/")
 
 
-def simple_commands(command: str, cwd: str) -> Iterator[tuple[list[str], str | None, dict[str, str]]]:
-    """(words, directory, shell variables) for each simple command; directory is None once a cd target is unknown."""
+@cache
+def _simple_commands(command: str, cwd: str) -> list[tuple[list[str], str | None, dict[str, str]]]:
+    import shlex
+
     cleaned = MKTEMP.sub(lambda _: MKTEMP_DIR, strip_heredocs(command)).replace("\n", " ; ")
     lexer = shlex.shlex(cleaned, posix=True, punctuation_chars=True)
     # Shell comments start only at a word boundary; shlex's default would drop everything after $#.
@@ -882,7 +903,7 @@ def simple_commands(command: str, cwd: str) -> Iterator[tuple[list[str], str | N
     try:
         tokens = list(lexer)
     except ValueError:
-        return
+        return []
 
     cwd_stack: list[tuple[str | None, dict[str, str]]] = []
     segments: list[list[str] | str] = []
@@ -905,6 +926,7 @@ def simple_commands(command: str, cwd: str) -> Iterator[tuple[list[str], str | N
     # Shell variables assigned earlier in the command; cwd is None once a cd target is unknown.
     env: dict[str, str] = dict(os.environ)
     here: str | None = cwd
+    result: list[tuple[list[str], str | None, dict[str, str]]] = []
     for item in segments:
         if item == "(":
             cwd_stack.append((here, dict(env)))
@@ -935,7 +957,13 @@ def simple_commands(command: str, cwd: str) -> Iterator[tuple[list[str], str | N
                 target = words[2] if words[1] == "--" and len(words) > 2 else words[1]
                 here = resolve(here, target, env)
         else:
-            yield words, here, env
+            result.append((words, here, dict(env)))
+    return result
+
+
+def simple_commands(command: str, cwd: str) -> Iterator[tuple[list[str], str | None, dict[str, str]]]:
+    """(words, directory, shell variables) for each simple command; directory is None once a cd target is unknown."""
+    yield from _simple_commands(command, cwd)
 
 
 def bash_block(command: str, cwd: str) -> str | None:
@@ -1073,6 +1101,7 @@ HOME_UNMANAGED = (
 HOME_REDIRECT = re.compile(r"""(?:>>?|\btee\s+(?:-a\s+)?)\s*['"]?(?:~|\$HOME|\$\{HOME\})/(\.[^\s'";|&)]+)""")
 
 
+@cache
 def chezmoi_checkout(path: str) -> str | None:
     """The root of the checkout holding path when it is a chezmoi source repo (has .chezmoiroot)."""
     d = _existing_realpath(path)
@@ -1206,6 +1235,8 @@ def home_target(path: str) -> str | None:
 
 
 def home_redirect_block(command: str, cwd: str) -> str | None:
+    if ">" not in command and "tee" not in command:
+        return None
     if not chezmoi_checkout(cwd):
         return None
     for m in HOME_REDIRECT.finditer(command):
@@ -1290,18 +1321,33 @@ def edit_block(args: dict, cwd: str) -> str | None:
     return aws_profile_edit_block(path, added)
 
 
+# Commands without any of these words or operators cannot trip a shell check.
+SHELL_RELEVANT = re.compile(
+    r"git|jj|gh|chezmoi|brew|npm|pnpm|yarn|bun|mise|nix|uv|claude|wt|worktree|"
+    r"AWS_|--profile|>|tee|--no-|gpgsign|hooksPath|GIT_|JJ_|hook\.|merge_|"
+    r"trash|rm|mv|rmdir|remove-item|ri|rd|del|erase"
+)
+
+
 def shell_block(command: str, cwd: str) -> str | None:
+    if not SHELL_RELEVANT.search(command):
+        return None
     stripped = strip_messages(command)
-    return strictest(
-        (
-            bypass_block(stripped),
-            stage_block(stripped, command, cwd),
-            branch_block(stripped, command, cwd),
-            bash_block(command, cwd),
-            home_redirect_block(stripped, cwd),
-            aws_profile_bash_block(stripped),
-        )
-    )
+    ask = None
+    for check in (
+        lambda: bypass_block(stripped),
+        lambda: stage_block(stripped, command, cwd),
+        lambda: branch_block(stripped, command, cwd),
+        lambda: bash_block(command, cwd),
+        lambda: home_redirect_block(stripped, cwd),
+        lambda: aws_profile_bash_block(stripped),
+    ):
+        reason = check()
+        if reason and not isinstance(reason, Ask):
+            return reason
+        if reason and ask is None:
+            ask = reason
+    return ask
 
 
 def main() -> None:

@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -I -S
 """Antigravity's SessionStart hook that injects Rex terminal session context.
 
 It prints the injectSteps systemMessage Antigravity reads, carrying Rex's

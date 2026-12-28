@@ -12,5 +12,3 @@ claude:
     repo: Moishe/claude-cache-miss-detector
   - name: claude-md-management@claude-plugins-official
     repo: anthropics/claude-plugins-official
-  - name: pstack@cursor-plugins
-    repo: cursor/plugins

@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -I -S
 """Antigravity hook that tells Rex how to resume the conversation (Program Resume).
 
 Rex has no built-in rule for agy, and agy doesn't report itself. This hook runs

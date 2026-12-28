@@ -20,7 +20,10 @@
  * Adapted from https://github.com/dolphin278/freehand-ports (MIT, Copyright (c) 2026 Boris Egorov) and
  * https://github.com/vladsh18/claude-freehand (MIT).
  */
-import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { closeSync, fstatSync, openSync, readFileSync, readSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 /** Dollars per million tokens. A cache write costs 1.25 times the input for 5 minutes, twice for 1 hour. */
 type Price = { readonly input: number; readonly output: number; readonly cacheRead: number };
@@ -79,9 +82,62 @@ const priceOf = (model: string): Price | undefined =>
 
 /** Usage totals of a session transcript, from the time `since` on. */
 function readStats(transcriptPath: string, now: number, since: number): Stats {
-  const byId = new Map<string, Message>();
+  const key = createHash("sha256").update(`${transcriptPath}\0${since}`).digest("hex").slice(0, 32);
+  const cachePath = join(tmpdir(), `claude-freehand-meter-${key}.json`);
+  let offset = 0;
   let first = Number.NaN;
-  for (const line of readFileSync(transcriptPath, "utf8").split("\n")) {
+  const byId = new Map<string, Message>();
+  const models = new Map<string, string>();
+  try {
+    const cached = JSON.parse(readFileSync(cachePath, "utf8")) as {
+      offset?: unknown;
+      first?: unknown;
+      byId?: Record<string, { usage?: unknown; model?: unknown }>;
+    };
+    if (typeof cached.offset === "number" && Number.isFinite(cached.offset) && cached.offset >= 0) {
+      offset = cached.offset;
+    }
+    if (typeof cached.first === "number" && Number.isFinite(cached.first)) first = cached.first;
+    for (const [id, entry] of Object.entries(cached.byId ?? {})) {
+      if (typeof entry?.usage !== "object" || entry.usage === null) continue;
+      const model = String(entry.model ?? "");
+      byId.set(id, { usage: entry.usage as Usage, price: priceOf(model) });
+      models.set(id, model);
+    }
+  } catch {
+    // No usable cache: read the whole transcript.
+  }
+
+  let fd: number;
+  try {
+    fd = openSync(transcriptPath, "r");
+  } catch {
+    return { turns: 0, input: 0, cached: 0, output: 0, cost: 0, again: 0, priced: true, minutes: 0 };
+  }
+  let chunk = "";
+  try {
+    const { size } = fstatSync(fd);
+    if (size < offset) {
+      offset = 0;
+      first = Number.NaN;
+      byId.clear();
+      models.clear();
+    }
+    if (size > offset) {
+      const buffer = Buffer.allocUnsafe(size - offset);
+      const bytesRead = readSync(fd, buffer, 0, buffer.length, offset);
+      const data = buffer.subarray(0, bytesRead);
+      const lastNewline = data.lastIndexOf(0x0a);
+      if (lastNewline >= 0) {
+        chunk = data.subarray(0, lastNewline + 1).toString("utf8");
+        offset += lastNewline + 1;
+      }
+    }
+  } finally {
+    closeSync(fd);
+  }
+
+  for (const line of chunk.split("\n")) {
     if (line === "") continue;
     let e: unknown;
     try {
@@ -98,8 +154,20 @@ function readStats(transcriptPath: string, now: number, since: number): Stats {
     const id = String(get(msg, "id") ?? "");
     const usage = get(msg, "usage");
     if (id === "" || usage === undefined) continue;
+    const model = String(get(msg, "model") ?? "");
     // Later lines of the same message carry the final output count.
-    byId.set(id, { usage: parseUsage(usage), price: priceOf(String(get(msg, "model") ?? "")) });
+    byId.set(id, { usage: parseUsage(usage), price: priceOf(model) });
+    models.set(id, model);
+  }
+
+  try {
+    const cachedById: Record<string, { usage: Usage; model: string }> = {};
+    for (const [id, message] of byId) {
+      cachedById[id] = { usage: message.usage, model: models.get(id) ?? "" };
+    }
+    writeFileSync(cachePath, JSON.stringify({ offset, first: Number.isNaN(first) ? null : first, byId: cachedById }));
+  } catch {
+    // A cache write failure only costs a full read next time.
   }
   let input = 0;
   let cached = 0;

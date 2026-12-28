@@ -9,14 +9,18 @@ const MAC_APP_REX = join(
   "Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex",
 );
 
+let cachedRex: string | undefined;
+
 async function runRex(pi: ExtensionAPI, cwd: string, args: string[]): Promise<string> {
-  const candidates = ["rex"];
-  if (process.platform === "darwin" && existsSync(MAC_APP_REX)) {
-    candidates.push(MAC_APP_REX);
-  }
+  const candidates = cachedRex
+    ? [cachedRex]
+    : process.platform === "darwin" && existsSync(MAC_APP_REX)
+      ? ["rex", MAC_APP_REX]
+      : ["rex"];
   for (const cmd of candidates) {
     try {
       const res = await pi.exec(cmd, args, { cwd, timeout: REX_TIMEOUT_MS });
+      cachedRex = cmd;
       if (res.code === 0) return res.stdout.trim();
       return "";
     } catch {
@@ -149,6 +153,7 @@ export default function rexExtension(pi: ExtensionAPI) {
   if (!process.env.REX_SESSION && !process.env.REX_BLOCK) return;
 
   let sessionContext: string | undefined;
+  let sessionContextPromise: Promise<string> | undefined;
   let nameTab: ReturnType<typeof createTabNamer> | undefined;
   /** Whether the Rex session's one naming attempt is waiting for a prompt, then for a name. */
   let sessionNaming: "prompt" | "name" | "done" = "done";
@@ -161,23 +166,32 @@ export default function rexExtension(pi: ExtensionAPI) {
     void nameRexSession(pi, cwd, name);
   };
 
-  const loadSessionContext = async (cwd: string): Promise<string> => {
+  const loadSessionContext = (cwd: string): Promise<string> => {
+    if (sessionContextPromise) return sessionContextPromise;
     // This extension names the session, so the agent isn't told to.
-    sessionContext = withoutSetupAdvice(
-      await runRex(pi, cwd, ["__internal", "session-start", "--agent", "pi", "--feature-session-naming=false"]),
-    );
-    return sessionContext;
+    sessionContextPromise = runRex(pi, cwd, [
+      "__internal",
+      "session-start",
+      "--agent",
+      "pi",
+      "--feature-session-naming=false",
+    ]).then((text) => {
+      sessionContext = withoutSetupAdvice(text);
+      return sessionContext;
+    });
+    return sessionContextPromise;
   };
 
-  pi.on("session_start", async (_event, ctx: ExtensionContext) => {
+  pi.on("session_start", (_event, ctx: ExtensionContext) => {
     sessionContext = undefined;
+    sessionContextPromise = undefined;
     if (ctx.mode === "tui") {
       nameTab = createTabNamer(pi, ctx.cwd);
       sessionNaming = "prompt";
       const name = pi.getSessionName();
       if (name) void nameTab(name);
     }
-    await loadSessionContext(ctx.cwd);
+    void loadSessionContext(ctx.cwd);
   });
 
   // Fires for names from pi-session-name (configs/session-name.json) and /name.

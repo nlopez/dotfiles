@@ -1,5 +1,5 @@
 {{- if and .agents.github.enabled (has .kind (list "home-mac" "home-server" "agent-linux")) -}}
-#!{{ includeTemplate "nix-profile" . }}/bin/python3 -I
+#!{{ includeTemplate "nix-profile" . }}/bin/python3 -I -S
 """Print an OpenBao token for this tailnet node, with the agent policy.
 
 These dotfiles are its source for every home machine that runs coding agents,
@@ -19,10 +19,8 @@ AGENT_BROKER_URL overrides the broker, BAO_TAILNET_ROLE the role.
 """
 import json
 import os
-import subprocess
 import sys
 import time
-import urllib.request
 
 {{ template "agent-broker.py" }}
 
@@ -38,11 +36,15 @@ def die(msg):
 
 
 def broker_jwt():
+    import urllib.request
+
     req = urllib.request.Request(f"{BROKER}/v1/token/openbao", data=b"", method="POST")
     return broker_json(req, die)["token"]
 
 
 def login(jwt):
+    import subprocess
+
     env = {k: v for k, v in os.environ.items() if k != "BAO_TOKEN"}
     try:
         out = subprocess.run(
