@@ -8,6 +8,39 @@ Guidelines for AI coding agents working in this `chezmoi` dotfiles repository.
 - Edit files here (or via `chezmoi` source conventions), then verify with dry runs and diffs before applying.
 - Keep configurations portable across machines unless explicitly scoped by OS, architecture, or machine role.
 
+## Workflow: Parallel Workspaces, One Integration
+
+Agents work at the same time in separate `jj` workspaces. Finished work meets on the local `main`, is
+applied to `~` once as a whole, and is pushed only after the user confirms it works. No PRs.
+
+`just` lists the commands. Without `just`, run `scripts/dotfiles.sh <command>` with the same arguments.
+
+**Each agent, in its own workspace:**
+
+1. `just start <slot>` creates `../chezmoi-ws-agent-<slot>` from `main` (this repo's name for the
+   workspace). Already in a workspace? Work there. Run every later command from inside it.
+2. Edit, then `jj describe -m "<msg>"`. `just check` rebases onto `main` and validates.
+3. `just handoff <task>` checks again and sets the bookmark `agent/<slot>/<task>`. **Stop here** and report.
+
+**The integrator, one session, only when the user asks:**
+
+1. `just integrate [<slot>...]` stacks the handoffs on the local `main`. Conflicting ones stay out and are named.
+2. `just apply` validates `main` and writes it, alone, to `~`. (`just try` runs steps 1 and 2.)
+3. **Wait for the user to confirm `~` works**, then `just push`. It refuses any `main` that `~` doesn't hold.
+   It prompts; use `just --yes push` only after that confirmation.
+4. `just clean` removes the workspaces whose handoffs are all pushed.
+
+**Rules:**
+
+- Only `integrate` moves `main` and only `push` pushes it. Never use `jj git push` or `jj bookmark set main`.
+- Fix an integrated change with a new change and handoff; don't rewrite commits already on `main`.
+- Left out for conflicts: resolve in your workspace (edit, `jj squash`), then hand off again.
+- `just preview` tries one workspace in `~` early. It is optional, refused while `main` waits for its push,
+  and dropped by the next `just apply`.
+- If `jj` calls your workspace stale, copy unsaved edits elsewhere **before** `jj workspace update-stale`,
+  which takes them out of your files.
+- Never edit, abort, or run `jj` in another session's workspace. `just status` shows who has what.
+
 ## Chezmoi Naming & Attribute Conventions
 
 - Prefixes & suffixes (order matters):
@@ -39,17 +72,14 @@ Guidelines for AI coding agents working in this `chezmoi` dotfiles repository.
 
 ## Verification Workflow
 
-Run these checks before finishing a task:
+`just check` runs these on your workspace: `pre-commit` on the changed files, a Nix profile build when
+packages change, and `chezmoi diff`, which renders every template.
 
-1. Check source & template validity:
-   `chezmoi doctor`
-2. Preview rendered changes without touching `$HOME`:
-   `chezmoi diff`
-3. Verify target state safely:
-   `chezmoi apply --dry-run --verbose`
-4. Inspect git status for unintended generated artifacts or leaked secrets.
+By hand, pass `-S <workspace>` to `chezmoi`; without it, `chezmoi` reads the main checkout.
+Check `jj status` for unintended generated artifacts or leaked secrets.
 
-Do **not** run `chezmoi apply` (without `--dry-run`) or mutate external accounts/vaults unless explicitly asked.
+Do **not** run raw `chezmoi apply` (without `--dry-run`) or mutate external accounts/vaults unless explicitly
+asked. `~` is written through `just apply` and `just preview`.
 
 ## What Not to Touch
 

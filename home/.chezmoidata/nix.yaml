@@ -54,6 +54,7 @@ nix:
     - hyperfine
     - jq
     - jujutsu
+    - just
     - k9s
     - kubectl
     - kubectx

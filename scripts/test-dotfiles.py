@@ -199,18 +199,15 @@ def index(log: str, needle: str) -> int:
 
 
 @scenario
-def start_up_to_date(f: Fixture, expect):
+def start_leaves_home_alone(f: Fixture, expect):
+    f.upstream_commit("home/dot_new")
     r = f.run("start", "new")
     wt = f.wts / "main-ws-agent-new"
     expect(r.returncode == 0, f"start should succeed: {r.stderr}")
     expect((wt / ".jj/repo").is_file(), "should create a jj workspace")
-    expect(
-        git("status", "-sb", cwd=f.main) == "## main...origin/main", "should leave the main checkout on a clean main"
-    )
     expect(git("rev-parse", "HEAD", cwd=wt) == git("rev-parse", "main", cwd=f.origin), "should base it on origin/main")
-    expect(sh(wt) in r.stdout and "new" in r.stdout, f"should print the workspace: {r.stdout}")
-    log = f.calls()
-    expect("update" not in log and " apply" not in log, f"nothing to pull or apply: {log}")
+    expect(sh(wt) in r.stdout, f"should print the workspace: {r.stdout}")
+    expect("chezmoi" not in f.calls(), f"start should not render or write ~: {f.calls()}")
     r = f.run("start", "new")
     expect(r.returncode == 1 and "already exists" in r.stderr, f"an existing workspace should stop: {r.stderr}")
     f.wts.joinpath("main-ws-agent-other").mkdir(parents=True)
@@ -222,68 +219,44 @@ def start_up_to_date(f: Fixture, expect):
 
 
 @scenario
-def start_pulls_origin_main(f: Fixture, expect):
-    f.upstream_commit("home/dot_new")
-    f.status.write_text(PENDING, newline="\n")
-    r = f.run("start", "new")
-    expect(r.returncode == 0, f"start should succeed: {r.stderr}")
-    log = f.calls()
-    expect("chezmoi-fast apply --no-tty" in log, f"should apply with chezmoi-fast: {log}")
-    expect(git("rev-parse", "main", cwd=f.main) == git("rev-parse", "main", cwd=f.origin), "main should match origin")
-    expect(
-        git("rev-parse", "HEAD", cwd=f.wts / "main-ws-agent-new") == git("rev-parse", "main", cwd=f.origin), "new base"
-    )
-
-
-@scenario
-def start_secrets_use_plain_chezmoi(f: Fixture, expect):
+def sync_secrets_use_plain_chezmoi(f: Fixture, expect):
     f.status.write_text(PENDING, newline="\n")
     f.upstream_commit("home/secret.age")
-    r = f.run("start", "a")
+    r = f.run("sync")
     expect(r.returncode == 0 and "chezmoi apply --no-tty" in f.calls(), f"a .age file: {f.calls()}")
     f.reset_calls()
     f.upstream_commit("home/dot_netrc.tmpl", '{{ onepasswordRead "op://v/i/f" }}\n')
-    r = f.run("start", "b")
+    r = f.run("sync")
     expect(r.returncode == 0 and "chezmoi apply --no-tty" in f.calls(), f"a 1Password read: {f.calls()}")
 
 
 @scenario
-def start_refuses_dirty_main(f: Fixture, expect):
+def sync_refuses_dirty_or_ahead_main(f: Fixture, expect):
     (f.main / "home/dot_zshrc").write_text("changed\n")
-    r = f.run("start", "new")
+    r = f.run("sync")
     expect(r.returncode == 1 and "uncommitted" in r.stderr, f"a dirty main should stop: {r.stderr}")
-    expect(not f.wts.exists() and not f.has_branch("new"), "no workspace")
-
-
-@scenario
-def start_refuses_main_ahead(f: Fixture, expect):
+    git("checkout", "--", ".", cwd=f.main)
     commit(f.main, "home/dot_local")
-    r = f.run("start", "new")
-    expect(r.returncode == 1 and "not on origin/main" in r.stderr, f"local commits on main should stop: {r.stderr}")
-    expect(not f.wts.exists(), "no workspace")
+    for args in (("sync",), ("preview", sh(f.wt))):
+        r = f.run(*args)
+        expect(r.returncode == 1 and "not pushed yet" in r.stderr, f"{args[0]} should stop: {r.stderr}")
+    expect(" apply" not in f.calls(), f"nothing applied: {f.calls()}")
 
 
 @scenario
-def start_drift(f: Fixture, expect):
+def sync_drift(f: Fixture, expect):
     f.upstream_commit("home/dot_new")
     f.status.write_text("MM /h/.claude.json\nMM /h/.zshrc\n", newline="\n")
-    r = f.run("start", "new")
+    r = f.run("sync")
     expect(
         r.returncode == 1 and "MM /h/.zshrc" in r.stderr and ".claude.json" not in r.stderr,
         f"only the changed plain target should stop: {r.stderr}",
     )
-    expect("update" not in f.calls() and not f.wts.exists(), f"nothing pulled: {f.calls()}")
+    expect(" apply" not in f.calls(), f"nothing applied: {f.calls()}")
     # A modify_ target alone doesn't stop it; ~ differing from an up-to-date main gets applied.
     f.status.write_text("MM /h/.claude.json\n M /h/.gitconfig\n", newline="\n")
-    r = f.run("start", "new")
-    expect(r.returncode == 0 and (f.wts / "main-ws-agent-new").is_dir(), f"start should succeed: {r.stderr}")
-    f.reset_calls()
-    f.status.write_text(" M /h/.gitconfig\n", newline="\n")
-    git("fetch", "--quiet", cwd=f.main)
     r = f.run("sync")
-    expect(r.returncode == 0, f"sync should succeed: {r.stderr}")
-    log = f.calls()
-    expect("chezmoi-fast apply --no-tty" in log and "update" not in log, f"current main: apply only: {log}")
+    expect(r.returncode == 0 and "chezmoi-fast apply --no-tty" in f.calls(), f"sync should apply: {r.stderr}")
 
 
 @scenario
@@ -307,7 +280,7 @@ def apply_uncommitted(f: Fixture, expect):
     (f.wt / "home/dot_new").write_text("new\n")
     git("add", "home/dot_zshrc", cwd=f.wt)
     (f.wt / "home/dot_zshrc").write_text("edited again\n")
-    r = f.run("apply", sh(f.wt))
+    r = f.run("preview", sh(f.wt))
     expect(r.returncode == 0, f"apply should succeed with staged, unstaged, and untracked edits: {r.stderr}")
     log = f.calls()
     want = f"chezmoi-fast -S {sh(f.tree)} apply --no-tty"
@@ -329,7 +302,7 @@ def apply_uncommitted(f: Fixture, expect):
     # Defaults to the checkout holding the script.
     f.reset_calls()
     r = subprocess.run(
-        ["bash", str(f.wt / "scripts/dotfiles.sh"), "apply"], cwd=f.tmp, env=f.env, text=True, capture_output=True
+        ["bash", str(f.wt / "scripts/dotfiles.sh"), "preview"], cwd=f.tmp, env=f.env, text=True, capture_output=True
     )
     expect(r.returncode == 0 and want in f.calls(), f"apply with no argument applies its own checkout: {r.stderr}")
 
@@ -337,7 +310,7 @@ def apply_uncommitted(f: Fixture, expect):
 @scenario
 def apply_secrets_use_plain_chezmoi(f: Fixture, expect):
     (f.wt / "home/dot_netrc.tmpl").write_text('{{ onepasswordRead "op://v/i/f" }}\n')
-    r = f.run("apply", sh(f.wt))
+    r = f.run("preview", sh(f.wt))
     expect(
         r.returncode == 0 and f"chezmoi -S {sh(f.tree)} apply --no-tty" in f.calls(),
         f"untracked 1Password: {f.calls()}",
@@ -345,17 +318,17 @@ def apply_secrets_use_plain_chezmoi(f: Fixture, expect):
     (f.wt / "home/dot_netrc.tmpl").unlink()
     f.reset_calls()
     (f.wt / "home/dot_zshrc").write_text('{{ onepasswordRead "op://v/i/f" }}\n')
-    r = f.run("apply", sh(f.wt))
+    r = f.run("preview", sh(f.wt))
     expect(
         r.returncode == 0 and f"chezmoi -S {sh(f.tree)} apply --no-tty" in f.calls(), f"tracked 1Password: {f.calls()}"
     )
     git("checkout", "--", "home/dot_zshrc", cwd=f.wt)
     f.reset_calls()
     (f.wt / "home/key.age").write_text("x\n")
-    r = f.run("apply", sh(f.wt))
+    r = f.run("preview", sh(f.wt))
     expect(r.returncode == 0 and f"chezmoi -S {sh(f.tree)} apply --no-tty" in f.calls(), f"untracked .age: {f.calls()}")
     f.reset_calls()
-    r = f.run("apply", sh(f.wt))
+    r = f.run("preview", sh(f.wt))
     expect(
         r.returncode == 0 and f"chezmoi-fast -S {sh(f.tree)} apply --no-tty" in f.calls(),
         f"re-applying unchanged secrets needs no 1Password: {f.calls()}",
@@ -364,11 +337,11 @@ def apply_secrets_use_plain_chezmoi(f: Fixture, expect):
 
 @scenario
 def apply_init_for_config_template(f: Fixture, expect):
-    r = f.run("apply", sh(f.wt))
+    r = f.run("preview", sh(f.wt))
     expect(r.returncode == 0 and "--init" not in f.calls(), f"no --init without a config change: {f.calls()}")
     f.reset_calls()
     (f.wt / "home/.chezmoi.toml.tmpl").write_text("[data]\n")
-    r = f.run("apply", sh(f.wt))
+    r = f.run("preview", sh(f.wt))
     expect(r.returncode == 0, f"apply should succeed: {r.stderr}")
     expect(
         f"chezmoi -S {sh(f.tree)} apply --init --no-tty" in f.calls(),
@@ -387,20 +360,20 @@ def apply_init_for_config_template(f: Fixture, expect):
 def apply_nix_builds(f: Fixture, expect):
     (f.wt / "home/.chezmoidata").mkdir()
     (f.wt / "home/.chezmoidata/nix.yaml").write_text("x: 1\n")
-    r = f.run("apply", sh(f.wt))
+    r = f.run("preview", sh(f.wt))
     expect(r.returncode == 0 and "verify-dotfiles nix-build" in f.calls(), f"nix changes build: {f.calls()}")
 
 
 @scenario
 def apply_refusals(f: Fixture, expect):
-    r = f.run("apply", sh(f.main))
+    r = f.run("preview", sh(f.main))
     expect(
         r.returncode == 1 and "not a jj workspace or linked worktree" in r.stderr,
         f"main checkout should stop: {r.stderr}",
     )
     # A conflict fails chezmoi apply; the status render runs only then, to name it.
     f.status.write_text("MM /h/.claude.json\nMM /h/.zshrc\n", newline="\n")
-    r = f.run("apply", sh(f.wt), APPLY_FAILS="1")
+    r = f.run("preview", sh(f.wt), APPLY_FAILS="1")
     expect(
         r.returncode == 1 and "MM /h/.zshrc" in r.stderr and ".claude.json" not in r.stderr,
         f"only the changed plain target should be named: {r.stderr}",
@@ -408,14 +381,14 @@ def apply_refusals(f: Fixture, expect):
     expect(f"{sh(f.tree)} status" in f.calls(), f"a failed apply checks for conflicts: {f.calls()}")
     expect(f.applied() == [] and not f.lock.exists(), f"a failed apply records nothing: {f.applied()}")
     f.status.write_text("MM /h/.claude.json\n", newline="\n")
-    r = f.run("apply", sh(f.wt), APPLY_FAILS="1")
+    r = f.run("preview", sh(f.wt), APPLY_FAILS="1")
     expect(r.returncode == 1 and "apply failed" in r.stderr, f"a failure without a conflict says so: {r.stderr}")
     f.reset_calls()
-    r = f.run("apply", sh(f.wt))
+    r = f.run("preview", sh(f.wt))
     expect(r.returncode == 0, f"a changed modify_ target should not stop apply: {r.stderr}")
     expect(" status" not in f.calls(), f"a successful apply renders once: {f.calls()}")
     f.reset_calls()
-    r = f.run("apply", sh(f.wt), PRE_COMMIT_FAILS="1")
+    r = f.run("preview", sh(f.wt), PRE_COMMIT_FAILS="1")
     expect(r.returncode == 1 and "pre-commit failed" in r.stderr, f"failed pre-commit should stop: {r.stderr}")
     expect(" apply" not in f.calls(), f"nothing applied: {f.calls()}")
 
@@ -441,55 +414,19 @@ def check_validates_only(f: Fixture, expect):
 
 
 @scenario
-def land_rebases_and_folds_fixups(f: Fixture, expect):
+def check_rebases_and_folds_fixups(f: Fixture, expect):
     commit(f.wt, "home/dot_b")
     commit(f.wt, "home/dot_d")
     (f.wt / "home/dot_b").write_text("y\n")
     git("commit", "--quiet", "--all", "--fixup", "HEAD~1", cwd=f.wt)
-    (f.wt / "dirty").write_text("x")
-    r = f.run("land", sh(f.wt))
-    expect(r.returncode == 1 and "commit or drop" in r.stderr, f"a dirty tree should stop: {r.stderr}")
-    (f.wt / "dirty").unlink()
     f.upstream_commit("home/dot_c")
-    f.status.write_text(PENDING, newline="\n")
-    r = f.run("land", sh(f.wt))
-    expect(r.returncode == 0, f"land should succeed: {r.stderr}")
-    subjects = git("log", "--format=%s", "main", cwd=f.origin).splitlines()
+    expect(f.run("sync").returncode == 0, "sync should succeed")
+    r = f.run("check", sh(f.wt))
+    expect(r.returncode == 0, f"check should succeed: {r.stderr}")
+    subjects = git("log", "--format=%s", "feat", cwd=f.main).splitlines()
     expect(subjects == ["home/dot_d", "home/dot_b", "home/dot_c", "a"], f"rebased, fixup folded: {subjects}")
-    expect(git("show", "main~1:home/dot_b", cwd=f.origin) == "y", "the fixup's change should land in dot_b")
-    expect("chezmoi-fast apply --no-tty" in f.calls(), f"should apply with chezmoi-fast: {f.calls()}")
-    expect(git("rev-parse", "main", cwd=f.main) == git("rev-parse", "main", cwd=f.origin), "main pulled")
-    expect(not f.wt.exists() and not f.has_branch("feat"), "should remove the worktree and branch")
-
-
-@scenario
-def land_secrets_from_inside_worktree(f: Fixture, expect):
-    commit(f.wt, "home/secret.age")
-    f.status.write_text(PENDING, newline="\n")
-    r = f.run("land", sh(f.wt), cwd=f.wt)
-    expect(r.returncode == 0, f"land should succeed: {r.stderr}")
-    expect("chezmoi apply --no-tty" in f.calls(), f"secret changes use plain chezmoi: {f.calls()}")
-    expect(
-        f.wt.exists() and f"git -C {sh(f.main)} worktree remove {sh(f.wt)}" in r.stdout,
-        f"cwd inside the worktree: print, don't remove: {r.stdout}",
-    )
-
-
-@scenario
-def land_leaves_launcher_worktree(f: Fixture, expect):
-    commit(f.wt, "home/dot_b")
-    for reason in ("claude session wt (pid 1 start 2)",):
-        git("worktree", "lock", "--reason", reason, sh(f.wt), cwd=f.main)
-        for cwd in (f.tmp, f.wt):
-            r = f.run("land", sh(f.wt), cwd=cwd)
-            expect(r.returncode == 0, f"land from {cwd} should succeed: {r.stderr}")
-            expect(
-                f.wt.exists() and "launcher cleans up" in r.stdout and "worktree remove" not in r.stdout,
-                f"a session launcher's worktree is the launcher's to clean up ({reason}, cwd {cwd}): {r.stdout}",
-            )
-            commit(f.wt, f"home/dot_{len(reason)}_{cwd.name}")
-        git("worktree", "unlock", sh(f.wt), cwd=f.main)
-    expect(f.has_branch("feat"), "should keep the branch")
+    r = f.run("handoff", "task", sh(f.wt))
+    expect(r.returncode == 1 and "not an agent's jj workspace" in r.stderr, f"a git worktree can't: {r.stderr}")
 
 
 @scenario
@@ -497,24 +434,24 @@ def apply_merges_sessions(f: Fixture, expect):
     wt2 = f.add_worktree("feat2")
     (f.wt / "home/dot_a").write_text("a\n")
     commit(wt2, "home/dot_b", "b\n")
-    expect(f.run("apply", sh(f.wt)).returncode == 0, "apply wt should succeed")
-    r = f.run("apply", sh(wt2))
+    expect(f.run("preview", sh(f.wt)).returncode == 0, "apply wt should succeed")
+    r = f.run("preview", sh(wt2))
     expect(r.returncode == 0, f"apply wt2 should succeed alongside wt's: {r.stderr}")
     expect(f.tree_file("home/dot_a") == "a\n" and f.tree_file("home/dot_b") == "b\n", "~ should hold both applies")
     expect(f"feat ({sh(f.wt)})" in r.stdout and f"feat2 ({sh(wt2)})" in r.stdout, f"should list both: {r.stdout}")
     # Re-applying replaces only that worktree's apply.
     (f.wt / "home/dot_a").write_text("a2\n")
     (f.wt / "home/dot_zshrc").write_text("mine\n")
-    expect(f.run("apply", sh(f.wt)).returncode == 0, "re-apply wt should succeed")
+    expect(f.run("preview", sh(f.wt)).returncode == 0, "re-apply wt should succeed")
     expect(f.tree_file("home/dot_a") == "a2\n" and f.tree_file("home/dot_b") == "b\n", "wt's new edit, wt2's apply")
     # wt2's unapplied edits stay out of ~.
     (wt2 / "home/dot_wip").write_text("wip\n")
-    expect(f.run("apply", sh(f.wt)).returncode == 0, "re-apply wt should succeed")
+    expect(f.run("preview", sh(f.wt)).returncode == 0, "re-apply wt should succeed")
     expect(f.tree_file("home/dot_wip") is None, "another worktree's unapplied edits must stay out of ~")
     # Overlapping changes stop before writing ~ and keep wt2's last apply.
     (wt2 / "home/dot_zshrc").write_text("theirs\n")
     f.reset_calls()
-    r = f.run("apply", sh(wt2))
+    r = f.run("preview", sh(wt2))
     expect(
         r.returncode == 1 and "home/dot_zshrc" in r.stderr and f"feat ({sh(f.wt)})" in r.stderr,
         f"a conflict should name the file and the other apply: {r.stderr}",
@@ -524,36 +461,39 @@ def apply_merges_sessions(f: Fixture, expect):
     expect(f.tree_file("home/dot_zshrc") == "mine\n", "the merge ~ holds stays")
     # The apply of a branch no worktree has checked out drops out.
     git("worktree", "remove", "--force", sh(wt2), cwd=f.main)
-    r = f.run("apply", sh(f.wt))
-    expect(r.returncode == 0 and "dropped the apply of feat2" in r.stdout, f"should drop feat2: {r.stdout} {r.stderr}")
+    r = f.run("preview", sh(f.wt))
+    expect(
+        r.returncode == 0 and "dropped the preview of feat2" in r.stdout, f"should drop feat2: {r.stdout} {r.stderr}"
+    )
     expect(f.applied() == ["feat"] and f.tree_file("home/dot_b") is None, f"only wt's apply remains: {f.applied()}")
 
 
 @scenario
-def land_and_abort_keep_other_applies(f: Fixture, expect):
+def abort_keeps_other_previews(f: Fixture, expect):
     wt2 = f.add_worktree("feat2")
-    commit(f.wt, "home/dot_b")
+    (f.wt / "home/dot_b").write_text("b\n")
     (wt2 / "home/dot_c").write_text("c\n")
-    expect(f.run("apply", sh(f.wt)).returncode == 0, "apply wt should succeed")
-    expect(f.run("apply", sh(wt2)).returncode == 0, "apply wt2 should succeed")
-    r = f.run("land", sh(f.wt))
-    expect(r.returncode == 0, f"land should succeed while another worktree is applied: {r.stderr}")
-    expect(f.applied() == ["feat2"], f"land drops only its own apply: {f.applied()}")
-    expect(f.tree_file("home/dot_b") == "x\n" and f.tree_file("home/dot_c") == "c\n", "landed main plus wt2's apply")
-    expect(git("rev-parse", "main", cwd=f.main) == git("rev-parse", "main", cwd=f.origin), "main follows the push")
+    expect(f.run("preview", sh(f.wt)).returncode == 0, "preview wt should succeed")
+    expect(f.run("preview", sh(wt2)).returncode == 0, "preview wt2 should succeed")
+    r = f.run("abort", sh(f.wt))
+    expect(r.returncode == 0, f"abort should succeed while another worktree is previewed: {r.stderr}")
+    expect(f.applied() == ["feat2"], f"abort drops only its own preview: {f.applied()}")
+    expect(f.tree_file("home/dot_b") is None and f.tree_file("home/dot_c") == "c\n", "main plus wt2's preview")
     f.reset_calls()
     r = f.run("abort", sh(wt2))
     expect(r.returncode == 0, f"abort should succeed: {r.stderr}")
     expect("chezmoi-fast apply --init --no-tty" in f.calls(), f"~ goes back to main: {f.calls()}")
-    expect(f.applied() == [] and not f.tree.exists(), f"nothing left applied: {f.applied()}")
+    expect(f.applied() == [] and not f.tree.exists(), f"nothing left previewed: {f.applied()}")
     wt3 = f.add_worktree("feat3")
-    expect(f.run("apply", sh(wt3)).returncode == 0, "after abort, an apply starts afresh")
+    f.reset_calls()
+    r = f.run("abort", sh(wt3))
+    expect(r.returncode == 0 and "chezmoi-fast" not in f.calls(), f"never previewed: leave ~ alone: {f.calls()}")
 
 
 @scenario
 def sync_keeps_applies(f: Fixture, expect):
     (f.wt / "home/dot_mine").write_text("m\n")
-    expect(f.run("apply", sh(f.wt)).returncode == 0, "apply should succeed")
+    expect(f.run("preview", sh(f.wt)).returncode == 0, "apply should succeed")
     f.upstream_commit("home/dot_up")
     f.reset_calls()
     r = f.run("sync")
@@ -575,7 +515,7 @@ def apply_waits_for_the_lock(f: Fixture, expect):
     threading.Thread(target=holder.wait, daemon=True).start()
     f.lock.mkdir()
     (f.lock / "pid").write_text(f"{pid}\n", newline="\n")
-    r = f.run("apply", sh(f.wt))
+    r = f.run("preview", sh(f.wt))
     expect(r.returncode == 0, f"apply should succeed once the holder exits: {r.stderr}")
     expect(f"waiting for another dotfiles.sh run (pid {pid})" in r.stderr, f"should say it waits: {r.stderr}")
     expect(not f.lock.exists(), "should release the lock")
@@ -586,7 +526,7 @@ def abort_dirty_worktree(f: Fixture, expect):
     commit(f.wt, "home/dot_added")
     (f.wt / "home/dot_untracked").write_text("x\n")
     (f.wt / "home/dot_zshrc").write_text("edited\n")
-    expect(f.run("apply", sh(f.wt)).returncode == 0, "apply should succeed")
+    expect(f.run("preview", sh(f.wt)).returncode == 0, "apply should succeed")
     f.reset_calls()
     r = f.run("abort", sh(f.wt))
     expect(r.returncode == 0, f"abort should succeed on a dirty tree: {r.stderr}")
@@ -621,43 +561,134 @@ def abort_keeps_claude_and_cwd_worktree(f: Fixture, expect):
 
 
 @scenario
-def jj_apply_and_land(f: Fixture, expect):
-    ws = f.add_workspace("t1")
-    (f.wt / "home/dot_a").write_text("a\n")
-    expect(f.run("apply", sh(f.wt)).returncode == 0, "a git worktree's apply should succeed")
-    (ws / "home/dot_b").write_text("b\n")
-    r = f.run("apply", sh(ws))
-    expect(r.returncode == 0, f"apply should succeed: {r.stderr}")
-    expect(f.tree_file("home/dot_a") == "a\n" and f.tree_file("home/dot_b") == "b\n", "~ should hold both applies")
-    r = f.run("land", sh(ws))
+def parallel_handoffs_to_push(f: Fixture, expect):
+    one, two, three = (f.add_workspace(s) for s in ("one", "two", "three"))
+    (one / "home/dot_b").write_text("b\n")
+    r = f.run("handoff", "add-b", "one")
     expect(r.returncode == 1 and "describe these changes" in r.stderr, f"no description should stop: {r.stderr}")
-    f.jj("commit", "-m", "add b", cwd=ws)
-    f.upstream_commit("home/dot_c")
-    r = f.run("check", sh(ws))
-    expect(r.returncode == 0 and f.origin_head() == "home/dot_c", f"check should pass without pushing: {r.stderr}")
-    r = f.run("land", sh(ws))
-    expect(r.returncode == 0, f"land should succeed: {r.stderr}")
-    subjects = git("log", "--format=%s", "main", cwd=f.origin).splitlines()
-    expect(subjects == ["add b", "home/dot_c", "a"], f"should land without the empty @: {subjects}")
-    expect("gpgsig" in git("cat-file", "commit", "main", cwd=f.origin), "should sign the landed commit")
-    expect(f.applied() == ["feat"], f"should keep the worktree's apply only: {f.applied()}")
-    expect(git("status", "-sb", cwd=f.main) == "## main...origin/main", "main should follow origin/main")
-    expect(not ws.exists() and "main-ws-agent-t1" not in f.jj("workspace", "list", cwd=f.main), "should remove it")
+    for ws, slot, name in ((one, "one", "b"), (two, "two", "c"), (three, "three", "wip")):
+        (ws / f"home/dot_{name}").write_text(f"{name}\n")
+        f.jj("describe", "-m", f"add {name}", cwd=ws)
+        if slot != "three":
+            r = f.run("handoff", f"add-{name}", slot)
+            expect(r.returncode == 0, f"{slot} should hand off: {r.stderr}")
+    expect(git("rev-parse", "main", cwd=f.main) == git("rev-parse", "main", cwd=f.origin), "handoff leaves main alone")
+    r = f.run("status")
+    expect("agent/one/add-b" in r.stdout and "agent/two/add-c" in r.stdout, f"should list both: {r.stdout}")
+    # An edit made after the handoff survives integrate and stays out of it.
+    (one / "home/dot_later").write_text("later\n")
+    f.upstream_commit("home/dot_up")
+    f.reset_calls()
+    r = f.run("integrate")
+    expect(r.returncode == 0, f"integrate should succeed: {r.stderr}")
+    subjects = git("log", "--format=%s", "main", cwd=f.main).splitlines()
+    expect(
+        sorted(subjects[:2]) == ["add b", "add c"] and subjects[2:] == ["home/dot_up", "a"],
+        f"both handoffs over origin/main, one line: {subjects}",
+    )
+    expect("gpgsig" in git("cat-file", "commit", "main", cwd=f.main), "should sign the commits")
+    expect(git("status", "-sb", cwd=f.main) == "## main...origin/main [ahead 2]", "main checked out, clean")
+    expect(f.origin_head() == "home/dot_up" and " apply" not in f.calls(), "integrate writes neither origin nor ~")
+    expect((one / "home/dot_later").read_text() == "later\n", "should keep the later edit")
+    # The push waits for the apply.
+    r = f.run("push")
+    expect(r.returncode == 1 and "does not hold this main" in r.stderr, f"push before apply should stop: {r.stderr}")
+    r = f.run("apply", PRE_COMMIT_FAILS="1")
+    expect(r.returncode == 1 and " apply" not in f.calls(), f"failed hooks stop before ~: {f.calls()}")
+    r = f.run("apply", APPLY_FAILS="1")
+    expect(r.returncode == 1 and f.run("push").returncode == 1, "a failed apply can't be pushed")
+    f.reset_calls()
+    r = f.run("apply")
+    expect(r.returncode == 0 and "chezmoi-fast apply --no-tty" in f.calls(), f"apply: {r.stderr} {f.calls()}")
+    expect(f.calls().count(" apply ") == 1, f"one apply for both: {f.calls()}")
+    r = f.run("preview", "three")
+    expect(r.returncode == 1 and "reserved" in r.stderr, f"a preview would disturb the apply: {r.stderr}")
+    expect(f.run("start", "four").returncode == 0, "a new agent can start meanwhile")
+    r = f.run("push")
+    expect(r.returncode == 0, f"push should succeed: {r.stderr}")
+    expect(git("rev-parse", "main", cwd=f.main) == git("rev-parse", "main", cwd=f.origin), "origin gets that main")
+    r = f.run("clean")
+    expect(r.returncode == 0 and not two.exists(), f"clean should remove the finished workspace: {r.stdout} {r.stderr}")
+    expect(one.exists() and three.exists(), "keeps those with work not handed off")
+    expect((one / "home/dot_later").read_text() == "later\n", "should keep the later edit")
+    # The same workspace goes round again.
+    f.jj("describe", "-m", "add later", cwd=one)
+    r = f.run("handoff", "later", "one")
+    expect(r.returncode == 0, f"a second handoff should succeed: {r.stderr}")
+    for args in (("integrate", "one"), ("apply",), ("push",), ("clean",)):
+        r = f.run(*args)
+        expect(r.returncode == 0, f"second round, {args[0]}: {r.stderr}")
+    expect(f.origin_head() == "add later" and not one.exists(), "second round pushed and cleaned")
 
 
 @scenario
-def jj_conflicts_stop(f: Fixture, expect):
-    ws = f.add_workspace("t1")
-    (ws / "home/dot_zshrc").write_text("mine\n")
-    f.jj("describe", "-m", "mine", cwd=ws)
-    f.upstream_commit("home/dot_zshrc", "theirs\n")
-    for command in ("land", "apply"):
-        r = f.run(command, sh(ws))
-        expect(r.returncode == 1 and "have conflicts" in r.stderr, f"{command} should stop: {r.stderr}")
-    expect(f.origin_head() == "home/dot_zshrc" and f.applied() == [], "nothing pushed or applied")
-    (ws / "home/dot_zshrc").write_text("both\n")
-    r = f.run("land", sh(ws))
-    expect(r.returncode == 0 and f.origin_head() == "mine", f"land should succeed once resolved: {r.stderr}")
+def integrate_leaves_conflicts_out(f: Fixture, expect):
+    one, two, three = (f.add_workspace(s) for s in ("one", "two", "three"))
+    for ws, slot, name in ((one, "one", "zshrc"), (two, "two", "zshrc"), (three, "three", "c")):
+        (ws / f"home/dot_{name}").write_text(f"{slot}\n")
+        f.jj("describe", "-m", slot, cwd=ws)
+        r = f.run("handoff", "t", slot)
+        expect(r.returncode == 0, f"{slot} should hand off: {r.stderr}")
+    r = f.run("integrate", "nobody")
+    expect(r.returncode == 1 and "no handoff waiting" in r.stderr, f"an unknown slot should stop: {r.stderr}")
+    r = f.run("integrate", "one")
+    expect(r.returncode == 0, f"integrating one slot should succeed: {r.stderr}")
+    r = f.run("integrate")
+    expect(r.returncode == 1 and "agent/two/t: conflicts" in r.stderr, f"should name the conflict: {r.stderr}")
+    subjects = git("log", "--format=%s", "main", cwd=f.main).splitlines()
+    expect(subjects == ["three", "one", "a"], f"the others go in: {subjects}")
+    expect(not f.lock.exists(), "should release the lock")
+    # Resolved in its workspace, it goes in next time.
+    r = f.run("handoff", "t", "two")
+    expect(r.returncode == 1 and "have conflicts" in r.stderr, f"unresolved should stop: {r.stderr}")
+    (two / "home/dot_zshrc").write_text("both\n")
+    f.jj("squash", cwd=two)
+    r = f.run("handoff", "t", "two")
+    expect(r.returncode == 0, f"resolved should hand off: {r.stderr}")
+    r = f.run("integrate")
+    expect(r.returncode == 0, f"should integrate it: {r.stderr}")
+    expect(git("show", "main:home/dot_zshrc", cwd=f.main) == "both", "main should hold the resolution")
+
+
+@scenario
+def push_needs_a_fresh_apply(f: Fixture, expect):
+    ws = f.add_workspace("one")
+    (ws / "home/secret.age").write_text("s\n")
+    f.jj("describe", "-m", "one", cwd=ws)
+    expect(f.run("preview", "one").returncode == 0, "preview should succeed")
+    expect(f.run("handoff", "t", "one").returncode == 0, "handoff should succeed")
+    expect(f.run("integrate").returncode == 0, "integrate should succeed")
+    r = f.run("push")
+    expect(r.returncode == 1 and "does not hold this main" in r.stderr, f"a preview isn't the apply: {r.stderr}")
+    r = f.run("apply")
+    expect(r.returncode == 0 and "dropped the preview of main-ws-agent-one" in r.stdout, f"{r.stdout} {r.stderr}")
+    expect(f.applied() == [] and not f.tree.exists(), f"~ holds main alone: {f.applied()}")
+    # origin/main moves between the apply and the push; another workspace's fetch sees it first.
+    f.upstream_commit("home/dot_up")
+    f.jj("git", "fetch", cwd=ws)
+    r = f.run("push")
+    expect(r.returncode == 1 and "origin/main moved" in r.stderr, f"should stop: {r.stderr}")
+    r = f.run("integrate")
+    expect(r.returncode == 0, f"integrate should rebase the unpushed main: {r.stderr}")
+    subjects = git("log", "--format=%s", "main", cwd=f.main).splitlines()
+    expect(subjects == ["one", "home/dot_up", "a"], f"rebased on origin/main: {subjects}")
+    r = f.run("push")
+    expect(r.returncode == 1 and "does not hold this main" in r.stderr, f"needs a new apply: {r.stderr}")
+    expect(f.run("apply").returncode == 0 and f.run("push").returncode == 0, "then it pushes")
+    expect(f.origin_head() == "one", "origin should get it")
+    r = f.run("push")
+    expect(r.returncode == 1 and "nothing to push" in r.stderr, f"nothing left: {r.stderr}")
+
+
+@scenario
+def integrated_secrets_use_plain_chezmoi(f: Fixture, expect):
+    ws = f.add_workspace("one")
+    (ws / "home/.chezmoi.toml.tmpl").write_text("[data]\n")
+    f.jj("describe", "-m", "one", cwd=ws)
+    for args in (("handoff", "t", "one"), ("integrate",), ("apply",)):
+        r = f.run(*args)
+        expect(r.returncode == 0, f"{args[0]} should succeed: {r.stderr}")
+    expect("chezmoi apply --init --no-tty" in f.calls(), f"config change: --init, plain chezmoi: {f.calls()}")
 
 
 @scenario
@@ -677,16 +708,19 @@ def jj_detached_main(f: Fixture, expect):
 @scenario
 def jj_abort(f: Fixture, expect):
     ws = f.add_workspace("t1")
-    r = f.run("land", sh(ws))
-    expect(r.returncode == 1 and "nothing to land" in r.stderr, f"an empty workspace should stop: {r.stderr}")
+    r = f.run("handoff", "t", sh(ws))
+    expect(r.returncode == 1 and "nothing to hand off" in r.stderr, f"an empty workspace should stop: {r.stderr}")
     (ws / "home/dot_b").write_text("b\n")
-    expect(f.run("apply", sh(ws)).returncode == 0, "apply should succeed")
+    f.jj("describe", "-m", "b", cwd=ws)
+    expect(f.run("preview", sh(ws)).returncode == 0, "preview should succeed")
+    expect(f.run("handoff", "t", sh(ws)).returncode == 0, "handoff should succeed")
     r = f.run("abort", sh(ws), cwd=ws)
     expect(r.returncode == 0 and ws.exists(), f"cwd inside the workspace: keep it: {r.stderr}")
     expect("workspace forget main-ws-agent-t1" in r.stdout, f"should print the removal: {r.stdout}")
+    expect("home/dot_b" in r.stdout and f.applied() == [], f"should list added sources: {r.stdout}")
+    expect("agent/t1" not in f.run("status").stdout, "should drop its handoff")
     r = f.run("abort", sh(ws))
     expect(r.returncode == 0 and not ws.exists(), f"abort should remove the workspace: {r.stderr}")
-    expect("home/dot_b" in r.stdout and f.applied() == [], f"should list added sources: {r.stdout}")
     expect(f.origin_head() == "a", "abort must not push")
 
 
@@ -696,7 +730,7 @@ def jj_abort(f: Fixture, expect):
 @scenario
 def stops_when_source_path_fails(f: Fixture, expect):
     commit(f.wt, "home/dot_b")
-    for args in (("start", "new"), ("sync",), ("apply", sh(f.wt)), ("land", sh(f.wt)), ("abort", sh(f.wt))):
+    for args in (("sync",), ("preview", sh(f.wt)), ("apply",), ("abort", sh(f.wt))):
         r = f.run(*args, CHEZMOI_SOURCE_FAILS="1")
         expect(r.returncode == 1 and "source-path failed" in r.stderr, f"{args[0]} should stop: {r.stderr}")
     expect(f.origin_head() == "a" and f.wt.exists() and not f.wts.exists(), "nothing pushed, removed, or created")
@@ -711,7 +745,7 @@ def stops_for_another_source(f: Fixture, expect):
     plain.mkdir()
     commit(f.wt, "home/dot_b")
     for source, want in ((other, "belongs to"), (plain, "not in a git checkout")):
-        for args in (("start", "new"), ("apply", sh(f.wt)), ("check", sh(f.wt)), ("land", sh(f.wt))):
+        for args in (("sync",), ("preview", sh(f.wt)), ("apply",)):
             r = f.run(*args, CHEZMOI_SOURCE=str(source))
             expect(r.returncode == 1 and want in r.stderr, f"{args[0]} with source {source.name}: {r.stderr}")
     expect(f.origin_head() == "a" and not f.wts.exists(), "nothing pushed or created")
@@ -720,18 +754,16 @@ def stops_for_another_source(f: Fixture, expect):
 
 @scenario
 def usage(f: Fixture, expect):
-    for args in ((), ("ship",), ("--check",)):
+    for args in ((), ("land",), ("--check",)):
         r = f.run(*args)
         expect(r.returncode == 2 and "dotfiles.sh start" in r.stderr, f"{args} should print usage: {r.stderr}")
 
 
 SCENARIOS = (
-    start_up_to_date,
-    start_pulls_origin_main,
-    start_secrets_use_plain_chezmoi,
-    start_refuses_dirty_main,
-    start_refuses_main_ahead,
-    start_drift,
+    start_leaves_home_alone,
+    sync_secrets_use_plain_chezmoi,
+    sync_refuses_dirty_or_ahead_main,
+    sync_drift,
     sync_without_workspace,
     apply_uncommitted,
     apply_secrets_use_plain_chezmoi,
@@ -739,17 +771,17 @@ SCENARIOS = (
     apply_nix_builds,
     apply_refusals,
     check_validates_only,
-    land_rebases_and_folds_fixups,
-    land_secrets_from_inside_worktree,
-    land_leaves_launcher_worktree,
+    check_rebases_and_folds_fixups,
     apply_merges_sessions,
-    land_and_abort_keep_other_applies,
+    abort_keeps_other_previews,
     sync_keeps_applies,
     apply_waits_for_the_lock,
     abort_dirty_worktree,
     abort_keeps_claude_and_cwd_worktree,
-    jj_apply_and_land,
-    jj_conflicts_stop,
+    parallel_handoffs_to_push,
+    integrate_leaves_conflicts_out,
+    push_needs_a_fresh_apply,
+    integrated_secrets_use_plain_chezmoi,
     jj_detached_main,
     jj_abort,
     stops_when_source_path_fails,
