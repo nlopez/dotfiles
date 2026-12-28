@@ -724,6 +724,20 @@ def jj_abort(f: Fixture, expect):
     expect(f.origin_head() == "a", "abort must not push")
 
 
+@scenario
+def line_endings_are_not_changes(f: Fixture, expect):
+    f.upstream_commit(".gitattributes", "* text=auto eol=lf\n*.ps1 text eol=crlf\n")
+    ws = f.add_workspace("one")
+    (ws / "home/run_a.ps1").write_text("a\n", newline="\n")
+    f.jj("describe", "-m", "one", cwd=ws)
+    for args in (("handoff", "t", "one"), ("integrate",), ("apply",), ("push",), ("sync",)):
+        r = f.run(*args)
+        expect(r.returncode == 0, f"{args[0]} should pass over jj's LF in a CRLF file: {r.stderr}")
+    (f.main / "home/run_a.ps1").write_text("b\n", newline="\n")
+    r = f.run("sync")
+    expect(r.returncode == 1 and "uncommitted" in r.stderr, f"a real edit should stop: {r.stderr}")
+
+
 # --- the chezmoi source ---------------------------------------------------------------
 
 
@@ -784,6 +798,7 @@ SCENARIOS = (
     integrated_secrets_use_plain_chezmoi,
     jj_detached_main,
     jj_abort,
+    line_endings_are_not_changes,
     stops_when_source_path_fails,
     stops_for_another_source,
     usage,

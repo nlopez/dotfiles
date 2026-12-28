@@ -195,8 +195,13 @@ require_on_main() {
 
 require_main_clean() {
 	require_on_main
-	[[ -z "$(git -C "$MAIN" status --porcelain)" ]] ||
-		die "$MAIN has uncommitted changes; move them to a workspace or drop them (git -C $MAIN status)"
+	# Not git status: it calls the .ps1 files jj writes modified, as jj writes LF where
+	# .gitattributes says CRLF. Their content matches; add -u then has git's index agree.
+	[[ -z "$(
+		git -C "$MAIN" diff --name-only HEAD
+		git -C "$MAIN" ls-files --others --exclude-standard
+	)" ]] || die "$MAIN has uncommitted changes; move them to a workspace or drop them (git -C $MAIN status)"
+	git -C "$MAIN" add --update || die "git add failed in $MAIN"
 }
 
 # Previews share ~ with the unified apply the user is checking, so they wait for its push.
