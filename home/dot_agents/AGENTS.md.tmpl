@@ -1,11 +1,24 @@
-## Rules
+## Version Control (`jj`)
 
-- Search online before inventing workarounds for surprising issues.
-- Ask before adding complexity for speculative races or edge cases.
-- Write comments and PRs for the code as it is; never narrate the conversation or edit history.
-- Reference GitHub issues/PRs bare (`#123`, `owner/repo#123`, or bare URL), never in backticks or `[text](url)` links.
-  Use `#123` only for the working directory's repo in a message naming no other repo; otherwise `owner/repo#123`.
-- **GitHub**: use `gh`, never web fetch or manual API calls for github.com URLs.
-- **Web**: prefer Kagi MCP (`kagi_search_fetch`, `kagi_extract`) over built-in web tools; fall back only if Kagi errors or is unavailable.
-- **Shell history**: user and agent commands sync to atuin — check it when unsure how a repo builds, tests, or deploys (`atuin_history` with `filter_modes: ["workspace"]`, `atuin_output`, `atuin_threads_search`; without the MCP, `atuin search --cwd . --exit 0 --limit 20 <query>` without `-i`).
-- **TTY commands**: drive interactive/TTY commands (TUI, prompts, REPL) in a Rex pane (`rex split --focus=false --keep-open`, `rex send`, `rex capture`) before asking the user; ask only for human secrets/biometrics or missing `REX_SERVER`.
+Use Jujutsu (`jj`) instead of `git` for all version-control operations.
+
+### Rules
+- **Workspace isolation:** Work strictly inside your assigned workspace (`../repo-wt-agent-<slot>`). Do not touch other workspaces or the main checkout.
+- **No staging area:** All edits are automatically snapshotted into `@`. Do not run `git add`, `git commit`, or `git checkout`.
+- **Branch ownership:** Never move, edit, or push `main`. It is owned by the integrator.
+- **Task-scoped bookmarks:** Keep work-in-progress on anonymous `@` commits. Create/update your handoff bookmark only when ready:
+  `agent/<slot>/<task-id>`
+- **Non-blocking conflicts:** If a rebase produces conflicts, inspect them with `jj status` / `jj diff`, resolve the markers, and continue—do not abort or force-reset.
+- **Safety net:** If a command goes wrong, undo the last repo operation with `jj op undo`.
+
+### Core Commands
+- `jj status` — Show changed files and conflict status in `@`.
+- `jj log` — View the commit graph and bookmarks.
+- `jj diff` — Inspect uncommitted/current-revision changes (`@`).
+- `jj new <rev>` — Start a new empty working-copy commit on top of `<rev>`.
+- `jj describe -m "<msg>"` — Set or update the commit message of `@`.
+- `jj squash` — Fold `@` into its parent commit.
+- `jj rebase -d <dest>` — Rebase the current revision (and descendants) onto `<dest>`.
+- `jj bookmark set agent/<slot>/<task-id> -r @` — Point your handoff bookmark to the current revision.
+- `jj git fetch` — Fetch updates from remote before starting a task or rebasing.
+- `jj op undo` — Revert the previous `jj` operation atomically.
