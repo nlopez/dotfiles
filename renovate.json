@@ -64,6 +64,12 @@
       "minimumReleaseAge": "7 days"
     },
     {
+      "description": "Hold cf until nixpkgs ships mise 2026.12.2 or newer: older Nix builds stop at TLS 1.2 on macOS, so npm provenance checks fail and chezmoi apply with them (jdx/mise#16409). Updates wait for approval on the Dependency Dashboard; remove this rule then",
+      "matchManagers": ["mise"],
+      "matchDepNames": ["npm:cf"],
+      "dependencyDashboardApproval": true
+    },
+    {
       "matchManagers": ["pre-commit"],
       "groupName": "pre-commit hooks"
     },
