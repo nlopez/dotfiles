@@ -13,7 +13,6 @@ import {
   retitleConfigured,
   titleRequest,
 } from "../home/dot_pi/agent/extensions/session-retitle.ts";
-import { sessionLabelReady } from "../home/dot_pi/agent/extensions/rex.ts";
 
 const message = (role: string, text: string) => ({
   type: "message",
@@ -85,18 +84,5 @@ describe("session title entries", () => {
     const branch = entries(custom("session-name-auto", { name: "Retrieve next items session" }));
     assert.equal(lastAutoName(branch), "Retrieve next items session");
     assert.deepEqual(refinedNames(branch), []);
-  });
-
-  it("waits for the refined auto name before naming the Rex session", () => {
-    const placeholder = "Retrieve next items session";
-    const refined = "MTR Questionable and Lifestream follow-ups";
-    const auto = custom("session-name-auto", { name: placeholder });
-    const renamed = [auto, custom("session-name-auto", { name: refined })];
-    const done = [...renamed, custom("session-title-refined", { name: refined, previous: placeholder })];
-
-    assert.equal(sessionLabelReady(entries(auto), placeholder, true), false);
-    assert.equal(sessionLabelReady(entries(auto), "My manual name", true), true);
-    assert.equal(sessionLabelReady(entries(auto), placeholder, false), true);
-    assert.equal(sessionLabelReady(entries(...done), refined, true), true);
   });
 });

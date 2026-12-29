@@ -1,7 +1,7 @@
 #!/bin/bash
 
 # Install Rex's skill and hooks into the agents on this machine, and update
-# them to match the installed Rex version, with session naming enabled. Runs on
+# them to match the installed Rex version, with session naming disabled. Runs on
 # every apply: setup changes nothing when they are current, and
 # dot_claude/modify_settings.json.py.tmpl keeps the hooks it adds.
 
@@ -10,7 +10,7 @@ set -eufo pipefail
 {{ template "rex-bin" }}
 [ -n "$REX" ] || exit 0
 
-out="$("$REX" skill setup --session-naming 2>&1)" || {
+out="$("$REX" skill setup --session-naming=false 2>&1)" || {
   printf '%s\n' "$out" >&2
   exit 1
 }

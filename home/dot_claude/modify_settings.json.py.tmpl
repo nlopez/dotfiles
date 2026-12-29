@@ -49,8 +49,7 @@ current["theme"] = "auto"
 # follow the installed Rex version. Collect them before the hooks key is
 # replaced, and add them back after. Windows may name rex.exe or rex-server.exe,
 # in quotes.
-REX_COMMAND = re.compile(r"(?:^|[\s'\"/\\])rex(?:-server|-session-start)?(?:\.exe)?['\"]?(?:\s|$)", re.IGNORECASE)
-REX_CLAUDE_SESSION_START = re.compile(r"rex\s+__internal\s+session-start\s+--agent\s+claude\b", re.IGNORECASE)
+REX_COMMAND = re.compile(r"(?:^|[\s'\"/\\])rex(?:-server)?(?:\.exe)?['\"]?(?:\s|$)", re.IGNORECASE)
 rex_hooks = {}
 if isinstance(current.get("hooks"), dict):
     for event, groups in current["hooks"].items():
@@ -61,14 +60,6 @@ if isinstance(current.get("hooks"), dict):
             )
         ] if isinstance(groups, list) else []
         if kept:
-            {{- if ne .chezmoi.os "windows" }}
-            if event == "SessionStart":
-                wrapper = os.path.expanduser("~/.local/bin/rex-session-start") + " --agent claude"
-                for group in kept:
-                    for hook in group.get("hooks", []):
-                        if isinstance(hook, dict) and REX_CLAUDE_SESSION_START.search(hook.get("command", "")):
-                            hook["command"] = wrapper
-            {{- end }}
             rex_hooks[event] = kept
 
 # Hooks: atuin's (the `atuin hook install claude-code` equivalent), which

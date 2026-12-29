@@ -1,7 +1,7 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { ExtensionAPI, ExtensionContext, SessionEntry } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 const REX_TIMEOUT_MS = 5000;
 const MAC_APP_REX = join(
@@ -63,81 +63,6 @@ function createTabNamer(pi: ExtensionAPI, cwd: string) {
   };
 }
 
-/** The shape of the label Rex picks for a new session, such as `quiet-meadow`. */
-const DEFAULT_SESSION_LABEL = /^[a-z]+-[a-z]+$/;
-
-/** Rex session labels are short slugs: "Fix login redirect" is `fix-login-redirect`. */
-function sessionLabel(name: string): string {
-  return (
-    name
-      .toLowerCase()
-      .replace(/['\u2019]/g, "")
-      .match(/[\p{L}\p{N}]+/gu) ?? []
-  )
-    .slice(0, 4)
-    .join("-");
-}
-
-/** Whether session-retitle.ts is set to replace an auto name after the first turn. */
-export function retitleConfigured(): boolean {
-  try {
-    const dir = process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent");
-    const raw = JSON.parse(readFileSync(join(dir, "configs", "session-name.json"), "utf8")) as {
-      autoName?: unknown;
-      llmModel?: unknown;
-    };
-    return raw.autoName === "llm" && typeof raw.llmModel === "string" && raw.llmModel.includes("/");
-  } catch {
-    return false;
-  }
-}
-
-function customNames(entries: SessionEntry[], customType: string): string[] {
-  const names: string[] = [];
-  for (const entry of entries) {
-    if (entry.type !== "custom" || entry.customType !== customType) continue;
-    const name = (entry.data as { name?: unknown } | undefined)?.name;
-    if (typeof name === "string") names.push(name);
-  }
-  return names;
-}
-
-/**
- * Whether Pi's name for this session is final enough for the Rex session
- * label. An auto name is a placeholder until session-retitle.ts has replaced
- * it after the first turn; manual names are ready at once.
- */
-export function sessionLabelReady(entries: SessionEntry[], name: string, retitle: boolean): boolean {
-  if (!retitle) return true;
-  if (customNames(entries, "session-name-auto").at(-1) !== name) return true;
-  return customNames(entries, "session-title-refined").includes(name);
-}
-
-/**
- * Names the Rex session after Pi's session name, if this pane is in the
- * session's first tab and the session still has the label Rex picked for it.
- */
-async function nameRexSession(pi: ExtensionAPI, cwd: string, name: string): Promise<void> {
-  const label = sessionLabel(name);
-  if (!label) return;
-  const inspect = async (): Promise<{ session_id: string; label: string; windows: { window_id: string }[] }> =>
-    JSON.parse(await runRex(pi, cwd, ["session", "inspect", "--json"]));
-  const rename = (id: string, to: string) => runRex(pi, cwd, ["session", "rename", "--", id, to]);
-  try {
-    const session = await inspect();
-    if (!DEFAULT_SESSION_LABEL.test(session.label)) return;
-    const tab = JSON.parse(await runRex(pi, cwd, ["window", "inspect", "--json"]));
-    if (session.windows[0]?.window_id !== tab.window_id) return;
-    // Rex doesn't report whether someone chose the label. An empty label
-    // restores the one Rex picked, so a label that changes was chosen: put it back.
-    await rename(session.session_id, "");
-    const isDefault = (await inspect()).label === session.label;
-    await rename(session.session_id, isDefault ? label : session.label);
-  } catch {
-    // Naming is best-effort.
-  }
-}
-
 /**
  * Drops Rex's advice to run `rex skill setup`, which it prints when session
  * naming is off. Setup has no hook to install for Pi; this extension is the hook.
@@ -155,20 +80,9 @@ export default function rexExtension(pi: ExtensionAPI) {
   let sessionContext: string | undefined;
   let sessionContextPromise: Promise<string> | undefined;
   let nameTab: ReturnType<typeof createTabNamer> | undefined;
-  /** Whether the Rex session's one naming attempt is waiting for a prompt, then for a name. */
-  let sessionNaming: "prompt" | "name" | "done" = "done";
-
-  const nameSessionOnce = (cwd: string, name: string | undefined, ctx: ExtensionContext) => {
-    if (sessionNaming !== "name" || !name) return;
-    // Keep waiting while the first turn's retitle is still to come.
-    if (!sessionLabelReady(ctx.sessionManager.getBranch(), name, retitleConfigured())) return;
-    sessionNaming = "done";
-    void nameRexSession(pi, cwd, name);
-  };
 
   const loadSessionContext = (cwd: string): Promise<string> => {
     if (sessionContextPromise) return sessionContextPromise;
-    // This extension names the session, so the agent isn't told to.
     sessionContextPromise = runRex(pi, cwd, [
       "__internal",
       "session-start",
@@ -187,7 +101,6 @@ export default function rexExtension(pi: ExtensionAPI) {
     sessionContextPromise = undefined;
     if (ctx.mode === "tui") {
       nameTab = createTabNamer(pi, ctx.cwd);
-      sessionNaming = "prompt";
       const name = pi.getSessionName();
       if (name) void nameTab(name);
     }
@@ -195,9 +108,8 @@ export default function rexExtension(pi: ExtensionAPI) {
   });
 
   // Fires for names from pi-session-name (configs/session-name.json) and /name.
-  pi.on("session_info_changed", (event, ctx) => {
+  pi.on("session_info_changed", (event) => {
     void nameTab?.(event.name);
-    nameSessionOnce(ctx.cwd, event.name, ctx);
   });
 
   // The next session, or the shell, starts with an unnamed tab.
@@ -206,10 +118,6 @@ export default function rexExtension(pi: ExtensionAPI) {
   });
 
   pi.on("before_agent_start", async (event, ctx: ExtensionContext) => {
-    if (event.messageType === "user" && sessionNaming === "prompt") {
-      sessionNaming = "name";
-      nameSessionOnce(ctx.cwd, pi.getSessionName(), ctx);
-    }
     const base = sessionContext ?? (await loadSessionContext(ctx.cwd));
     const client =
       event.messageType === "user"
