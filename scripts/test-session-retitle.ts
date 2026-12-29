@@ -5,10 +5,12 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 import {
   cleanTitle,
+  driftState,
   firstTaskPrompt,
   lastAssistantReply,
   lastAutoName,
   loadTitleConfig,
+  recentTaskPrompts,
   refinedNames,
   retitleConfigured,
   titleRequest,
@@ -84,5 +86,27 @@ describe("session title entries", () => {
     const branch = entries(custom("session-name-auto", { name: "Retrieve next items session" }));
     assert.equal(lastAutoName(branch), "Retrieve next items session");
     assert.deepEqual(refinedNames(branch), []);
+  });
+
+  it("collects the latest task prompts and the one being sent", () => {
+    const branch = entries(
+      message("user", "fix the login redirect"),
+      message("user", "ok"),
+      message("user", "add a logout button"),
+      message("user", "style the settings page"),
+    );
+    assert.deepEqual(recentTaskPrompts(branch, "rotate the api keys"), [
+      "add a logout button",
+      "style the settings page",
+      "rotate the api keys",
+    ]);
+    assert.deepEqual(recentTaskPrompts(branch, "style the settings page").length, 3);
+    assert.deepEqual(recentTaskPrompts(branch, "land it"), []);
+  });
+
+  it("remembers drift only for the current title", () => {
+    const branch = entries(custom("session-title-drift", { title: "Login", pending: "Api keys", misses: 1 }));
+    assert.deepEqual(driftState(branch, "Login"), { title: "Login", pending: "Api keys", misses: 1 });
+    assert.deepEqual(driftState(branch, "Other"), { title: "Other", pending: "", misses: 0 });
   });
 });

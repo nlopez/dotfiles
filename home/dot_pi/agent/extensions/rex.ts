@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -33,6 +33,17 @@ async function runRex(pi: ExtensionAPI, cwd: string, args: string[]): Promise<st
 /** The label Rex gives a tab nobody has named. */
 const DEFAULT_TAB_LABEL = /^Window [0-9a-f]{8}$/;
 
+/** The name agent-tab-title gave this tab, which outlives an Antigravity session. */
+function leftoverLabel(windowId: string): string | undefined {
+  try {
+    const file = join(homedir(), ".local/state/agent-tab-title", `${windowId.replace(/[^\w-]/g, "_")}.json`);
+    const state = JSON.parse(readFileSync(file, "utf8")) as { shown?: string; block?: string };
+    return state.block === process.env.REX_BLOCK ? state.shown : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Shows Pi's session name as the name of the Rex tab holding this pane. Tabs
  * named by anyone else, including Pi in another pane, are left alone.
@@ -49,7 +60,8 @@ function createTabNamer(pi: ExtensionAPI, cwd: string) {
       return;
     }
     if (tab.label !== name) {
-      if (tab.label !== shown && !DEFAULT_TAB_LABEL.test(tab.label)) return;
+      const ours = tab.label === shown || tab.label === leftoverLabel(tab.window_id);
+      if (!ours && !DEFAULT_TAB_LABEL.test(tab.label)) return;
       // An empty label restores Rex's default.
       await runRex(pi, cwd, ["window", "rename", "--", tab.window_id, name]);
     }

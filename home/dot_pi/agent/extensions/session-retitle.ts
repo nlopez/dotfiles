@@ -1,5 +1,6 @@
 /**
- * Retitles an auto-named Pi session once its first turn finishes.
+ * Retitles an auto-named Pi session once its first turn finishes, and again
+ * when later prompts move on to other work.
  *
  * pi-session-name names a session as soon as the first prompt is sent, so a
  * prompt that points elsewhere ("pick up items 1-3 from session 98c956cf")
@@ -9,9 +10,13 @@
  * placeholder. The instant name stays in the meantime for the tab title.
  *
  * Only names pi-session-name set automatically are replaced, never /name or
- * /sn names. The new name is recorded as `session-name-auto` too, so
- * pi-session-name's drift renaming keeps working; `session-title-refined`
+ * /sn names. The new name is recorded as `session-name-auto` too, which is what
+ * makes it replaceable later; `session-title-refined`
  * marks the session as done so a reload or resume doesn't retitle it again.
+ *
+ * Later prompts go through `agent-tab-title decide` (dot_local/bin), the rule
+ * Claude Code's and Antigravity's tabs use too. `session-title-drift` records
+ * what it has to remember between prompts.
  */
 import type { Message } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext, SessionEntry } from "@earendil-works/pi-coding-agent";
@@ -21,6 +26,10 @@ import { join } from "node:path";
 
 const AUTO_ENTRY = "session-name-auto";
 const REFINED_ENTRY = "session-title-refined";
+const DRIFT_ENTRY = "session-title-drift";
+const DRIFT_PROMPTS = 3;
+const DRIFT_TIMEOUT_MS = 30_000;
+const TAB_TITLE = join(homedir(), ".local", "bin", "agent-tab-title");
 
 export interface TitleConfig {
   autoName: "off" | "heuristic" | "llm";
@@ -128,6 +137,38 @@ export function firstTaskPrompt(entries: SessionEntry[]): string | undefined {
     }
   }
   return undefined;
+}
+
+/** The latest prompts in the branch that state a task, then the one being sent. */
+export function recentTaskPrompts(entries: SessionEntry[], sending: string): string[] {
+  const prompts: string[] = [];
+  for (const entry of entries) {
+    if (entry.type !== "message" || entry.message.role !== "user") continue;
+    const text = taskText(contentToText(entry.message.content));
+    if (text) prompts.push(truncate(text, 1000));
+  }
+  const current = truncate(taskText(sending) ?? "", 1000);
+  if (!current) return [];
+  if (prompts.at(-1) !== current) prompts.push(current);
+  return prompts.slice(-DRIFT_PROMPTS);
+}
+
+export interface Drift {
+  title: string;
+  pending: string;
+  misses: number;
+}
+
+/** What the drift rule remembered about this title, if anything. */
+export function driftState(entries: SessionEntry[], title: string): Drift {
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const entry = entries[i]!;
+    if (entry.type !== "custom" || entry.customType !== DRIFT_ENTRY) continue;
+    const data = entry.data as Partial<Drift> | undefined;
+    if (data?.title !== title) break;
+    return { title, pending: data.pending ?? "", misses: data.misses ?? 0 };
+  }
+  return { title, pending: "", misses: 0 };
 }
 
 /** The last text the assistant wrote in the branch. */
@@ -256,6 +297,43 @@ export default function sessionRetitleExtension(pi: ExtensionAPI) {
     controller?.abort();
     controller = null;
   });
+
+  // Judges prompts, never the agent's output, so a turn can't rename the session midway.
+  pi.on("before_agent_start", (event, ctx) => {
+    if (event.messageType !== "user" || shutDown || inFlight || !retitleConfigured(config)) return;
+    const entries = ctx.sessionManager.getBranch();
+    const name = pi.getSessionName();
+    if (!name || name !== lastAutoName(entries)) return;
+    const prompts = recentTaskPrompts(entries, event.prompt);
+    // The first prompt is what the current name came from.
+    if (prompts.length < 2) return;
+
+    inFlight = true;
+    // Not awaited: the run doesn't wait for the title.
+    void renameOnDrift(ctx, name, prompts, driftState(entries, name))
+      .catch(() => {
+        // Best-effort; keep the current name.
+      })
+      .finally(() => {
+        inFlight = false;
+      });
+  });
+
+  async function renameOnDrift(ctx: ExtensionContext, name: string, prompts: string[], drift: Drift): Promise<void> {
+    const request = JSON.stringify({ ...drift, prompts });
+    const res = await pi.exec(TAB_TITLE, ["decide", request], { cwd: ctx.cwd, timeout: DRIFT_TIMEOUT_MS });
+    if (res.code !== 0 || shutDown || pi.getSessionName() !== name) return;
+    const next = JSON.parse(res.stdout) as Drift;
+    if (next.title !== drift.title || next.pending !== drift.pending || next.misses !== drift.misses) {
+      pi.appendEntry(DRIFT_ENTRY, next);
+    }
+    if (!next.title || next.title === name) return;
+    pi.appendEntry(AUTO_ENTRY, { name: next.title });
+    // The first turn's title is out of date now, so agent_settled must not go back to it.
+    pi.appendEntry(REFINED_ENTRY, { name: next.title, previous: name });
+    pi.setSessionName(next.title);
+    if (config.notifyOnAutoName && ctx.hasUI) ctx.ui.notify(`Session renamed: ${next.title}`, "info");
+  }
 
   // agent_settled, not agent_end: retries, compaction and queued follow-ups
   // finish first, so the title comes from a completed turn.

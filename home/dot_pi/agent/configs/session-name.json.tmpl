@@ -1,10 +1,12 @@
 {{- /* Pi's session-name config (npm:@nicknisi/pi-session-name), deployed only on
    the Mac serving oMLX (.chezmoidata/omlx.yaml): titles come from the local
-   Gemma 4 E2B. Renders empty elsewhere, so chezmoi removes any stale copy
+   Gemma 4 E2B. Its own renaming needs a decision model, so session-retitle.ts
+   renames a session whose work moves on instead. Renders empty elsewhere, so chezmoi removes any stale copy
    there. */ -}}
 {{- if eq (includeTemplate "machine-name" .) .omlx.host -}}
 {
   "autoName": "llm",
+  "autoRename": false,
   "llmModel": "omlx/{{ .omlx.title_model }}"
 }
 {{- end -}}

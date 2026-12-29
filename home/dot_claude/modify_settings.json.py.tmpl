@@ -15,8 +15,8 @@
 #             autoUpdatesChannel (latest),
 #             theme (auto = match the terminal's light/dark background),
 #             statusLine (the retired statusline.ts command is removed),
-#             hooks (atuin; Rex's own hooks from
-#             `rex skill setup` are kept),
+#             hooks (atuin; agent-tab-title on the Mac serving oMLX; Rex's own
+#             hooks from `rex skill setup` are kept),
 #             CLAUDE_CODE_EXPERIMENTAL_CODE_MODE (1 = Code Mode on),
 #             CLAUDE_CODE_PLUGIN_DIRS (the local pr-links and worktree-links mods),
 #             CLAUDE_CODE_USE_POWERSHELL_TOOL and PSModulePath (Windows only),
@@ -77,6 +77,21 @@ atuin_hook = [{
 current["hooks"] = {
     event: atuin_hook for event in ("PreToolUse", "PostToolUse", "PostToolUseFailure")
 }
+
+{{- if eq (includeTemplate "machine-name" .) .omlx.host }}
+
+# Name the Rex tab after the work with the local title model. It detaches, so
+# the timeout only covers starting it.
+tab_title_hook = [{
+    "hooks": [{
+        "type": "command",
+        "command": os.path.expanduser("~/.local/bin/agent-tab-title") + " hook claude",
+        "timeout": 5,
+    }],
+}]
+for event in ("UserPromptSubmit", "Stop", "SessionEnd"):
+    current["hooks"][event] = current["hooks"].get(event, []) + tab_title_hook
+{{- end }}
 
 for event, groups in rex_hooks.items():
     current["hooks"][event] = current["hooks"].get(event, []) + groups

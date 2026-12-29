@@ -1,0 +1,9 @@
+{{- /* The local model agent-tab-title (dot_local/bin) names Rex tabs with, only
+   on the Mac serving oMLX (.chezmoidata/omlx.yaml). Renders empty elsewhere, so
+   chezmoi removes any stale copy there. */ -}}
+{{- if eq (includeTemplate "machine-name" .) .omlx.host -}}
+{
+  "baseUrl": "http://127.0.0.1:{{ .omlx.port }}/v1",
+  "model": "{{ .omlx.title_model }}"
+}
+{{- end -}}
