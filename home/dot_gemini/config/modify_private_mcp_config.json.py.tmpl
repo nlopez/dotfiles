@@ -6,9 +6,11 @@
 #
 # Receives the current mcp_config.json on stdin, writes the replacement to stdout.
 #
-# Configures: kagi and atuin MCP servers, matching Claude Code
-#             (.chezmoitemplates/claude-mcp-servers). HTTP servers sign in with
-#             OAuth through /mcp > Authenticate.
+# Configures: kagi and atuin MCP servers (matching Claude Code
+#             .chezmoitemplates/claude-mcp-servers), plus overmind globally in
+#             Antigravity so Turn 1 has Overmind tools without waiting for
+#             workspace MCP sync. HTTP servers sign in with OAuth through
+#             /mcp > Authenticate.
 #
 # The .py suffix runs this with python3 (chezmoi's interpreter for .py, which
 # it drops from the target name): Windows can't run a script by its shebang.
@@ -22,6 +24,15 @@ import base64
 {{- range $k := list "kagi" "atuin" }}
 {{-   if hasKey $public $k }}{{ $_ := set $servers $k (get $public $k) }}{{ end }}
 {{- end }}
+{{- $_ := set $servers "overmind" (dict
+      "url" "http://127.0.0.1:5080/mcp"
+      "timeoutSeconds" 330
+      "tools" (dict
+        "agent_join" (dict "eager" true)
+        "api_get" (dict "eager" true)
+        "character_status" (dict "eager" true)
+      )
+    ) -}}
 {{- $drop := includeTemplate "mcp-retired" . | fromJson }}
 {{- range $k, $_ := merge (dict) $public $private }}
 {{-   if not (hasKey $servers $k) }}{{ $drop = append $drop $k }}{{ end }}
@@ -65,6 +76,14 @@ for name, spec in MANAGED.items():
     for key in PRESERVE:
         if key in existing:
             entry[key] = existing[key]
+    if "timeoutSeconds" in spec and "timeoutSeconds" not in entry:
+        entry["timeoutSeconds"] = spec["timeoutSeconds"]
+    if isinstance(spec.get("tools"), dict):
+        merged_tools = dict(entry.get("tools") or {})
+        for tool_name, tool_cfg in spec["tools"].items():
+            if tool_name not in merged_tools:
+                merged_tools[tool_name] = tool_cfg
+        entry["tools"] = merged_tools
     mcp_servers[name] = entry
 
 for name in DROP:
