@@ -11,7 +11,7 @@ repos:
   hooks:
   - id: ruff-check
     args: [--fix]
-    files: &ruff-files \.py$|^home/dot_local/bin/executable_(agent-tab-title|rex-session-start|wait-files)$
+    files: &ruff-files \.py$|^home/dot_local/bin/executable_(rex-session-start|wait-files)$
   - id: ruff-format
     files: *ruff-files
 - repo: https://github.com/pre-commit/mirrors-prettier
@@ -48,12 +48,6 @@ repos:
     language: system
     entry: scripts/test-wait-files.py
     files: ^(home/dot_local/bin/executable_wait-files|scripts/test-wait-files\.py)$
-    pass_filenames: false
-  - id: agent-tab-title-tests
-    name: agent-tab-title-tests
-    language: system
-    entry: scripts/test-agent-tab-title.py
-    files: ^(home/dot_local/bin/executable_agent-tab-title|scripts/test-agent-tab-title\.py)$
     pass_filenames: false
   - id: chezmoi-lint
     name: chezmoi-lint

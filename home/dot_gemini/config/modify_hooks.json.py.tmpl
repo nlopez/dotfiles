@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
 # Managed by chezmoi — source: home/dot_gemini/config/modify_hooks.json.py.tmpl
 # ⚠️  DO NOT EDIT ~/.gemini/config/hooks.json for `agent-plugins`,
-#     `agent-tab-title`, `atuin`, `rex-resume`, or `rex-session-start`; they are
-#     reset on every `chezmoi apply`. Other top-level hooks are left untouched.
+#     `atuin`, `rex-resume`, or `rex-session-start`; they are reset on every
+#     `chezmoi apply`. Other top-level hooks are left untouched.
 #
 # Receives the current hooks.json on stdin, writes the replacement to stdout.
 #
 # Configures: atuin (PreToolUse/PostToolUse command history recording),
 #             rex-session-start (SessionStart Rex context injection),
 #             rex-resume (SessionStart/PreInvocation Rex Program Resume report),
-#             agent-plugins (SessionStart i-have-adhd ruleset),
-#             agent-tab-title (Rex tab names, on the Mac serving oMLX).
+#             agent-plugins (SessionStart i-have-adhd ruleset).
 # Windows doesn't get rex-session-start, a POSIX script in ~/.local/bin.
 #
 # The .py suffix runs this with python3 (chezmoi's interpreter for .py, which
@@ -88,20 +87,8 @@ current["rex-session-start"] = {
     ],
 }
 {{- end }}
-{{- if eq (includeTemplate "machine-name" .) .omlx.host }}
 
-# Name the Rex tab after the work with the local title model.
-tab_title_handler = {
-    "type": "command",
-    "command": os.path.join(bin_dir, "agent-tab-title") + " hook agy",
-    "timeout": 5,
-}
-current["agent-tab-title"] = {
-    "PreInvocation": [tab_title_handler],
-    "Stop": [tab_title_handler],
-}
-{{- else }}
+# Retired tab-naming hook; its command is gone.
 current.pop("agent-tab-title", None)
-{{- end }}
 
 emit_settings(current, current_raw, ensure_ascii=False)

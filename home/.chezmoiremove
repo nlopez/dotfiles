@@ -197,6 +197,13 @@ AppData/Local/omp
 # One-time: Pi, Claude Code and Antigravity use their built-in status lines (2026-12-28)
 .pi/agent/extensions/statusline.ts
 
+# One-time: agents keep their default tab and window titles (2026-12-29)
+.config/agent-tab-title.json
+.local/bin/agent-tab-title
+.local/state/agent-tab-title
+.pi/agent/configs/session-name.json
+.pi/agent/extensions/session-retitle.ts
+
 # One-time: Pi is a stock install apart from codemode and the Kagi MCP
 # server (2026-12-07). The npm package install tree went with the
 # declared package list; package state (sessions, models.json, auth) and git package installs stay.
