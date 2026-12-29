@@ -1,11 +1,13 @@
 #!/usr/bin/env -S python3 -I -S
-"""Antigravity's SessionStart hook that injects Rex terminal session context.
+"""SessionStart hook that injects Rex terminal context without session-renaming prompts.
 
-It prints the injectSteps systemMessage Antigravity reads, carrying Rex's
-session context (including its instruction to name the session after the task),
-or an empty object when there is no Rex session to report.
+Supports Antigravity (default, emits injectSteps JSON) and Claude Code
+(`--agent claude`, emits plain stdout context). Passes
+`--feature-session-naming=false` so agents name tabs instead of hijacking Rex
+session labels, and drops Rex's resulting out-of-date setup notice.
 """
 
+import argparse
 import contextlib
 import json
 import os
@@ -27,38 +29,51 @@ def find_rex() -> str | None:
     return None
 
 
-def emit(text: str) -> None:
-    payload = {"injectSteps": [{"systemMessage": {"systemMessage": text}}]} if text else {}
-    print(json.dumps(payload))
+def without_setup_advice(text: str) -> str:
+    paragraphs = [p for p in text.split("\n\n") if not p.startswith("The Rex setup for this agent is out of date.")]
+    return "\n\n".join(paragraphs).strip()
+
+
+def emit(text: str, agent: str) -> None:
+    if agent == "antigravity":
+        payload = {"injectSteps": [{"systemMessage": {"systemMessage": text}}]} if text else {}
+        print(json.dumps(payload))
+    elif text:
+        print(text)
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("--agent", default="antigravity")
+    args, _ = parser.parse_known_args()
+    agent = args.agent
+
     with contextlib.suppress(Exception):
         if not sys.stdin.isatty():
             sys.stdin.read()
 
     if not (os.environ.get("REX_SESSION") or os.environ.get("REX_BLOCK")):
-        emit("")
+        emit("", agent)
         return
 
     rex = find_rex()
     if not rex:
-        emit("")
+        emit("", agent)
         return
 
     try:
         result = subprocess.run(
-            [rex, "__internal", "session-start", "--agent", "antigravity"],
+            [rex, "__internal", "session-start", "--agent", agent, "--feature-session-naming=false"],
             timeout=5,
             capture_output=True,
             text=True,
         )
     except (OSError, subprocess.SubprocessError):
-        emit("")
+        emit("", agent)
         return
 
-    text = result.stdout.strip() if result.returncode == 0 else ""
-    emit(text)
+    text = without_setup_advice(result.stdout.strip()) if result.returncode == 0 else ""
+    emit(text, agent)
 
 
 if __name__ == "__main__":
