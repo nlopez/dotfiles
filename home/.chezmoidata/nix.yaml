@@ -27,7 +27,6 @@ nix:
     # atuin: the nlopez/atuin fork, from mise (.chezmoitemplates/mise/base.toml)
     - awscli2
     - bat
-    - bazel_9
     - btop
     - carapace
     - chezmoi
