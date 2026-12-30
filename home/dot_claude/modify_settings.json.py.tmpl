@@ -14,6 +14,7 @@
 #             model (default Sonnet 5.5; a /model choice is kept),
 #             autoUpdatesChannel (latest),
 #             theme (auto = match the terminal's light/dark background),
+#             timeFormat (24-hour, following the macOS setting),
 #             statusLine (the retired statusline.ts command is removed),
 #             hooks (atuin; Rex's own hooks from
 #             `rex skill setup` are kept),
@@ -45,6 +46,12 @@ current.setdefault("model", "claude-sonnet-5-5[1m]")
 # Follow the terminal's light/dark background, so diffs and the changes
 # sidebar use the light palette on a light terminal theme.
 current["theme"] = "auto"
+{{- if dig "defaults" "NSGlobalDomain" "AppleICUForce24HourTime" false .macos }}
+
+# 24-hour times, as macOS is set to in .chezmoidata/darwin/defaults.yaml.
+# Claude Code reads only the locale, not that switch. A /config choice is kept.
+current.setdefault("timeFormat", "24-hour")
+{{- end }}
 
 # Rex's own hooks are installed and kept current by `rex skill setup`
 # (run_after_56-rex-skill-setup in .chezmoiscripts), so their commands

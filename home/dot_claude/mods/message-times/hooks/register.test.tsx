@@ -1,5 +1,4 @@
 import { expect, mock, test } from "claude-code/testing";
-import { formatTime } from "./times";
 
 const NOW = new Date(2026, 0, 2, 15, 4).getTime();
 const EARLIER = NOW - 60 * 60 * 1000;
@@ -26,11 +25,12 @@ test("an older message shows its transcript time, an unknown one none", async ($
   on("session.info", () => ({ value: { transcriptPath: "/t.jsonl" } as never }));
   on("fs.stat", () => ({ value: { size: line.length } as never }));
   on("fs.read", () => ({ value: line as never }));
+  on("settings.read", () => ({ value: { timeFormat: "24-hour" } as never }));
   drawText(on);
 
   const old = await $.ui.mount(message("old"));
   expect(await old.find({ type: "Text", text: "hello" })).toBeDefined();
-  expect(await old.find({ type: "Text", text: formatTime(EARLIER, NOW) })).toBeDefined();
+  expect(await old.find({ type: "Text", text: "14:04" })).toBeDefined();
   await old.unmount();
 
   const unknown = await $.ui.mount(message("unknown"));

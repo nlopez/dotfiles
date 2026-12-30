@@ -15,10 +15,17 @@ export function collectTimes(lines: Iterable<string>, times: Map<string, number>
   }
 }
 
+/** Options for Claude Code's `timeFormat` presets; any other value follows the locale. */
+function clock(timeFormat: unknown): Intl.DateTimeFormatOptions {
+  if (timeFormat === "24-hour") return { hour: "2-digit", minute: "2-digit", hourCycle: "h23" };
+  if (timeFormat === "12-hour") return { hour: "numeric", minute: "2-digit", hourCycle: "h12" };
+  return { hour: "numeric", minute: "2-digit" };
+}
+
 /** The local time, with the date in front when `at` isn't today. */
-export function formatTime(at: number, now: number): string {
+export function formatTime(at: number, now: number, timeFormat?: unknown): string {
   const date = new Date(at);
-  const time = date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const time = date.toLocaleTimeString([], clock(timeFormat));
   if (date.toDateString() === new Date(now).toDateString()) return time;
   return `${date.toLocaleDateString([], { month: "short", day: "numeric" })}, ${time}`;
 }

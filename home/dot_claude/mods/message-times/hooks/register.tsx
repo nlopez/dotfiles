@@ -42,12 +42,13 @@ export const register: Register = (on) => {
     }
     const at = times.get(e.requestId);
     if (at === undefined) return next(e);
+    const timeFormat = await $.settings.read({ key: "timeFormat" });
     const { Box, Text } = $.ui.resolve(e);
     return (
       <Box flexDirection="column">
         {await next(e)}
         <Box justifyContent="flex-end">
-          <Text dimColor>{formatTime(at, await $.clock.now())}</Text>
+          <Text dimColor>{formatTime(at, await $.clock.now(), timeFormat)}</Text>
         </Box>
       </Box>
     );
