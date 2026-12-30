@@ -1,0 +1,5 @@
+{
+  "name": "message-times",
+  "version": "0.1.0",
+  "description": "Shows the time each assistant message arrived, dim and right-aligned under it."
+}

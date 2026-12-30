@@ -18,7 +18,8 @@
 #             hooks (atuin; Rex's own hooks from
 #             `rex skill setup` are kept),
 #             CLAUDE_CODE_EXPERIMENTAL_CODE_MODE (1 = Code Mode on),
-#             CLAUDE_CODE_PLUGIN_DIRS (the local pr-links and worktree-links mods),
+#             CLAUDE_CODE_PLUGIN_DIRS (the local pr-links, worktree-links
+#             and message-times mods),
 #             CLAUDE_CODE_USE_POWERSHELL_TOOL and PSModulePath (Windows only),
 #             permissions (agents.permissions.claude in .chezmoidata/agents.yaml;
 #             the agents.mcp tools have no allow rules here),
@@ -126,7 +127,7 @@ current["env"]["PSModulePath"] = {{ $psModulePath | toJson }}
 # Local mods (function-hook plugins) deployed from dot_claude/mods/, loaded
 # from their folders; other folders already listed are kept.
 mods_dir = os.path.normpath(os.path.expanduser("~/.claude/mods"))
-mod_dirs = [os.path.join(mods_dir, name) for name in ("pr-links", "worktree-links")]
+mod_dirs = [os.path.join(mods_dir, name) for name in ("pr-links", "worktree-links", "message-times")]
 plugin_dirs = [d for d in current["env"].get("CLAUDE_CODE_PLUGIN_DIRS", "").split(os.pathsep) if d]
 current["env"]["CLAUDE_CODE_PLUGIN_DIRS"] = os.pathsep.join(
     plugin_dirs + [d for d in mod_dirs if d not in plugin_dirs]
