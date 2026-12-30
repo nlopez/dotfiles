@@ -23,7 +23,8 @@
 #             CLAUDE_CODE_USE_POWERSHELL_TOOL and PSModulePath (Windows only),
 #             permissions (agents.permissions.claude in .chezmoidata/agents.yaml;
 #             the agents.mcp tools have no allow rules here),
-#             autoMode (context for the auto mode classifier).
+#             autoMode (context for the auto mode classifier; merged, so
+#             rules set on this machine are kept).
 # Undeclared plugins and marketplaces are removed by
 # .chezmoiscripts/run_after_20-claude-plugins-prune.sh.tmpl and, on Windows,
 # .chezmoiscripts/windows/run_after_19-claude-plugins.ps1.tmpl.
@@ -135,12 +136,20 @@ current["env"]["CLAUDE_CODE_PLUGIN_DIRS"] = os.pathsep.join(
 
 # Auto mode classifier. It reads autoMode only from user or managed settings,
 # never a project's. "$defaults" keeps the built-in rules in each list.
-current["autoMode"] = {
-    "environment": [
-        "$defaults",
-        "Source control: github.com/nlopez and its repositories (homelab, dotfiles) are the user's own",
-    ],
-}
+# Merged: other autoMode keys (such as allow) and environment entries set on
+# this machine are kept, so an entry dropped here has to be removed there too.
+auto_mode = current.get("autoMode")
+if not isinstance(auto_mode, dict):
+    auto_mode = {}
+environment = [
+    "$defaults",
+    "Source control: github.com/nlopez and its repositories (homelab, dotfiles) are the user's own",
+]
+live_environment = auto_mode.get("environment")
+if isinstance(live_environment, list):
+    environment += [entry for entry in live_environment if entry not in environment]
+auto_mode["environment"] = environment
+current["autoMode"] = auto_mode
 
 # Auto mode's classifier decides on the shared MCP servers' tools, so remove
 # their allow rules rather than add them.
