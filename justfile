@@ -1,5 +1,5 @@
 # The dotfiles workflow (AGENTS.md). Run `just` for the list.
-# Agents: start, check, preview, handoff, abort. Integrator: integrate, apply, push, clean.
+# Agents: start, check, preview, handoff, abort. Integrator: integrate, apply, land, clean.
 
 dotfiles := "bash scripts/dotfiles.sh"
 
@@ -54,8 +54,8 @@ try *slots: (integrate slots) apply
 # Push the applied main, then clean
 [confirm("Did you check that ~ works with this main? Push it to origin? [y/N]")]
 [group('integrator')]
-push:
-    @{{ dotfiles }} push
+land:
+    @{{ dotfiles }} land
 
 # Remove workspaces whose handoffs are all pushed
 [group('integrator')]

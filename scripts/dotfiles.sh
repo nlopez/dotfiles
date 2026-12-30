@@ -12,7 +12,7 @@
 #   scripts/dotfiles.sh status                   show handoffs, main, and what ~ holds
 #   scripts/dotfiles.sh integrate [<slot>|<bookmark>...]  stack the handoffs (default all) on local main
 #   scripts/dotfiles.sh apply                    validate the local main and apply it alone to ~
-#   scripts/dotfiles.sh push                     push main, only if ~ holds exactly that main, then clean
+#   scripts/dotfiles.sh land                     push main, only if ~ holds exactly that main, then clean
 #   scripts/dotfiles.sh clean                    remove workspaces whose handoffs are all pushed
 #   scripts/dotfiles.sh sync                     bring main and ~ to origin/main
 #
@@ -28,7 +28,7 @@
 # integrate fetches, brings the local main up to origin/main, and rebases each
 # handoff onto the last. One that conflicts, or has undescribed changes, stays
 # out of main and is named; the rest go in. It writes neither ~ nor origin.
-# apply records the main it wrote in refs/dotfiles/main, and push refuses any
+# apply records the main it wrote in refs/dotfiles/main, and land refuses any
 # other: a later integrate, preview, or move of origin/main needs a new apply.
 #
 # While main has nothing to push, ~ can hold main merged with each workspace's
@@ -210,7 +210,7 @@ require_main_pushed() {
 	local ahead
 	ahead="$(unpushed)"
 	((ahead == 0)) ||
-		die "main has $ahead integrated commit(s) not pushed yet, and ~ is reserved for them; run apply and push first"
+		die "main has $ahead integrated commit(s) not pushed yet, and ~ is reserved for them; run apply and land first"
 }
 
 # Brings the main checkout to origin/main, and ~ to origin/main merged with the
@@ -784,23 +784,23 @@ cmd_apply() {
 	ff_main "$base"
 	UNIFIED=1
 	write_home "$base" ""
-	echo "dotfiles: applied main ($(git -C "$MAIN" rev-parse --short "$base")) to ~ with $CHEZMOI; push once the user confirms it works"
+	echo "dotfiles: applied main ($(git -C "$MAIN" rev-parse --short "$base")) to ~ with $CHEZMOI; land once the user confirms it works"
 }
 
-cmd_push() {
+cmd_land() {
 	local base
-	(($# == 0)) || die "push takes no arguments: it pushes the applied main"
+	(($# == 0)) || die "land takes no arguments: it pushes the applied main"
 	set_main "$SCRIPT_REPO"
 	take_lock
 	base="$(main_id)"
 	git -C "$MAIN" fetch --quiet origin || die "git fetch failed in $MAIN"
-	is_ancestor origin/main "$base" || die "origin/main moved; run integrate and apply again, then push"
+	is_ancestor origin/main "$base" || die "origin/main moved; run integrate and apply again, then land"
 	if [[ "$(git -C "$MAIN" rev-list --count "origin/main..$base")" == 0 ]]; then
-		die "nothing to push: main matches origin/main"
+		die "nothing to land: main matches origin/main"
 	fi
 	if git -C "$MAIN" rev-parse --verify --quiet "$HOME_REF" >/dev/null ||
 		[[ "$(git -C "$MAIN" rev-parse --verify --quiet "$APPLIED_REF")" != "$base" ]]; then
-		die "~ does not hold this main; run apply, check that it works, then push"
+		die "~ does not hold this main; run apply, check that it works, then land"
 	fi
 	git -C "$MAIN" push --quiet origin "$base:refs/heads/main" || die "push to main failed"
 	release_lock
@@ -924,7 +924,7 @@ abort) cmd_abort "$@" ;;
 status) cmd_status "$@" ;;
 integrate) cmd_integrate "$@" ;;
 apply) cmd_apply "$@" ;;
-push) cmd_push "$@" ;;
+land) cmd_land "$@" ;;
 clean) cmd_clean "$@" ;;
 sync) cmd_sync "$@" ;;
 *) usage ;;

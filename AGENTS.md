@@ -26,14 +26,14 @@ applied to `~` once as a whole, and is pushed only after the user confirms it wo
 
 1. `just integrate [<slot>...]` stacks the handoffs on the local `main`. Conflicting ones stay out and are named.
 2. `just apply` validates `main` and writes it, alone, to `~`. (`just try` runs steps 1 and 2.)
-3. **Wait for the user to confirm `~` works**, then `just push`. It refuses any `main` that `~` doesn't hold.
-   It prompts; use `just --yes push` only after that confirmation. It then removes the workspaces whose
+3. **Wait for the user to confirm `~` works**, then `just land`. It refuses any `main` that `~` doesn't hold.
+   It prompts; use `just --yes land` only after that confirmation. It then removes the workspaces whose
    handoffs are all pushed, except any with work not handed off or that you run it from; `just clean`
    removes those later.
 
 **Rules:**
 
-- Only `integrate` moves `main` and only `push` pushes it. Never use `jj git push` or `jj bookmark set main`.
+- Only `integrate` moves `main` and only `land` pushes it. Never use `jj git push` or `jj bookmark set main`.
 - Fix an integrated change with a new change and handoff; don't rewrite commits already on `main`.
 - Left out for conflicts: resolve in your workspace (edit, `jj squash`), then hand off again.
 - `just preview` tries one workspace in `~` early. It is optional, refused while `main` waits for its push,

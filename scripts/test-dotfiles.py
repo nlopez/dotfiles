@@ -602,12 +602,12 @@ def parallel_handoffs_to_push(f: Fixture, expect):
     expect(f.origin_head() == "home/dot_up" and " apply" not in f.calls(), "integrate writes neither origin nor ~")
     expect((one / "home/dot_later").read_text() == "later\n", "should keep the later edit")
     # The push waits for the apply.
-    r = f.run("push")
+    r = f.run("land")
     expect(r.returncode == 1 and "does not hold this main" in r.stderr, f"push before apply should stop: {r.stderr}")
     r = f.run("apply", PRE_COMMIT_FAILS="1")
     expect(r.returncode == 1 and " apply" not in f.calls(), f"failed hooks stop before ~: {f.calls()}")
     r = f.run("apply", APPLY_FAILS="1")
-    expect(r.returncode == 1 and f.run("push").returncode == 1, "a failed apply can't be pushed")
+    expect(r.returncode == 1 and f.run("land").returncode == 1, "a failed apply can't be pushed")
     f.reset_calls()
     r = f.run("apply")
     expect(r.returncode == 0 and "chezmoi-fast apply --no-tty" in f.calls(), f"apply: {r.stderr} {f.calls()}")
@@ -615,7 +615,7 @@ def parallel_handoffs_to_push(f: Fixture, expect):
     r = f.run("preview", "three")
     expect(r.returncode == 1 and "reserved" in r.stderr, f"a preview would disturb the apply: {r.stderr}")
     expect(f.run("start", "four").returncode == 0, "a new agent can start meanwhile")
-    r = f.run("push")
+    r = f.run("land")
     expect(r.returncode == 0, f"push should succeed: {r.stderr}")
     expect(git("rev-parse", "main", cwd=f.main) == git("rev-parse", "main", cwd=f.origin), "origin gets that main")
     expect(not two.exists(), f"push should remove the finished workspace: {r.stdout} {r.stderr}")
@@ -629,7 +629,7 @@ def parallel_handoffs_to_push(f: Fixture, expect):
         r = f.run(*args)
         expect(r.returncode == 0, f"second round, {args[0]}: {r.stderr}")
     # A push from inside the workspace leaves it for a later clean.
-    r = f.run("push", cwd=one)
+    r = f.run("land", cwd=one)
     expect(r.returncode == 0 and one.exists() and "this shell is inside it" in r.stdout, f"{r.stdout} {r.stderr}")
     expect(f.origin_head() == "add later", "second round pushed")
     r = f.run("clean")
@@ -673,7 +673,7 @@ def push_needs_a_fresh_apply(f: Fixture, expect):
     expect(f.run("preview", "one").returncode == 0, "preview should succeed")
     expect(f.run("handoff", "t", "one").returncode == 0, "handoff should succeed")
     expect(f.run("integrate").returncode == 0, "integrate should succeed")
-    r = f.run("push")
+    r = f.run("land")
     expect(r.returncode == 1 and "does not hold this main" in r.stderr, f"a preview isn't the apply: {r.stderr}")
     r = f.run("apply")
     expect(r.returncode == 0 and "dropped the preview of main-ws-agent-one" in r.stdout, f"{r.stdout} {r.stderr}")
@@ -681,18 +681,18 @@ def push_needs_a_fresh_apply(f: Fixture, expect):
     # origin/main moves between the apply and the push; another workspace's fetch sees it first.
     f.upstream_commit("home/dot_up")
     f.jj("git", "fetch", cwd=ws)
-    r = f.run("push")
+    r = f.run("land")
     expect(r.returncode == 1 and "origin/main moved" in r.stderr, f"should stop: {r.stderr}")
     r = f.run("integrate")
     expect(r.returncode == 0, f"integrate should rebase the unpushed main: {r.stderr}")
     subjects = git("log", "--format=%s", "main", cwd=f.main).splitlines()
     expect(subjects == ["one", "home/dot_up", "a"], f"rebased on origin/main: {subjects}")
-    r = f.run("push")
+    r = f.run("land")
     expect(r.returncode == 1 and "does not hold this main" in r.stderr, f"needs a new apply: {r.stderr}")
-    expect(f.run("apply").returncode == 0 and f.run("push").returncode == 0, "then it pushes")
+    expect(f.run("apply").returncode == 0 and f.run("land").returncode == 0, "then it pushes")
     expect(f.origin_head() == "one", "origin should get it")
-    r = f.run("push")
-    expect(r.returncode == 1 and "nothing to push" in r.stderr, f"nothing left: {r.stderr}")
+    r = f.run("land")
+    expect(r.returncode == 1 and "nothing to land" in r.stderr, f"nothing left: {r.stderr}")
 
 
 @scenario
@@ -745,7 +745,7 @@ def line_endings_are_not_changes(f: Fixture, expect):
     ws = f.add_workspace("one")
     (ws / "home/run_a.ps1").write_text("a\n", newline="\n")
     f.jj("describe", "-m", "one", cwd=ws)
-    for args in (("handoff", "t", "one"), ("integrate",), ("apply",), ("push",), ("sync",)):
+    for args in (("handoff", "t", "one"), ("integrate",), ("apply",), ("land",), ("sync",)):
         r = f.run(*args)
         expect(r.returncode == 0, f"{args[0]} should pass over jj's LF in a CRLF file: {r.stderr}")
     (f.main / "home/run_a.ps1").write_text("b\n", newline="\n")
@@ -783,7 +783,7 @@ def stops_for_another_source(f: Fixture, expect):
 
 @scenario
 def usage(f: Fixture, expect):
-    for args in ((), ("land",), ("--check",)):
+    for args in ((), ("push",), ("--check",)):
         r = f.run(*args)
         expect(r.returncode == 2 and "dotfiles.sh start" in r.stderr, f"{args} should print usage: {r.stderr}")
 
