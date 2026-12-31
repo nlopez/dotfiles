@@ -113,6 +113,46 @@ rex.action {
   run = function() find_step(false) end,
 }
 
+-- Fullscreen Claude Code has no shell prompts for Rex to jump between; { and } in its
+-- transcript viewer do it. The viewer opens at the newest prompt, so only stepping back opens it.
+local function prompt_step(forward)
+  local ok_p, p = term("process")
+  local ok_m, m = term("modes")
+  if ok_p and ok_m and m and m.screen == "alternate" and is_fg(p, "claude") then
+    local ok_f, f = term("format")
+    local content = (ok_f and f and type(f.content) == "string") and f.content or ""
+    local footer = last_line(content)
+    if footer:match("^%s*/") then
+      write("\r") -- an open search input would take the brace as text
+      pause()
+    elseif not (content:find("Showing detailed transcript", 1, true) or footer:find("n/N to navigate", 1, true)) then
+      if forward then return end
+      write("\15") -- ctrl+o
+      pause()
+    end
+    write(forward and "}" or "{")
+    return
+  end
+  rex.client.queue(forward and "client.prompt.next" or "client.prompt.previous")
+end
+
+rex.action {
+  name = "smart_prompt_previous",
+  title = "Previous Prompt (Agent-Aware)",
+  description = "Previous prompt in fullscreen Claude panes, or Rex's previous shell prompt elsewhere.",
+  run = function() prompt_step(false) end,
+}
+
+rex.action {
+  name = "smart_prompt_next",
+  title = "Next Prompt (Agent-Aware)",
+  description = "Next prompt in fullscreen Claude panes, or Rex's next shell prompt elsewhere.",
+  run = function() prompt_step(true) end,
+}
+
+rex.bind("ctrl+shift+up", "smart_prompt_previous")
+rex.bind("ctrl+shift+down", "smart_prompt_next")
+
 -- Mirror any init.lua bindings for the Rex Find actions, falling back to Rex's defaults.
 local function mirror(action, default, smart)
   local bindings = rex.bindings { action = action }
