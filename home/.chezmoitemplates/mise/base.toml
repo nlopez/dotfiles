@@ -23,7 +23,7 @@
 "npm:cf" = "1.3.0"
 "github:dmno-dev/varlock" = "1.24.0"
 # Markdown/diff review TUI; also drives Rex Annotate (dot_config/rex/plannotator).
-"github:plannotator/plannotator-tui" = "0.25.0"
+"github:plannotator/plannotator-tui" = "0.26.0"
 # Google Antigravity's agent CLI. nixpkgs' antigravity-cli lags upstream by weeks,
 # and new Gemini models need a current release. The tarball's binary is named
 # `antigravity`; the documented command is `agy`.
