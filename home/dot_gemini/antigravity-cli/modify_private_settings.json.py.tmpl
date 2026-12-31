@@ -12,6 +12,8 @@
 #             useG1Credits (True),
 #             statusLine (the retired statusline.ts command is removed),
 #             usageIndicators (["context", "quota", "reset"]),
+#             title (terminal title from conversation_title, so Rex tabs show
+#             the conversation name instead of Antigravity + cwd),
 #             useTerminalCursor (True, matching Pi's showHardwareCursor),
 #             toolPermission ("always-proceed": run tools without approval
 #             prompts),
@@ -43,10 +45,17 @@ if "/extensions/statusline.ts" in str((current.get("statusLine") or {}).get("com
 # active model quota bar + reset countdown in the built-in status line.
 current["usageIndicators"] = ["context", "quota", "reset"]
 
-# Drop the retired conversation_title command, so Antigravity sets its default
-# terminal title. A title configured any other way is kept.
-if "conversation_title" in str((current.get("title") or {}).get("command", "")):
-    del current["title"]
+# Terminal window title: mirror the active conversation title via OSC 0/2
+# (empty before a conversation has one so Rex falls back to Antigravity + cwd).
+current["title"] = {
+    "type": "command",
+{{- if eq .chezmoi.os "windows" }}
+    # Go's exec.Command("cmd", "/c", ...) escapes embedded " as \", so avoid quotes and escape | and > with ^.
+    "command": "jq -r .conversation_title^|strings^|select(length^>0)",
+{{- else }}
+    "command": "{{ includeTemplate "nix-profile" . }}/bin/jq -r '.conversation_title | strings | select(length > 0)'",
+{{- end }}
+}
 
 current["useTerminalCursor"] = True
 
